@@ -86,6 +86,7 @@ export async function collectLoginShellPath(
     let output = "";
     let settled = false;
     let parsing = false;
+    let exited = false;
     let exitCode: number | null | undefined;
     let stdoutEnded = false;
     const stdout = child.stdout;
@@ -93,11 +94,16 @@ export async function collectLoginShellPath(
       resolve(undefined);
       return;
     }
+    const killIfRunning = () => {
+      // Once the login shell has exited, any remaining member of its process group is a detached
+      // helper (e.g. gitstatusd) that inherited stdout; close our read end instead of killing it.
+      if (!exited) killGroup();
+    };
     const onData = (chunk: string) => {
-      if (settled) return;
+      if (settled || parsing) return;
       output += chunk;
       if (output.length > maxOutput) {
-        killGroup();
+        killIfRunning();
         finish(undefined);
         return;
       }
@@ -109,12 +115,14 @@ export async function collectLoginShellPath(
     };
     const onError = () => finish(undefined);
     const onClose = (code: number | null) => {
+      exited = true;
       stdoutEnded = true;
       if (exitCode === undefined) exitCode = code;
       if (exitCode !== 0) return finish(undefined);
       tryParse();
     };
     const onExit = (code: number | null) => {
+      exited = true;
       exitCode = code;
       if (code !== 0) return finish(undefined);
       tryParse();
@@ -125,6 +133,7 @@ export async function collectLoginShellPath(
       clearTimeout(timer);
       stdout.off("data", onData);
       stdout.off("end", onEnd);
+      stdout.off("error", onError);
       child.off("error", onError);
       child.off("close", onClose);
       child.off("exit", onExit);
@@ -132,7 +141,7 @@ export async function collectLoginShellPath(
       resolve(value);
     };
     const timer = setTimeout(() => {
-      killGroup();
+      killIfRunning();
       finish(undefined);
     }, timeoutMs);
     const tryParse = () => {
@@ -158,6 +167,7 @@ export async function collectLoginShellPath(
     stdout.setEncoding("utf8");
     stdout.on("data", onData);
     stdout.once("end", onEnd);
+    stdout.once("error", onError);
     child.once("error", onError);
     child.once("close", onClose);
     child.once("exit", onExit);
@@ -180,7 +190,7 @@ export async function readLoginShellPath(
     env: { ...env, PATH: env.PATH ?? "" },
     stdio: ["ignore", "pipe", "ignore"],
     // An interactive zsh often starts helpers (gitstatusd, instant prompt): own process group,
-    // so a timeout ends all of them, not only the shell.
+    // so a hung shell timeout ends the group, while a post-exit drain timeout only closes stdout.
     detached: true,
   });
   return collectLoginShellPath(child);
