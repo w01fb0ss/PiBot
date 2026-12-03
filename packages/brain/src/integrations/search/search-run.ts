@@ -5,6 +5,7 @@ import {
   isProxyFailure,
   SearchStatusError,
 } from "@pibot/execution";
+import { ZodError } from "zod";
 import { auditProviderName } from "../../core/audit-fields.ts";
 import type { PreparedTool } from "../../core/local-types.ts";
 import { allowedByYolo, runYolo } from "../../core/yolo.ts";
@@ -50,9 +51,42 @@ function keenableStatus(status: number) {
     `Keenable search failed (HTTP ${status}). Try again, or switch the search service in settings`,
   );
 }
-export function failure(error: unknown, provider: string, receipt?: PreparedTool) {
+/** You.com HTTP errors, including a clear quota message; never a silent empty result. */
+function youComStatus(status: number, hasApiKey = false) {
+  if (status === 429)
+    return new SearchRunError(
+      hasApiKey
+        ? "You.com 搜索被限流（429）。请稍后再试，或在设置里换一个搜索服务"
+        : "You.com 搜索额度已用完（429）。免费接口大约每天 100 次。请稍后再试，在设置里填写 API Key，或换一个搜索服务",
+      hasApiKey
+        ? "You.com is rate limiting searches (429). Try again later, or switch the search service in settings"
+        : "You.com search quota was reached (429). The free endpoint allows about 100 requests per day. Try again later, add an API key in settings, or switch the search service",
+    );
+  if (status === 401 || status === 403)
+    return new SearchRunError(
+      `You.com 拒绝了这次请求（${status}）。请在设置里检查或清除 API Key，或换一个搜索服务`,
+      `You.com rejected this request (${status}). Check or clear the API key in settings, or switch the search service`,
+    );
+  return new SearchRunError(
+    `You.com 搜索失败（HTTP ${status}），请稍后再试，或在设置里换一个搜索服务`,
+    `You.com search failed (HTTP ${status}). Try again, or switch the search service in settings`,
+  );
+}
+export function failure(
+  error: unknown,
+  provider: string,
+  receipt?: PreparedTool,
+  hasYouComApiKey = false,
+) {
   if (provider === "Keenable" && error instanceof SearchStatusError)
     return keenableStatus(error.status);
+  if (provider === "You.com" && error instanceof SearchStatusError)
+    return youComStatus(error.status, hasYouComApiKey);
+  if (provider === "You.com" && error instanceof ZodError)
+    return new SearchRunError(
+      "You.com 返回了无法识别的搜索结果",
+      "You.com returned an unexpected search response",
+    );
   const reason =
     error instanceof DuckDuckGoError || error instanceof BingError ? error.reason : "other";
   return reason === "unavailable"
@@ -178,6 +212,7 @@ export async function executeSearch(
         first,
         auditProviderName(original.searchRecipient) ?? original.searchRecipient,
         original,
+        original.searchRecipient === "you" && search.secrets.has("search:you", "apiKey"),
       );
     // Fixed reason codes only (never the query): "unavailable" alone hid DNS blocks before.
     run.local.deps.logger.info(

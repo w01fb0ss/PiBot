@@ -123,6 +123,12 @@ export const SearchConfigSchema = z.discriminatedUnion("provider", [
     disclosed: z.boolean(),
   }),
   z.strictObject({
+    provider: z.literal("you"),
+    configured: z.boolean(),
+    disclosed: z.boolean(),
+    hasApiKey: z.boolean().default(false),
+  }),
+  z.strictObject({
     provider: z.literal("searxng"),
     baseUrl: WebUrlSchema,
     configured: z.boolean(),

@@ -53,6 +53,7 @@ export function capabilityPrompt(language: "zh" | "en", facts: CapabilityFacts):
     brave: "Brave Search",
     tavily: "Tavily",
     keenable: "Keenable",
+    you: "You.com",
     searxng: "SearXNG",
   };
   const search = facts.search

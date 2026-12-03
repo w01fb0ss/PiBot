@@ -98,6 +98,7 @@ Bot 通过视频工具调用这些模型，与聊天模型分开选择。可以�
 - **免 Key（自动）**：先试 DuckDuckGo，不通时换 Bing。第一次搜索时还会在聊天里请你确认。
 - **DuckDuckGo**、**Bing**：不用注册，可能被限流。
 - **Brave Search API**、**Tavily**、**Keenable**：填 API Key。都是可选项，不选就不会有任何变化。
+- **You.com**：不用 Key 也可以用（免费额度大约每天 100 次）。可选填 Key 提高额度。清除已保存的 Key 后仍可继续使用 You.com。详见 [You.com 的隐私政策](https://you.com/privacy)。
 - **自建 SearXNG**：填你的服务地址，只放行这一个地址。
 
 ## 每个 Bot 用不同的模型

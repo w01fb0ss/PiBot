@@ -18,8 +18,14 @@ import { endpoint } from "../../core/endpoint.ts";
 import { SearchCircuit } from "./search-circuit.ts";
 
 const KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search";
+const YOUCOM_KEYLESS_URL = "https://api.you.com/v1/agents/search";
+const YOUCOM_KEYED_URL = "https://ydc-index.io/v1/search";
+const YOUCOM_USER_AGENT = "youdotcom-integration/w01fb0ss-pibot";
 // Providers that take an API key (stored like the Brave and Tavily keys).
 const keyedProviders = ["brave", "tavily", "keenable"] as const;
+// You.com can also store an optional key, but it stays configured without one.
+const optionalKeyProviders = ["you"] as const;
+const secretProviders = [...keyedProviders, ...optionalKeyProviders] as const;
 const row = z.object({
   title: z.string().max(8192),
   url: z.string().max(32768),
@@ -27,7 +33,32 @@ const row = z.object({
   content: z.string().max(65536).optional(),
   // Keenable returns the page text in `snippet`; its `description` is always empty.
   snippet: z.string().max(65536).optional(),
+  snippets: z.array(z.string().max(65536)).optional(),
 });
+type SearchRow = z.infer<typeof row>;
+// Each shape is normalized to a plain row list so callers never narrow the union.
+const youComResponse = z.union([
+  z
+    .object({ results: z.object({ web: z.array(row).max(1000) }).passthrough() })
+    .transform((v): SearchRow[] => v.results.web),
+  z.object({ results: z.array(row).max(1000) }).transform((v): SearchRow[] => v.results),
+  z.object({ web: z.array(row).max(1000) }).transform((v): SearchRow[] => v.web),
+]);
+function youComRows(data: unknown): SearchRow[] {
+  return youComResponse.parse(data);
+}
+function youComEndpoint(key: string | undefined) {
+  return key ? YOUCOM_KEYED_URL : YOUCOM_KEYLESS_URL;
+}
+function rowSnippet(r: SearchRow) {
+  return (
+    r.snippet ||
+    r.description ||
+    r.content ||
+    r.snippets?.filter(Boolean).join(" ") ||
+    ""
+  ).slice(0, 2000);
+}
 export type SearchRecipient = Exclude<SearchConfig["provider"], "keyless">;
 export interface SearchResult {
   title: string;
@@ -68,16 +99,19 @@ export class SearchService {
   }
   get(): SearchConfig | null {
     const value = this.repo.get();
-    const config = value
-      ? {
-          ...value,
-          configured:
-            value.provider === "searxng" ||
-            ["keyless", "duckduckgo", "bing"].includes(value.provider) ||
-            this.secrets.has(`search:${value.provider}`, "apiKey"),
-        }
-      : null;
-    return config?.configured ? config : this.repo.keyless();
+    if (!value) return this.repo.keyless();
+    if (value.provider === "you") {
+      const hasApiKey = this.secrets.has("search:you", "apiKey");
+      return { ...value, configured: true, hasApiKey };
+    }
+    const config = {
+      ...value,
+      configured:
+        value.provider === "searxng" ||
+        ["keyless", "duckduckgo", "bing"].includes(value.provider) ||
+        this.secrets.has(`search:${value.provider}`, "apiKey"),
+    };
+    return config.configured ? config : this.repo.keyless();
   }
   snapshot() {
     return JSON.stringify([this.generation, this.get()]);
@@ -117,15 +151,24 @@ export class SearchService {
                 configured: true,
                 disclosed: false,
               }
-            : {
-                provider: input.provider,
-                configured:
-                  ("apiKey" in input && !!input.apiKey) ||
-                  this.secrets.has(`search:${input.provider}`, "apiKey"),
-                disclosed: false,
-              };
-      if (
-        (keyedProviders as readonly string[]).includes(input.provider) &&
+            : input.provider === "you"
+              ? {
+                  provider: input.provider,
+                  configured: true,
+                  disclosed: false,
+                  hasApiKey: false,
+                }
+              : {
+                  provider: input.provider,
+                  configured:
+                    ("apiKey" in input && !!input.apiKey) ||
+                    this.secrets.has(`search:${input.provider}`, "apiKey"),
+                  disclosed: false,
+                };
+      if (input.provider === "you" && "clearApiKey" in input && input.clearApiKey)
+        this.secrets.remove("search:you", "apiKey");
+      else if (
+        (secretProviders as readonly string[]).includes(input.provider) &&
         "apiKey" in input &&
         input.apiKey
       )
@@ -164,7 +207,7 @@ export class SearchService {
   }
   remove() {
     transaction(this.db, () => {
-      for (const p of keyedProviders) this.secrets.remove(`search:${p}`, "apiKey");
+      for (const p of secretProviders) this.secrets.remove(`search:${p}`, "apiKey");
       this.repo.remove();
     });
     this.generation++;
@@ -221,7 +264,11 @@ export class SearchService {
             ? "https://api.search.brave.com/res/v1/web/search"
             : config.provider === "keenable"
               ? KEENABLE_SEARCH_URL
-              : "https://api.tavily.com/search";
+              : config.provider === "you"
+                ? this.secrets.has("search:you", "apiKey")
+                  ? YOUCOM_KEYED_URL
+                  : YOUCOM_KEYLESS_URL
+                : "https://api.tavily.com/search";
   }
   policyRequest(recipient = this.recipient()): PolicyRequest {
     const config = this.get();
@@ -295,7 +342,6 @@ export class SearchService {
         throw error;
       }
     }
-    const url = new URL(this.target());
     const key =
       config.provider === "searxng"
         ? undefined
@@ -303,6 +349,7 @@ export class SearchService {
     if (expected !== this.snapshot()) throw new RpcError(-32602, "search_service_changed");
     // Reading a provider key can yield to a configuration or conversation-mode change.
     assertAuthorized();
+    const url = new URL(config.provider === "you" ? youComEndpoint(key) : this.target());
     const headers: Record<string, string> = { accept: "application/json" };
     let body: string | undefined;
     if (config.provider === "brave") {
@@ -315,6 +362,17 @@ export class SearchService {
       // Only this app name goes out; no user or device information.
       headers["X-Keenable-Title"] = "Pi Bot";
       body = JSON.stringify({ query, max_results: Math.min(count, 50), snippet_max_length: 1000 });
+    } else if (config.provider === "you") {
+      headers["User-Agent"] = YOUCOM_USER_AGENT;
+      const capped = Math.min(count, 50);
+      if (key) {
+        headers["X-API-Key"] = key;
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify({ query, count: capped });
+      } else {
+        url.searchParams.set("query", query);
+        url.searchParams.set("count", String(capped));
+      }
     } else if (config.provider === "tavily") {
       headers.authorization = `Bearer ${key}`;
       headers["Content-Type"] = "application/json";
@@ -337,11 +395,13 @@ export class SearchService {
       ...(config.provider === "searxng" ? { configuredPrivateEndpoint: config.baseUrl } : {}),
       signal: AbortSignal.any([signal, this.shutdown.signal]),
     });
-    const parsed =
-      config.provider === "brave"
-        ? (z.object({ web: z.object({ results: z.array(row).max(100) }).optional() }).parse(data)
-            .web?.results ?? [])
-        : z.object({ results: z.array(row).max(1000) }).parse(data).results;
+    const parsed: SearchRow[] =
+      config.provider === "you"
+        ? youComRows(data)
+        : config.provider === "brave"
+          ? (z.object({ web: z.object({ results: z.array(row).max(100) }).optional() }).parse(data)
+              .web?.results ?? [])
+          : z.object({ results: z.array(row).max(1000) }).parse(data).results;
     return parsed.slice(0, count).flatMap((r) => {
       try {
         const url = new URL(r.url);
@@ -351,7 +411,7 @@ export class SearchService {
             title: r.title.slice(0, 500),
             url: url.href,
             proxy: this.proxy(),
-            snippet: (r.snippet || r.description || r.content || "").slice(0, 2000),
+            snippet: rowSnippet(r),
           },
         ];
       } catch {

@@ -98,6 +98,7 @@ In Settings › Models & API keys, click **Web search** below the default and au
 - **No API key (automatic)**: tries DuckDuckGo first, then Bing if it can't connect. Keyless services also ask in chat on the first search.
 - **DuckDuckGo**, **Bing**: no account needed; may be rate-limited.
 - **Brave Search API**, **Tavily**, **Keenable**: enter an API key. These are optional; nothing changes unless you pick one.
+- **You.com**: no API key needed (about 100 free searches a day). An optional key raises the limit. You can clear a saved key and stay on You.com. See [You.com's privacy policy](https://you.com/privacy).
 - **Self-hosted SearXNG**: enter your service address; only that address is allowed.
 
 ## A different model per Bot
