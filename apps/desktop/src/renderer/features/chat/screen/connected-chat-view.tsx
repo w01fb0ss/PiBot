@@ -112,7 +112,7 @@ export function renderConnectedChat(screen: ChatScreenModel) {
               key={actualTopicId}
               peer={peer}
               kind="topic"
-              category={state.bot.category ?? "chat"}
+              bot={state.bot}
               catalog={state.bot.category === "image" ? undefined : state.models}
               override={topic.modelOverride}
               disabled={disconnected}

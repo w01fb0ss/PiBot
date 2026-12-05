@@ -91,6 +91,7 @@
   }
 }
 .header {
+  position: relative;
   container: chat-header / inline-size;
   display: flex;
   align-items: center;
@@ -179,6 +180,7 @@
 .headerSubline {
   --subtitle-trigger-chevron-size: 12px;
   --subtitle-trigger-radius: 6px;
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -198,10 +200,24 @@
   max-width: 18rem;
   -webkit-app-region: no-drag;
 }
-.headerSubline .modelOverride {
-  margin-inline-start: 0;
-  /* Keep the chevron visible when the model name truncates. */
+.modelOverridePickers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+/* In the header each picker shares the same line as the topic and folder. Only the
+   model name needs to truncate; the short thinking level stays readable. */
+.headerSubline .modelOverride,
+.headerSubline .modelOverridePickers {
+  display: contents;
+}
+:where(.headerSubline) .modelOverridePickers > :first-child {
   min-width: calc(var(--subtitle-trigger-chevron-size) + 11px);
+}
+.modelOverrideThinking {
+  flex: none;
+  -webkit-app-region: no-drag;
 }
 .modelOverrideError {
   display: block;
@@ -213,10 +229,42 @@
   position: absolute;
   z-index: 2;
   top: 100%;
+  inset-inline-end: 0;
   min-width: 14em;
   padding: 8px;
   border-radius: 8px;
   background: var(--card);
+}
+@container chat-header (680px < width <= 780px) {
+  .headerTopic {
+    min-width: calc-size(max-content, min(size, 4em + 22px));
+  }
+  .headerSubline .headerSeparator {
+    margin-inline: 5px;
+  }
+}
+@container chat-header (max-width: 680px) {
+  .headerTopic {
+    min-width: calc(var(--subtitle-trigger-chevron-size) + 11px);
+  }
+  .headerSubline .headerSeparator {
+    margin-inline: 3px;
+  }
+}
+/* Below the action buttons there is a full line for the topic, folder, model and level. */
+@container chat-header (max-width: 520px) {
+  .header:has(.modelOverride) > * {
+    align-self: flex-start;
+    margin-block-start: 3px;
+  }
+  .headerLead:has(.modelOverride) {
+    min-width: 0;
+  }
+  .headerSubline:has(.modelOverride) {
+    position: absolute;
+    inset-inline: 16px 20px;
+    bottom: 3px;
+  }
 }
 .headerSeparator {
   flex: none;

@@ -508,13 +508,13 @@ export async function generateRun(
       if (selection) ({ bot, override } = selection);
     } else if (override) {
       try {
-        bot = await validateModelOverride(
+        ({ bot } = await validateModelOverride(
           { agent: deps.agent },
           reviewedBot,
           override,
           () => images.length > 0 || conversations.hasImages(conversationId),
           run.signal,
-        );
+        ));
       } catch (error) {
         if (!(error instanceof RpcError)) throw error;
         throw new AgentError(

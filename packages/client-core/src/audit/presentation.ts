@@ -737,8 +737,12 @@ export function auditSummary(
       });
     case "topic.model_override":
     case "group.task.model_override":
-      return detail.reasonCode === "clear"
-        ? t("audit.summary.modelOverride.clear")
+      if (detail.reasonCode === "clear") return t("audit.summary.modelOverride.clear");
+      return detail.thinkingLevel
+        ? t("audit.summary.modelOverride.setThinking", {
+            model: safeAuditText(detail.modelId),
+            level: t(`models.thinking.${detail.thinkingLevel}`),
+          })
         : t("audit.summary.modelOverride.set", { model: safeAuditText(detail.modelId) });
     case "group.task.quiet":
       return t("audit.summary.group.task.quiet");

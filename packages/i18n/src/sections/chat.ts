@@ -3,7 +3,10 @@
 
 export const chatZh = {
   "chat.topicModel.select": "这个话题用的模型",
-  "chat.topicModel.default": "默认模型",
+  "chat.topicModel.default": "选择模型",
+  "chat.topicModel.members": "各成员使用自己的模型",
+  "chat.topicModel.memberThinking": "跟随各成员",
+  "chat.topicModel.thinking": "本话题的思考级别",
   "chat.topicModel.current": "本话题用 {model}",
   "chat.topicModel.restore": "恢复 Bot 默认",
   "chat.topicModel.failed": "未能更改模型，请重试。",
@@ -11,6 +14,7 @@ export const chatZh = {
   "chat.topicModel.vision": "此话题或步骤含有图片，请选择支持图片输入的模型。",
   "chat.topicModel.external": "外部智能体使用自己的模型。",
   "chat.taskModel.select": "步骤模型",
+  "chat.taskModel.thinking": "本步骤的思考级别",
   "chat.taskModel.clear": "清除步骤模型",
   "chat.taskModel.current": "本步骤用 {model}",
   "chat.providerFailure": "模型服务返回：{response}",
@@ -255,7 +259,10 @@ export const chatZh = {
 
 export const chatEn: { [K in keyof typeof chatZh]: string } = {
   "chat.topicModel.select": "Model for this topic",
-  "chat.topicModel.default": "Default model",
+  "chat.topicModel.default": "Select model",
+  "chat.topicModel.members": "Use each member’s model",
+  "chat.topicModel.memberThinking": "Use each member’s level",
+  "chat.topicModel.thinking": "Thinking level for this topic",
   "chat.topicModel.current": "Topic uses {model}",
   "chat.topicModel.restore": "Restore Bot default",
   "chat.topicModel.failed": "Could not change the model. Try again.",
@@ -264,6 +271,7 @@ export const chatEn: { [K in keyof typeof chatZh]: string } = {
     "This topic or step contains images. Choose a model that accepts image input.",
   "chat.topicModel.external": "External agents use their own model.",
   "chat.taskModel.select": "Step model",
+  "chat.taskModel.thinking": "Thinking level for this step",
   "chat.taskModel.clear": "Clear step model",
   "chat.taskModel.current": "Step uses {model}",
   "chat.providerFailure": "Provider response: {response}",

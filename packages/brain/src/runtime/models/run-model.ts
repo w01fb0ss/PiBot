@@ -45,10 +45,11 @@ export async function validateModelOverride(
   input: ModelOverride,
   hasImages: () => boolean,
   signal: AbortSignal,
-) {
+): Promise<{ override: ModelOverride; bot: Bot }> {
   if (bot.kind === "agent")
     throw new RpcError(RpcErrorCodes.unsupported, "model_override_external_agent");
-  const override = ModelOverrideSchema.parse(input);
+  const { provider, id, thinkingLevel: requested } = ModelOverrideSchema.parse(input);
+  const override = { provider, id };
   await abortable(deps.credentials?.(override.provider) ?? Promise.resolve(), signal);
   if (bot.category === "image") {
     const model = await requireImageModel(deps.images, override, undefined, signal);
@@ -56,7 +57,10 @@ export async function validateModelOverride(
       throw new RpcError(RpcErrorCodes.invalidParams, "model_override_unavailable");
     if (hasImages() && !model.modes.includes("image-to-image"))
       throw new RpcError(RpcErrorCodes.invalidParams, "model_override_image_input_required");
-    return { ...withModelOverride(bot, override), thinkingLevel: "off" as const };
+    return {
+      override,
+      bot: { ...withModelOverride(bot, override), thinkingLevel: "off" as const },
+    };
   }
 
   const models = await abortable(deps.agent.listModels({ availableOnly: true }), signal);
@@ -67,14 +71,14 @@ export async function validateModelOverride(
     throw new RpcError(RpcErrorCodes.invalidParams, "model_override_unavailable");
   if (hasImages() && !model.input.includes("image"))
     throw new RpcError(RpcErrorCodes.invalidParams, "model_override_image_input_required");
-  return {
-    ...withModelOverride(bot, override),
-    thinkingLevel: resolveThinkingLevel(
-      model,
-      override.thinkingLevel ??
-        (bot.thinkingPreference === undefined ? bot.thinkingLevel : bot.thinkingPreference),
-    ),
-  };
+  const thinkingLevel = resolveThinkingLevel(
+    model,
+    requested ??
+      (bot.thinkingPreference === undefined ? bot.thinkingLevel : bot.thinkingPreference),
+  );
+  // A model-only override continues to follow later changes to the Bot's preference.
+  const normalized = requested === undefined ? override : { ...override, thinkingLevel };
+  return { override: normalized, bot: { ...withModelOverride(bot, normalized), thinkingLevel } };
 }
 
 /** Shared by admission checks that must agree with the next session's model. */

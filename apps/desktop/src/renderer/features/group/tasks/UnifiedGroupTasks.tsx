@@ -1,5 +1,5 @@
 import type { ChatPeer } from "@pibot/client-core";
-import type { GroupTask } from "@pibot/protocol";
+import { type GroupTask, type ModelInfo, resolveThinkingLevel } from "@pibot/protocol";
 import { BotAvatar, botAvatarLook, useT } from "@pibot/renderer-kit";
 import { Button, Icon } from "@pibot/ui";
 import { type CSSProperties, type ReactNode, useState } from "react";
@@ -19,12 +19,14 @@ import type { useTaskSummary } from "./use-task-summary.ts";
 export function UnifiedGroupTasks({
   peer,
   data,
+  models,
   taskSummary,
   execution,
   open,
 }: {
   peer: ChatPeer;
   data: GroupSnapshot;
+  models: readonly ModelInfo[];
   taskSummary: ReturnType<typeof useTaskSummary>;
   execution: ReturnType<typeof useGroupExecutionTasks>;
   open(task: GroupTask): void;
@@ -48,6 +50,20 @@ export function UnifiedGroupTasks({
     const task = node.assignment,
       child = node.execution,
       bot = bots.get(task?.assigneeBotId ?? child?.botId ?? "");
+    const scoped = task?.modelOverride ?? task?.inheritedModelOverride;
+    const modelId = task && bot?.kind !== "agent" ? (scoped?.id ?? bot?.modelId) : undefined;
+    const provider = scoped?.provider ?? bot?.modelProvider;
+    const model =
+      modelId && bot?.category !== "image"
+        ? models.find((m) => m.provider === provider && m.id === modelId)
+        : undefined;
+    const level = model?.reasoning
+      ? resolveThinkingLevel(
+          model,
+          scoped?.thinkingLevel ??
+            (bot?.thinkingPreference === undefined ? bot?.thinkingLevel : bot.thinkingPreference),
+        )
+      : undefined;
     const expanded = selected === node.id;
     return (
       <li key={node.id} className={styles.executionTaskNode}>
@@ -66,8 +82,11 @@ export function UnifiedGroupTasks({
             <span className={styles.taskText}>
               <b title={task?.title ?? child?.title}>{task?.title ?? child?.title}</b>
               <strong>{bot?.name ?? t("group.member")}</strong>
-              {task?.modelOverride && (
-                <span>{t("chat.taskModel.current", { model: task.modelOverride.id })}</span>
+              {modelId && (
+                <span>
+                  {t("chat.taskModel.current", { model: modelId })}
+                  {level && ` · ${t(`models.thinking.${level}`)}`}
+                </span>
               )}
             </span>
             {task ? (

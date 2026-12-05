@@ -10,10 +10,12 @@ import {
   type ConnectorTool,
   createEventEnvelopeSchema,
   createPeer,
+  type ImageModelInfo,
   KernelEvents,
   KernelMethods,
   type Port,
 } from "@pibot/protocol-base";
+import { BotSessionsRepo, BotsRepo, DispatchModelRoutesRepo, GroupTasksRepo } from "@pibot/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { credentialsCapability } from "../../credentials/src/brain/index.ts";
@@ -37,6 +39,7 @@ import {
   ManagedWorktreeMethods,
 } from "../../workspaces-contract/src/index.ts";
 import { type BrainHost, startBrain } from "./index.ts";
+import { runModelOverride } from "./runtime/models/run-model.ts";
 import { ConnectorToolError } from "./runtime/tools/connectors/connector-tools.ts";
 import type { ConnectorsPort } from "./runtime/tools/connectors/port.ts";
 import type { SkillsPort } from "./runtime/tools/skills/port.ts";
@@ -116,6 +119,7 @@ describe("T8 brain", () => {
   let guardedFetch: typeof globalThis.fetch;
   let deps: AgentRuntimeDeps;
   let runtime: AgentRuntime;
+  const estimateContext = vi.fn<NonNullable<AgentRuntime["estimateContext"]>>();
   let prompt: BotSession["prompt"];
   let abort: ReturnType<typeof vi.fn<() => Promise<void>>>;
   let detect: ReturnType<typeof vi.fn<() => Promise<string[]>>>;
@@ -129,6 +133,7 @@ describe("T8 brain", () => {
   let host: BrainHost;
   let provideConnectors: (port: ConnectorsPort) => void;
   let provideSkills: (commandEntries: NonNullable<SkillsPort["commandEntries"]>) => void;
+  let provideImageModel: (model: ImageModelInfo) => void;
 
   async function configure() {
     await peer.call("providers.setApiKey", { providerId: "openai", apiKey: testKey });
@@ -172,6 +177,7 @@ describe("T8 brain", () => {
     detect = vi.fn(async () => ["OPENAI_API_KEY"]);
     read = vi.fn(async () => testKey);
     runtime = {
+      estimateContext: estimateContext.mockReset(),
       generatePersona: vi.fn(async () => {
         throw new AgentError("provider_error");
       }),
@@ -232,6 +238,14 @@ describe("T8 brain", () => {
             id: "test-connectors",
             register(ctx) {
               provideConnectors = ctx.connectors.provide;
+              provideImageModel = (image) =>
+                ctx.images.provide({
+                  requireModel: async () => image,
+                  name: vi.fn(),
+                  assertVisible: vi.fn(),
+                  execute: vi.fn(),
+                  run: vi.fn(),
+                });
               provideSkills = (commandEntries) =>
                 ctx.skills.provide({
                   commandEntries,
@@ -282,6 +296,172 @@ describe("T8 brain", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it.each(["chat", "image"] as const)(
+    "persists and audits normalized %s thinking for both topic and task overrides",
+    async (category) => {
+      await configure();
+      const selection = { provider: model.provider, id: model.id };
+      vi.mocked(runtime.listModels).mockResolvedValue([
+        { ...model, reasoning: true, thinkingLevels: ["off", "high", "xhigh"] },
+      ]);
+      if (category === "image")
+        provideImageModel({
+          ...selection,
+          name: "Image",
+          output: ["image"],
+          modes: ["text-to-image"],
+          configured: true,
+          source: "sdk",
+          recipient: "example.test",
+        });
+      const db = new DatabaseSync(join(dir, "pibot.db"));
+      try {
+        const bots = new BotsRepo(db);
+        const main = bots.get(botId);
+        expect(main).toBeDefined();
+        if (!main) throw new Error("Missing main Bot");
+        const owner = bots.create({
+          ...main,
+          name: "Assignee",
+          isMain: false,
+          category,
+          ...(category === "image" && { imageMode: "text-to-image" }),
+          thinkingLevel: "off",
+          thinkingPreference: null,
+        });
+        const topic = await peer.call("topics.create", { botId: owner.id });
+        const external = bots.create({ ...main, name: "External", isMain: false, kind: "agent" });
+        const group = await peer.call("groups.create", {
+          name: "Scoped models",
+          botIds: [botId, owner.id, external.id],
+          coordinatorBotId: botId,
+        });
+        const tasks = new GroupTasksRepo(db, (text) => text);
+        const task = tasks.create({
+          groupId: group.id,
+          assigneeBotId: owner.id,
+          createdByBotId: botId,
+          title: "Step",
+          instructions: "Test",
+        });
+        const override = { ...selection, thinkingLevel: "max" as const };
+        const expected = category === "chat" ? { ...selection, thinkingLevel: "xhigh" } : selection;
+        const dm = await peer.call("chat.topicModel.set", { conversationId: topic.id, override });
+        const step = await peer.call("groups.taskModel.set", { taskId: task.id, override });
+        expect(dm.modelOverride).toEqual(expected);
+        expect(step.modelOverride).toEqual(expected);
+        expect(runModelOverride(db, owner, { conversationId: topic.id })).toEqual(expected);
+        const scope = {
+          conversationId: task.threadConversationId,
+          groupId: group.id,
+          taskId: task.id,
+        };
+        expect(runModelOverride(db, owner, scope)).toEqual(expected);
+        for (const kind of ["topic.model_override", "group.task.model_override"] as const) {
+          const [entry] = await peer.call("audit.list", { botId: owner.id, kind });
+          expect(entry?.detail).toMatchObject({
+            providerId: selection.provider,
+            modelId: selection.id,
+            reasonCode: "set",
+          });
+          if (category === "image") expect(entry?.detail).not.toHaveProperty("thinkingLevel");
+          else expect(entry?.detail.thinkingLevel).toBe("xhigh");
+        }
+        expect(bots.get(owner.id)).toEqual(owner);
+        const modelOnly = await peer.call("chat.topicModel.set", {
+          conversationId: topic.id,
+          override: selection,
+        });
+        expect(modelOnly.modelOverride).toEqual(selection);
+        const parent = { ...selection, thinkingLevel: "high" as const };
+        await peer.call("chat.topicModel.set", {
+          conversationId: group.conversationId,
+          override: parent,
+        });
+        const externalTask = tasks.create({
+          groupId: group.id,
+          assigneeBotId: external.id,
+          createdByBotId: botId,
+          title: "External step",
+          instructions: "Use the external agent model",
+        });
+        expect(externalTask.inheritedModelOverride).toBeUndefined();
+        expect(tasks.get(externalTask.id)?.inheritedModelOverride).toBeUndefined();
+        const sibling = tasks.create({
+          groupId: group.id,
+          assigneeBotId: owner.id,
+          createdByBotId: botId,
+          title: "Second step",
+          instructions: "Test inheritance",
+        });
+        const inherited = category === "chat" ? parent : undefined;
+        expect(sibling.inheritedModelOverride).toEqual(inherited);
+        expect(tasks.get(task.id)?.inheritedModelOverride).toEqual(inherited);
+        expect(
+          runModelOverride(db, owner, { conversationId: group.conversationId, groupId: group.id }),
+        ).toEqual(inherited);
+        const cleared = await peer.call("groups.taskModel.set", {
+          taskId: task.id,
+          override: null,
+        });
+        expect(cleared.modelOverride).toBeUndefined();
+        expect(cleared.inheritedModelOverride).toEqual(inherited);
+        expect(runModelOverride(db, owner, scope)).toEqual(inherited);
+        await peer.call("chat.topicModel.set", {
+          conversationId: task.threadConversationId,
+          override: selection,
+        });
+        for (const conversationId of [group.conversationId, task.threadConversationId])
+          expect(runModelOverride(db, owner, { ...scope, conversationId })).toEqual(selection);
+        expect(
+          (await peer.call("groups.tasks", { groupId: group.id })).find((row) => row.id === task.id)
+            ?.inheritedModelOverride,
+        ).toEqual(selection);
+        await peer.call("groups.taskModel.set", { taskId: task.id, override });
+        expect(
+          runModelOverride(db, owner, { ...scope, conversationId: group.conversationId }),
+        ).toEqual(expected);
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  it("opens the session with the topic's thinking level and keeps a same-model context hint silent", async () => {
+    await configure();
+    vi.mocked(runtime.listModels).mockResolvedValue([
+      { ...model, reasoning: true, thinkingLevels: ["off", "high", "max"] },
+    ]);
+    const topic = await peer.call("topics.create", { botId });
+    const selection = { provider: model.provider, id: model.id };
+    estimateContext.mockResolvedValue({ tokens: 8100, model: selection });
+    const db = new DatabaseSync(join(dir, "pibot.db"));
+    try {
+      const routes = new DispatchModelRoutesRepo(db);
+      routes.set(topic.id, "topic", {
+        dispatchId: crypto.randomUUID(),
+        botId,
+        model: { ...selection, thinkingLevel: "high" },
+        needs: {},
+      });
+      await peer.call("chat.topicModel.set", {
+        conversationId: topic.id,
+        override: { ...selection, thinkingLevel: "max" },
+      });
+      expect(routes.get(topic.id)).toBeUndefined();
+      new BotSessionsRepo(db).set(botId, topic.id, join(dir, "fixture.jsonl"));
+      expect(await peer.call("chat.contextHint", { botId, conversationId: topic.id })).toEqual({
+        show: false,
+      });
+      expect(estimateContext).toHaveBeenCalledOnce();
+    } finally {
+      db.close();
+    }
+    await peer.call("chat.send", { botId, topicId: topic.id, text: "Hi" });
+    await waitPrompt();
+    expect(opened.at(-1)).toMatchObject({ model: selection, thinkingLevel: "max" });
   });
 
   it("rejects no_model before inserting any messages, using available models", async () => {

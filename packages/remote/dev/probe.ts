@@ -18,6 +18,7 @@ import { memoryPorts } from "./transport/memory.ts";
 
 async function main() {
   const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(new URL("../../storage/migrations/0001_init.sql", import.meta.url), "utf8"));
   const migration = readFileSync(
     new URL("../../storage/migrations/0070_remote_devices.sql", import.meta.url),
     "utf8",
@@ -278,11 +279,25 @@ async function main() {
       createdAt: new Date().toISOString(),
       finishedAt: null,
       modelOverride: { provider: "test", id: "max", thinkingLevel: "xhigh" as const },
+      inheritedModelOverride: { provider: "test", id: "parent", thinkingLevel: "max" as const },
     };
+    server.handle("groups.tasks", async () => [task]);
+    server.handle("audit.list", async () => [
+      {
+        id,
+        botId: id,
+        at: task.createdAt,
+        kind: "topic.model_override",
+        summary: "Set model",
+        detail: { modelId: "max", thinkingLevel: "max" },
+        runId: null,
+      },
+    ]);
     const delivered: string[] = [];
     const offTasks = client.on("group.task", ({ task }) => {
       assert.equal(task.modelOverride?.id, "max");
       assert.equal(task.instructions, "xhigh");
+      assert.equal(task.inheritedModelOverride?.thinkingLevel, "high");
       delivered.push(task.modelOverride?.thinkingLevel ?? "missing");
     });
     const cursor = buffer.seq;
@@ -294,12 +309,27 @@ async function main() {
     for (const expected of ["high", "xhigh"] as const) {
       if (expected === "xhigh") await client.call("devices.self", { extendedThinking: 1 });
       const events = await client.call("events.resume", { afterSeq: cursor });
+      const inherited = expected === "high" ? "high" : "max";
+      const [listed] = await client.call("groups.tasks", { groupId: id });
+      const [audit] = await client.call("audit.list", { botId: id });
+      assert.equal(listed?.modelOverride?.thinkingLevel, expected);
+      assert.equal(listed?.inheritedModelOverride?.thinkingLevel, inherited);
+      assert.equal(audit?.detail.thinkingLevel, inherited);
+      assert.equal(audit?.detail.modelId, "max");
       assert.deepEqual(
         events.map(
           (event) =>
             event.method === "group.task" && event.params.payload.task.modelOverride?.thinkingLevel,
         ),
         [expected, expected],
+      );
+      assert.deepEqual(
+        events.map(
+          (event) =>
+            event.method === "group.task" &&
+            event.params.payload.task.inheritedModelOverride?.thinkingLevel,
+        ),
+        [inherited, inherited],
       );
     }
     offTasks();

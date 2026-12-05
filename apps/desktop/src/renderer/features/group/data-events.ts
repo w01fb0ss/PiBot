@@ -37,7 +37,9 @@ export function subscribeGroupData(
         changed("runs");
     }),
     peer.on("groups.changed", (e) => {
-      if (e.groupId === groupId) changed("group", e.reason !== "updated");
+      if (e.groupId !== groupId) return;
+      changed("group", e.reason !== "updated");
+      changed("tasks");
     }),
     peer.on("group.paused", (e) => {
       if (e.groupId === groupId) changed("group");

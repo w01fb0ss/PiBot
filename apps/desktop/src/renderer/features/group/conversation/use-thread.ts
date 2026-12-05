@@ -40,7 +40,8 @@ export function useThread(
         previous.groupId === groupId &&
         previous.threadId === threadId &&
         previous.task &&
-        previous.task.status !== "open"
+        previous.task.status !== "open" &&
+        (!next?.task || next.task.status === "open")
           ? previous
           : next,
       );
@@ -79,14 +80,24 @@ export function useThread(
       if (!lifetime.signal.aborted && started === events.current)
         update({ peer, groupId, threadId, error: true });
     });
-    return () => lifetime.abort();
+    // An older open thread can be outside the group's first page of tasks.
+    const off = peer.on("groups.changed", (event) => {
+      if (event.groupId === groupId) retry((value) => value + 1);
+    });
+    return () => {
+      lifetime.abort();
+      off();
+    };
   }, [peer, groupId, threadId, known, revision]);
   const current =
     snapshot?.peer === peer && snapshot.groupId === groupId && snapshot.threadId === threadId
       ? snapshot
       : undefined;
   return {
-    task: current?.task && current.task.status !== "open" ? current.task : (known ?? current?.task),
+    task:
+      known?.status === "open" && current?.task && current.task.status !== "open"
+        ? current.task
+        : (known ?? current?.task),
     error: current?.error ?? false,
     retry: () => retry((v) => v + 1),
   };

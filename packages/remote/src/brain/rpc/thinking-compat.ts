@@ -3,6 +3,7 @@ import {
   type BufferedEvent,
   Events,
   type Group,
+  type GroupTask,
   type MethodResults,
   type ModelOverride,
   type ThinkingLevel,
@@ -28,6 +29,11 @@ function topic(value: { modelOverride?: ModelOverride }) {
   override(value.modelOverride);
 }
 
+function task(value: GroupTask) {
+  override(value.modelOverride);
+  override(value.inheritedModelOverride);
+}
+
 function group(value: Group) {
   override(value.topicModelOverride);
 }
@@ -41,7 +47,7 @@ const results: Projections = {
   "topics.create": topic,
   "topics.switch": topic,
   "groups.topics.list": (rows) => rows.forEach(topic),
-  "groups.tasks": (rows) => rows.forEach(topic),
+  "groups.tasks": (rows) => rows.forEach(task),
   "groups.list": (rows) => rows.forEach(group),
   "groups.get": group,
   "groups.create": group,
@@ -58,6 +64,7 @@ const results: Projections = {
   },
   "audit.list": (rows) => {
     for (const { detail } of rows) {
+      if (detail.thinkingLevel) detail.thinkingLevel = legacyThinkingLevel(detail.thinkingLevel);
       if (detail.dispatchThinking)
         detail.dispatchThinking = legacyThinkingLevel(detail.dispatchThinking);
     }
@@ -74,6 +81,6 @@ export function projectLegacyResult<K extends keyof MethodResults>(
 export function legacyThinkingEvent(event: BufferedEvent): BufferedEvent {
   if (event.method !== "group.task") return event;
   const payload = Events["group.task"].parse(event.params.payload);
-  topic(payload.task);
+  task(payload.task);
   return { ...event, params: { ...event.params, payload } };
 }

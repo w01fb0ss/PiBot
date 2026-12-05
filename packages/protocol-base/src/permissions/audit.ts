@@ -322,6 +322,7 @@ export const AuditDetailSchema = z.strictObject({
   messageCount: count.max(50).optional(),
   conversationCount: count.max(50).optional(),
   modelId: text.max(200).optional(),
+  thinkingLevel: ThinkingLevelSchema.optional(),
   previousModelId: text.max(200).optional(),
   imageMode: z.enum(["text-to-image", "image-to-image"]).optional(),
   imageCount: count.max(MAX_GENERATED_IMAGES).optional(),
