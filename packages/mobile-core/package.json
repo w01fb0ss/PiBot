@@ -1,0 +1,26 @@
+{
+  "name": "@pibot/mobile-core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "pibot": {
+    "layer": "L5"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./ports": "./src/ports/native-ports.ts",
+    "./bridge": "./src/bridge/core-bridge.ts",
+    "./jsvm": "./src/bridge/jsvm-entry.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@pibot/client-core": "workspace:0.0.0",
+    "@pibot/i18n": "workspace:0.0.0",
+    "@pibot/link": "workspace:0.0.0",
+    "@pibot/protocol": "workspace:0.0.0",
+    "@pibot/protocol-base": "workspace:0.0.0",
+    "zod": "4.6.5"
+  }
+}

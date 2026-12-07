@@ -133,7 +133,9 @@ export const RemoteSessionUpdateSchema = z.strictObject({
   pushToken: z
     .string()
     .max(256)
-    .regex(/^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]$/)
+    .regex(
+      /^(?:(?:ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]|HarmonyPushToken\[[A-Za-z0-9_.:-]+\])$/,
+    )
     .nullable()
     .optional(),
   language: z.enum(["zh", "en"]),

@@ -1,0 +1,329 @@
+import { ConfigurationConstant } from '@kit.AbilityKit';
+import { router } from '@kit.ArkUI';
+import { ApprovalView, AvatarLookView, PiBotStore } from '../core/PiBotStore';
+import { PiBotColors, resolveColors } from '../core/ThemeTokens';
+import { t } from '../core/I18n';
+import { BotAvatarView } from '../components/PiBotAvatar';
+import { PiBotIcon } from '../components/PiBotIcon';
+
+interface ApprovalParams {
+  approvalId: string;
+}
+
+@Entry
+@Component
+struct ApprovalDetailPage {
+  @StorageProp('colorMode') colorMode: ConfigurationConstant.ColorMode =
+    ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+  @StorageProp('statusBarHeightVp') statusBarHeight: number = 38;
+  @State card: ApprovalView | null = null;
+  @State botLook: AvatarLookView = {
+    name: 'Pi',
+    shape: 'blob',
+    color: 'orange',
+    eyes: 'round',
+  };
+  @State statusNotice: string = '';
+  @State showSteps: boolean = false;
+
+  private colors(): PiBotColors {
+    return resolveColors(this.colorMode);
+  }
+
+  aboutToAppear(): void {
+    const params = router.getParams() as ApprovalParams | undefined;
+    if (params) {
+      const store = PiBotStore.get();
+      this.card = store.approvals.find((a) => a.id === params.approvalId) ?? null;
+      if (this.card) {
+        const matched = store.conversations.find(
+          (c) =>
+            c.kind === 'bot' &&
+            (c.id === this.card?.botId || c.name === this.card?.botName),
+        );
+        if (matched && matched.looks.length > 0) {
+          this.botLook = matched.looks[0];
+        } else {
+          this.botLook = {
+            name: this.card.botName,
+            shape: 'blob',
+            color: 'orange',
+            eyes: 'round',
+          };
+        }
+      }
+    }
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column()
+        .width('100%')
+        .height(140)
+        .linearGradient({
+          angle: 150,
+          colors: [
+            ['#38FFA826', 0.0],
+            ['#00FFA826', 1.0],
+          ],
+        })
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP])
+
+      Column() {
+        Row({ space: 10 }) {
+          Stack({ alignContent: Alignment.Center }) {
+            PiBotIcon({
+              name: 'back',
+              iconColor: this.colors().textPrimary,
+              iconSize: 20,
+              iconStrokeWidth: 2,
+            })
+          }
+          .width(36)
+          .height(36)
+          .borderRadius(18)
+          .backgroundColor(this.colors().glassBg)
+          .onClick(() => router.back())
+
+          Text(t('approvalBar'))
+            .fontSize(18)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors().textPrimary)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: this.statusBarHeight + 6, bottom: 10 })
+
+        if (!this.card) {
+          Column({ space: 10 }) {
+            PiBotIcon({
+              name: 'shield',
+              iconColor: this.colors().textSecondary,
+              iconSize: 36,
+              iconStrokeWidth: 1.5,
+            })
+            Text(t('approvalGone'))
+              .fontSize(14)
+              .fontColor(this.colors().textSecondary)
+          }
+          .width('100%')
+          .padding({ top: 64 })
+          .alignItems(HorizontalAlign.Center)
+        } else {
+          Scroll() {
+            Column({ space: 14 }) {
+              Row({ space: 10 }) {
+                BotAvatarView({
+                  look: this.botLook,
+                  avatarSize: 38,
+                })
+                Column({ space: 2 }) {
+                  Text(this.card.botName)
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.colors().textPrimary)
+                  Text(
+                    this.card.riskLevel === 'dangerous' ? t('dangerOp') : '请求执行操作',
+                  )
+                    .fontSize(12)
+                    .fontColor(
+                      this.card.riskLevel === 'dangerous'
+                        ? this.colors().danger
+                        : this.colors().approvalsTint.ink,
+                    )
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+
+                Row({ space: 4 }) {
+                  PiBotIcon({
+                    name: 'shield',
+                    iconColor:
+                      this.card.riskLevel === 'dangerous'
+                        ? this.colors().danger
+                        : this.colors().approvalsTint.ink,
+                    iconSize: 13,
+                    iconStrokeWidth: 2,
+                  })
+                  Text(this.card.riskLevel === 'dangerous' ? t('dangerOp') : '待审批')
+                    .fontSize(11.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(
+                      this.card.riskLevel === 'dangerous'
+                        ? this.colors().danger
+                        : this.colors().approvalsTint.ink,
+                    )
+                }
+                .padding({ left: 9, right: 9, top: 4, bottom: 4 })
+                .borderRadius(10)
+                .backgroundColor(
+                  this.card.riskLevel === 'dangerous'
+                    ? this.colors().dangerBg
+                    : this.colors().approvalsTint.washTop,
+                )
+              }
+              .width('100%')
+              .padding(14)
+              .borderRadius(18)
+              .backgroundColor(this.colors().card)
+              .border({ width: 0.5, color: this.colors().border })
+              .shadow({ radius: 10, color: this.colors().shadowColor, offsetY: 1 })
+
+              Column({ space: 10 }) {
+                Text(this.card.actionTitle)
+                  .fontSize(17.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.colors().textPrimary)
+                  .width('100%')
+
+                if (this.card.summary.length > 0) {
+                  Text(this.card.summary)
+                    .fontSize(14)
+                    .lineHeight(20)
+                    .fontColor(this.colors().textPrimary)
+                    .width('100%')
+                    .padding(12)
+                    .backgroundColor(this.colors().bubble)
+                    .borderRadius(12)
+                    .copyOption(CopyOptions.LocalDevice)
+                }
+
+                if (this.card.directory) {
+                  Row({ space: 6 }) {
+                    PiBotIcon({
+                      name: 'folder',
+                      iconColor: this.colors().textSecondary,
+                      iconSize: 14,
+                      iconStrokeWidth: 1.7,
+                    })
+                    Text(this.card.directory)
+                      .fontSize(12.5)
+                      .fontColor(this.colors().textSecondary)
+                      .layoutWeight(1)
+                  }
+                  .width('100%')
+                }
+              }
+              .width('100%')
+              .padding(16)
+              .borderRadius(18)
+              .backgroundColor(this.colors().card)
+              .border({ width: 0.5, color: this.colors().border })
+              .shadow({ radius: 10, color: this.colors().shadowColor, offsetY: 1 })
+
+              if (this.card.policySteps.length > 0) {
+                Button(this.showSteps ? t('hideSteps') : t('showSteps'))
+                  .height(34)
+                  .fontSize(12.5)
+                  .fontColor(this.colors().textSecondary)
+                  .backgroundColor(this.colors().bubble)
+                  .borderRadius(17)
+                  .padding({ left: 14, right: 14 })
+                  .onClick(() => {
+                    this.showSteps = !this.showSteps;
+                  })
+
+                if (this.showSteps) {
+                  Column({ space: 6 }) {
+                    ForEach(this.card.policySteps, (step: string) => {
+                      Text(`• ${step}`)
+                        .fontSize(12.5)
+                        .lineHeight(18)
+                        .fontColor(this.colors().textSecondary)
+                        .width('100%')
+                    })
+                  }
+                  .width('100%')
+                  .padding(14)
+                  .backgroundColor(this.colors().card)
+                  .border({ width: 0.5, color: this.colors().border })
+                  .borderRadius(14)
+                  .alignItems(HorizontalAlign.Start)
+                }
+              }
+
+              if (this.card.desktopOnly) {
+                Text(t('desktopOnly'))
+                  .fontSize(13)
+                  .fontColor(this.colors().danger)
+                  .backgroundColor(this.colors().dangerBg)
+                  .padding(12)
+                  .borderRadius(14)
+                  .width('100%')
+              } else {
+                Row({ space: 10 }) {
+                  Button(t('deny'))
+                    .layoutWeight(1)
+                    .height(44)
+                    .borderRadius(22)
+                    .backgroundColor(this.colors().dangerBg)
+                    .fontColor(this.colors().danger)
+                    .onClick(async () => {
+                      if (this.card) {
+                        await PiBotStore.get().decideApproval(this.card, 'deny');
+                        router.back();
+                      }
+                    })
+                  Button(this.card.riskLevel === 'dangerous' ? t('faceConfirm') : t('allow'))
+                    .layoutWeight(1)
+                    .height(44)
+                    .borderRadius(22)
+                    .backgroundColor(
+                      this.card.riskLevel === 'dangerous'
+                        ? this.colors().danger
+                        : this.colors().ok,
+                    )
+                    .fontColor('#FFFFFF')
+                    .onClick(async () => {
+                      if (this.card) {
+                        const ok = await PiBotStore.get().decideApproval(this.card, 'allow');
+                        if (ok) {
+                          router.back();
+                        } else {
+                          this.statusNotice = t('denied');
+                        }
+                      }
+                    })
+                }
+                .width('100%')
+                .margin({ top: 4 })
+
+                if (this.card.rememberable && this.card.riskLevel !== 'dangerous') {
+                  Button(t('remember'))
+                    .width('100%')
+                    .height(42)
+                    .borderRadius(21)
+                    .backgroundColor(this.colors().accentBg)
+                    .fontColor(this.colors().accent)
+                    .onClick(async () => {
+                      if (this.card) {
+                        await PiBotStore.get().decideApproval(this.card, 'allow_remember');
+                        router.back();
+                      }
+                    })
+                }
+              }
+
+              if (this.statusNotice) {
+                Text(this.statusNotice)
+                  .fontSize(12.5)
+                  .fontColor(this.colors().danger)
+              }
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 4, bottom: 32 })
+            .alignItems(HorizontalAlign.Start)
+          }
+          .layoutWeight(1)
+        }
+      }
+      .width('100%')
+      .height('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.colors().bg)
+  }
+}

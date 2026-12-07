@@ -550,6 +550,15 @@ importers:
         specifier: 7.3.7
         version: 7.3.7(@types/node@26.6.4)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.2)(yaml@2.9.0)
 
+  apps/harmony:
+    dependencies:
+      '@pibot/mobile-core':
+        specifier: workspace:0.0.0
+        version: link:../../packages/mobile-core
+      '@pibot/ui':
+        specifier: workspace:0.0.0
+        version: link:../../packages/ui
+
   apps/mobile:
     dependencies:
       '@config-plugins/react-native-webrtc':
@@ -694,6 +703,8 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+
+  apps/pi-package: {}
 
   apps/plugins/calendar:
     dependencies:
@@ -1424,6 +1435,27 @@ importers:
       '@pibot/storage':
         specifier: workspace:0.0.0
         version: link:../storage
+      zod:
+        specifier: 4.6.5
+        version: 4.6.5
+
+  packages/mobile-core:
+    dependencies:
+      '@pibot/client-core':
+        specifier: workspace:0.0.0
+        version: link:../client-core
+      '@pibot/i18n':
+        specifier: workspace:0.0.0
+        version: link:../i18n
+      '@pibot/link':
+        specifier: workspace:0.0.0
+        version: link:../link
+      '@pibot/protocol':
+        specifier: workspace:0.0.0
+        version: link:../protocol
+      '@pibot/protocol-base':
+        specifier: workspace:0.0.0
+        version: link:../protocol-base
       zod:
         specifier: 4.6.5
         version: 4.6.5

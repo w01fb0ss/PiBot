@@ -1,0 +1,16 @@
+{
+  "name": "@pibot/harmony",
+  "version": "0.1.3",
+  "private": true,
+  "type": "module",
+  "pibot": {
+    "layer": "L5"
+  },
+  "scripts": {
+    "bundle:core": "node scripts/bundle-core.mjs"
+  },
+  "dependencies": {
+    "@pibot/mobile-core": "workspace:0.0.0",
+    "@pibot/ui": "workspace:0.0.0"
+  }
+}

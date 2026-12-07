@@ -1,6 +1,7 @@
 import { parsePushRequest, validateRoomTicket } from "@pibot/link/room";
 import { readBody } from "../push/body.ts";
 import { sendExpo } from "../push/expo.ts";
+import { isHarmonyPushToken, sendHarmonyPush } from "../push/harmony.ts";
 import { relayRole } from "../room/attachment.ts";
 import { countConnection, readStats } from "../stats/stats.ts";
 import { bounded } from "./deadline.ts";
@@ -13,8 +14,6 @@ export function createRelay(expoTransport: typeof fetch = fetch) {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]);
       try {
         if (url.pathname === "/push" && request.method === "POST") {
-          if (!env.EXPO_ACCESS_TOKEN) return new Response(null, { status: 503 });
-
           let push: ReturnType<typeof parsePushRequest>;
           try {
             push = parsePushRequest(await readBody(request, signal));
@@ -23,6 +22,23 @@ export function createRelay(expoTransport: typeof fetch = fetch) {
           }
           if (!(await bounded(pushAllowed(push.room.roomId, env), signal)))
             return new Response(null, { status: 429 });
+
+          if (isHarmonyPushToken(push.expoToken)) {
+            if (!env.HARMONY_PUSH_PROJECT_ID || !env.HARMONY_PUSH_ACCESS_TOKEN)
+              return new Response(null, { status: 503 });
+            const sent = await sendHarmonyPush(
+              push,
+              env.HARMONY_PUSH_PROJECT_ID,
+              env.HARMONY_PUSH_ACCESS_TOKEN,
+              signal,
+              expoTransport,
+            );
+            return new Response(null, {
+              status: sent === "ok" ? 202 : sent === "unregistered" ? 410 : 502,
+            });
+          }
+
+          if (!env.EXPO_ACCESS_TOKEN) return new Response(null, { status: 503 });
           const sent = await sendExpo(push, env.EXPO_ACCESS_TOKEN, signal, expoTransport);
           // 410 tells the desktop to forget this token (DeviceNotRegistered); no body either way.
           return new Response(null, {

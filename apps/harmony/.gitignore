@@ -1,0 +1,23 @@
+# DevEco Studio / Hvigor / OHPM local caches and build artifacts
+.hvigor/
+.idea/
+.sign/
+build/
+entry/build/
+oh_modules/
+entry/oh_modules/
+local.properties
+*.hap
+*.app
+*.hsp
+*.har
+*.p12
+*.cer
+*.p7b
+*.csr
+
+# Generated JS bundles (rebuilt via `node scripts/bundle-core.mjs`)
+entry/src/main/ets/core/pibot_link_bundle.js
+entry/src/main/ets/core/pibot_i18n_bundle.js
+entry/src/main/ets/core/pibot_icons_bundle.js
+entry/src/main/resources/rawfile/pibot-mobile-core.js

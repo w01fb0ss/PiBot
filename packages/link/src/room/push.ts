@@ -52,7 +52,9 @@ export function parsePushRequest(value: unknown, now = Date.now()): PushRequest 
   if (
     Object.keys(v).sort().join(",") !== "expoToken,kind,room,route" ||
     typeof v.expoToken !== "string" ||
-    !/^Expo(nent)?PushToken\[[A-Za-z0-9_-]{1,200}\]$/.test(v.expoToken) ||
+    !/^(?:Expo(?:nent)?PushToken\[[A-Za-z0-9_-]{1,200}\]|HarmonyPushToken\[[A-Za-z0-9_.:-]{1,220}\])$/.test(
+      v.expoToken,
+    ) ||
     !(
       v.kind === "approval" ||
       v.kind === "run_done" ||

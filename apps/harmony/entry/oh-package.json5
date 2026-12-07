@@ -1,0 +1,13 @@
+{
+  "name": "entry",
+  "version": "0.1.3",
+  "description": "Pi Bot HarmonyOS NEXT entry ability",
+  "main": "",
+  "author": "Pi Bot",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@ohos/webrtc": "^1.0.5"
+  },
+  "devDependencies": {},
+  "dynamicDependencies": {}
+}
