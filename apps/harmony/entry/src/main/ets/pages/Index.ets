@@ -20,6 +20,68 @@ interface TabDescriptor {
   icon: string;
 }
 
+interface TodoStickerItem {
+  key: string;
+  emoji: string;
+}
+
+const TODO_COLORS: Array<string> = [
+  'coral',
+  'apricot',
+  'lemon',
+  'mint',
+  'sky',
+  'lavender',
+  'blossom',
+  'stone',
+];
+
+const TODO_STICKERS: Array<TodoStickerItem> = [
+  { key: 'phone', emoji: '📞' },
+  { key: 'cake', emoji: '🎂' },
+  { key: 'plane', emoji: '✈️' },
+  { key: 'pill', emoji: '💊' },
+  { key: 'work', emoji: '💼' },
+  { key: 'home', emoji: '🏠' },
+  { key: 'money', emoji: '💰' },
+  { key: 'book', emoji: '📚' },
+  { key: 'run', emoji: '🏃' },
+  { key: 'heart', emoji: '❤️' },
+  { key: 'star', emoji: '⭐' },
+  { key: 'meeting', emoji: '🗓️' },
+];
+
+function resolveTodoColorHex(color?: string): string {
+  switch (color) {
+    case 'coral':
+      return '#F06A6A';
+    case 'apricot':
+      return '#F59E56';
+    case 'lemon':
+      return '#E8C547';
+    case 'mint':
+      return '#4DC496';
+    case 'sky':
+      return '#4CA3FA';
+    case 'lavender':
+      return '#9B7BF7';
+    case 'blossom':
+      return '#F07BB5';
+    case 'stone':
+      return '#9CA3AF';
+    default:
+      return '#F59E56';
+  }
+}
+
+function resolveTodoStickerEmoji(sticker?: string): string {
+  if (!sticker) return '';
+  for (let i = 0; i < TODO_STICKERS.length; i++) {
+    if (TODO_STICKERS[i].key === sticker) return TODO_STICKERS[i].emoji;
+  }
+  return '';
+}
+
 interface CalendarCell {
   key: string;
   day: number;
@@ -118,9 +180,14 @@ struct Index {
   @State todosUndatedCount: number = 0;
   @State searchQuery: string = '';
   @State newTodoTitle: string = '';
+  @State newTodoDate: string = '';
   @State newTodoTime: string = '';
+  @State newTodoEndDate: string = '';
+  @State newTodoColor: string = 'apricot';
+  @State newTodoSticker: string = '';
   @State newTodoUndated: boolean = false;
   @State newTodoError: string = '';
+  @State confirmingDeleteTodo: boolean = false;
   @State editingTodoId: string | null = null;
   @State showNewTodoInput: boolean = false;
   @State undatedExpanded: boolean = false;
@@ -462,19 +529,61 @@ struct Index {
   private openNewTodoEditor(): void {
     this.editingTodoId = null;
     this.newTodoTitle = '';
+    this.newTodoDate = this.selectedDay || this.localTodayKey();
     this.newTodoTime = '';
+    this.newTodoEndDate = '';
+    this.newTodoColor = 'apricot';
+    this.newTodoSticker = '';
     this.newTodoUndated = false;
     this.newTodoError = '';
+    this.confirmingDeleteTodo = false;
     this.showNewTodoInput = true;
   }
 
   private openEditTodoEditor(todo: TodoView): void {
     this.editingTodoId = todo.id;
     this.newTodoTitle = todo.title;
+    this.newTodoDate = todo.date;
     this.newTodoTime = todo.time ?? '';
+    this.newTodoEndDate = todo.endDate ?? '';
+    this.newTodoColor = todo.color ?? 'apricot';
+    this.newTodoSticker = todo.sticker ?? '';
     this.newTodoUndated = !todo.date;
     this.newTodoError = '';
+    this.confirmingDeleteTodo = false;
     this.showNewTodoInput = true;
+  }
+
+  private openTodoDatePicker(target: 'start' | 'end'): void {
+    const baseStr =
+      target === 'end'
+        ? (this.newTodoEndDate || this.newTodoDate || this.selectedDay)
+        : (this.newTodoDate || this.selectedDay || this.localTodayKey());
+    const parts = baseStr.split('-');
+    const initial =
+      parts.length === 3
+        ? new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
+        : new Date();
+    DatePickerDialog.show({
+      start: new Date('2020-01-01'),
+      end: new Date('2035-12-31'),
+      selected: initial,
+      onDateAccept: (value: Date) => {
+        const y = value.getFullYear();
+        const m = String(value.getMonth() + 1).padStart(2, '0');
+        const d = String(value.getDate()).padStart(2, '0');
+        const picked = `${y}-${m}-${d}`;
+        if (target === 'start') {
+          this.newTodoDate = picked;
+          this.newTodoUndated = false;
+          if (this.newTodoEndDate && this.newTodoEndDate < picked) {
+            this.newTodoEndDate = '';
+          }
+        } else {
+          this.newTodoEndDate = picked;
+        }
+      },
+    });
   }
 
   private openTodoTimePicker(): void {
@@ -500,21 +609,46 @@ struct Index {
       this.newTodoError = this.uiLang === 'en' ? 'Please enter a to-do title' : '请输入待办内容';
       return;
     }
+    const dateVal = this.newTodoUndated ? '' : this.newTodoDate;
+    const endVal = dateVal && this.newTodoEndDate ? this.newTodoEndDate : '';
+    if (endVal && endVal < dateVal) {
+      this.newTodoError =
+        this.uiLang === 'en' ? 'End date cannot be before start date' : '结束日期不能早于开始日期';
+      return;
+    }
     this.newTodoError = '';
-    const dateVal = this.newTodoUndated ? '' : this.selectedDay;
-    const timeVal = this.newTodoUndated ? '' : this.newTodoTime.trim();
+    const timeVal = dateVal ? this.newTodoTime.trim() : '';
     if (this.editingTodoId) {
-      PiBotStore.get().updateTodo(this.editingTodoId, title, dateVal, timeVal);
+      PiBotStore.get().updateTodo(
+        this.editingTodoId,
+        title,
+        dateVal,
+        timeVal,
+        endVal,
+        this.newTodoColor,
+        this.newTodoSticker,
+      );
     } else {
-      PiBotStore.get().addTodo(title, dateVal, timeVal);
-      if (this.newTodoUndated) {
+      PiBotStore.get().addTodo(
+        title,
+        dateVal,
+        timeVal,
+        endVal,
+        this.newTodoColor,
+        this.newTodoSticker,
+      );
+      if (!dateVal) {
         this.undatedExpanded = true;
+      } else {
+        this.selectedDay = dateVal;
       }
     }
     this.editingTodoId = null;
     this.newTodoTitle = '';
     this.newTodoTime = '';
+    this.newTodoEndDate = '';
     this.newTodoUndated = false;
+    this.confirmingDeleteTodo = false;
     this.showNewTodoInput = false;
   }
 
@@ -1037,152 +1171,6 @@ struct Index {
               .padding({ left: 16, right: 16 })
           }
 
-          if (this.showNewTodoInput) {
-            Column({ space: 10 }) {
-              TextInput({
-                placeholder: this.uiLang === 'en' ? 'What needs to be done?' : '输入待办内容…',
-                text: this.newTodoTitle,
-              })
-                .height(42)
-                .fontSize(15)
-                .fontColor(this.colors().textPrimary)
-                .placeholderColor(this.colors().textSecondary)
-                .backgroundColor(this.colors().bubble)
-                .borderRadius(12)
-                .padding({ left: 12, right: 12 })
-                .enterKeyType(EnterKeyType.Done)
-                .onChange((val: string) => {
-                  this.newTodoTitle = val;
-                  if (this.newTodoError && val.trim().length > 0) {
-                    this.newTodoError = '';
-                  }
-                })
-                .onSubmit(() => this.saveTodoEditor())
-
-              if (this.newTodoError.length > 0) {
-                Text(this.newTodoError)
-                  .fontSize(12)
-                  .fontColor(this.colors().danger)
-                  .width('100%')
-              }
-
-              Row({ space: 8 }) {
-                Button(this.newTodoUndated ? this.tr('todoNoDate') : this.selectedDay)
-                  .height(34)
-                  .fontSize(12.5)
-                  .fontColor(
-                    this.newTodoUndated ? this.colors().todosTint.ink : this.colors().textPrimary,
-                  )
-                  .backgroundColor(
-                    this.newTodoUndated ? this.colors().accentBg : this.colors().bubble,
-                  )
-                  .borderRadius(17)
-                  .padding({ left: 12, right: 12 })
-                  .onClick(() => {
-                    this.newTodoUndated = !this.newTodoUndated;
-                  })
-
-                if (!this.newTodoUndated) {
-                  Row({ space: 6 }) {
-                    PiBotIcon({
-                      name: 'clock',
-                      iconColor: this.newTodoTime
-                        ? this.colors().todosTint.ink
-                        : this.colors().textSecondary,
-                      iconSize: 14,
-                      iconStrokeWidth: 1.8,
-                    })
-                    Text(
-                      this.newTodoTime
-                        ? this.newTodoTime
-                        : (this.uiLang === 'en' ? 'Add time' : '选择时间'),
-                    )
-                      .fontSize(12.5)
-                      .fontColor(
-                        this.newTodoTime
-                          ? this.colors().todosTint.ink
-                          : this.colors().textSecondary,
-                      )
-                  }
-                  .height(34)
-                  .padding({ left: 12, right: 12 })
-                  .backgroundColor(
-                    this.newTodoTime ? this.colors().accentBg : this.colors().bubble,
-                  )
-                  .borderRadius(17)
-                  .onClick(() => this.openTodoTimePicker())
-
-                  if (this.newTodoTime.length > 0) {
-                    Stack({ alignContent: Alignment.Center }) {
-                      PiBotIcon({
-                        name: 'close',
-                        iconColor: this.colors().textSecondary,
-                        iconSize: 13,
-                        iconStrokeWidth: 2,
-                      })
-                    }
-                    .width(28)
-                    .height(28)
-                    .borderRadius(14)
-                    .backgroundColor(this.colors().bubble)
-                    .onClick(() => {
-                      this.newTodoTime = '';
-                    })
-                  }
-                  Blank()
-                } else {
-                  Blank()
-                }
-              }
-              .width('100%')
-
-              Row({ space: 8 }) {
-                if (this.editingTodoId) {
-                  Button(this.uiLang === 'en' ? 'Delete' : '删除')
-                    .height(36)
-                    .fontSize(13)
-                    .fontColor(this.colors().danger)
-                    .backgroundColor(this.colors().dangerBg)
-                    .borderRadius(18)
-                    .padding({ left: 14, right: 14 })
-                    .onClick(() => {
-                      if (this.editingTodoId) {
-                        PiBotStore.get().deleteTodo(this.editingTodoId);
-                      }
-                      this.editingTodoId = null;
-                      this.showNewTodoInput = false;
-                    })
-                }
-                Blank()
-                Button(this.tr('cancel'))
-                  .height(36)
-                  .fontSize(13)
-                  .fontColor(this.colors().textSecondary)
-                  .backgroundColor(this.colors().bubble)
-                  .borderRadius(18)
-                  .padding({ left: 14, right: 14 })
-                  .onClick(() => {
-                    this.editingTodoId = null;
-                    this.showNewTodoInput = false;
-                  })
-                Button(this.tr('confirm'))
-                  .height(36)
-                  .fontSize(13)
-                  .fontColor('#FFFFFF')
-                  .backgroundColor(this.colors().todosTint.fill)
-                  .borderRadius(18)
-                  .padding({ left: 16, right: 16 })
-                  .onClick(() => this.saveTodoEditor())
-              }
-              .width('100%')
-            }
-            .width('100%')
-            .padding(14)
-            .backgroundColor(this.colors().card)
-            .borderRadius(18)
-            .shadow({ radius: 12, color: this.colors().shadowColor, offsetY: 2 })
-          }
-
           // Selected Day Section (matching "12月5日 周六 · N 项")
           Text(
             t2(
@@ -1210,23 +1198,41 @@ struct Index {
           } else {
             Column({ space: 8 }) {
               ForEach(this.selectedDayTodos(), (todo: TodoView) => {
-                Row({ space: 12 }) {
+                Row({ space: 10 }) {
+                  Column()
+                    .width(4)
+                    .height(30)
+                    .borderRadius(2)
+                    .backgroundColor(resolveTodoColorHex(todo.color))
                   Checkbox()
                     .select(todo.completed)
-                    .selectedColor(this.colors().todosTint.fill)
+                    .selectedColor(resolveTodoColorHex(todo.color))
                     .onChange(() => PiBotStore.get().toggleTodo(todo.id))
                   Column({ space: 3 }) {
-                    Text(todo.title)
-                      .fontSize(15)
-                      .fontColor(todo.completed ? this.colors().textSecondary : this.colors().textPrimary)
-                      .decoration({
-                        type: todo.completed ? TextDecorationType.LineThrough : TextDecorationType.None,
-                      })
+                    Row({ space: 6 }) {
+                      if (resolveTodoStickerEmoji(todo.sticker).length > 0) {
+                        Text(resolveTodoStickerEmoji(todo.sticker))
+                          .fontSize(15)
+                      }
+                      Text(todo.title)
+                        .fontSize(15)
+                        .fontColor(todo.completed ? this.colors().textSecondary : this.colors().textPrimary)
+                        .decoration({
+                          type: todo.completed ? TextDecorationType.LineThrough : TextDecorationType.None,
+                        })
+                        .layoutWeight(1)
+                    }
+                    .width('100%')
                     Row({ space: 6 }) {
                       if (todo.time) {
                         Text(todo.time)
                           .fontSize(12)
                           .fontColor(this.colors().todosTint.ink)
+                      }
+                      if (todo.endDate && todo.endDate !== todo.date) {
+                        Text(`→ ${todo.endDate}`)
+                          .fontSize(12)
+                          .fontColor(this.colors().textSecondary)
                       }
                       if (todo.syncState === 'pending_sync') {
                         Text(this.tr('todoUnsynced'))
@@ -1244,7 +1250,7 @@ struct Index {
                 .backgroundColor(this.colors().card)
                 .borderRadius(16)
                 .shadow({ radius: 10, color: this.colors().shadowColor, offsetY: 1 })
-              }, (todo: TodoView) => `${todo.id}_${todo.completed}_${todo.title}_${todo.time ?? ''}_${todo.syncState}`)
+              }, (todo: TodoView) => `${todo.id}_${todo.completed}_${todo.title}_${todo.time ?? ''}_${todo.color ?? ''}_${todo.sticker ?? ''}_${todo.endDate ?? ''}_${todo.syncState}`)
             }
             .width('100%')
           }
@@ -2826,6 +2832,443 @@ struct Index {
         }
         .width('100%')
         .height('100%')
+      }
+
+      if (this.showNewTodoInput) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('#66000000')
+            .onClick(() => {
+              this.showNewTodoInput = false;
+              this.confirmingDeleteTodo = false;
+            })
+
+          Column({ space: 14 }) {
+            Row() {
+              Column()
+                .width(36)
+                .height(4)
+                .borderRadius(2)
+                .backgroundColor(this.colors().border)
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+
+            Row() {
+              Text(
+                this.editingTodoId
+                  ? (this.uiLang === 'en' ? 'Edit to-do' : '编辑待办')
+                  : (this.uiLang === 'en' ? 'New to-do' : '新建待办'),
+              )
+                .fontSize(18)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.colors().textPrimary)
+                .layoutWeight(1)
+
+              Stack({ alignContent: Alignment.Center }) {
+                PiBotIcon({
+                  name: 'close',
+                  iconColor: this.colors().textSecondary,
+                  iconSize: 16,
+                  iconStrokeWidth: 2,
+                })
+              }
+              .width(30)
+              .height(30)
+              .borderRadius(15)
+              .backgroundColor(this.colors().bubble)
+              .onClick(() => {
+                this.showNewTodoInput = false;
+                this.confirmingDeleteTodo = false;
+              })
+            }
+            .width('100%')
+
+            Scroll() {
+              Column({ space: 14 }) {
+                TextInput({
+                  placeholder: this.uiLang === 'en' ? 'What needs to be done?' : '输入待办标题…',
+                  text: this.newTodoTitle,
+                })
+                  .height(44)
+                  .fontSize(15)
+                  .fontColor(this.colors().textPrimary)
+                  .placeholderColor(this.colors().textSecondary)
+                  .backgroundColor(this.colors().bubble)
+                  .borderRadius(14)
+                  .padding({ left: 14, right: 14 })
+                  .enterKeyType(EnterKeyType.Done)
+                  .onChange((val: string) => {
+                    this.newTodoTitle = val;
+                    if (this.newTodoError && val.trim().length > 0) {
+                      this.newTodoError = '';
+                    }
+                  })
+                  .onSubmit(() => this.saveTodoEditor())
+
+                // Date row
+                Column({ space: 6 }) {
+                  Text(this.uiLang === 'en' ? 'Date' : '日期')
+                    .fontSize(12.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors().textSecondary)
+                    .width('100%')
+                  Row({ space: 8 }) {
+                    Row({ space: 6 }) {
+                      PiBotIcon({
+                        name: 'calendar',
+                        iconColor: !this.newTodoUndated
+                          ? this.colors().todosTint.ink
+                          : this.colors().textSecondary,
+                        iconSize: 15,
+                        iconStrokeWidth: 1.8,
+                      })
+                      Text(
+                        this.newTodoUndated
+                          ? this.tr('todoNoDate')
+                          : (this.newTodoDate || this.selectedDay),
+                      )
+                        .fontSize(13.5)
+                        .fontColor(
+                          !this.newTodoUndated
+                            ? this.colors().todosTint.ink
+                            : this.colors().textSecondary,
+                        )
+                    }
+                    .height(36)
+                    .padding({ left: 12, right: 14 })
+                    .backgroundColor(
+                      !this.newTodoUndated ? this.colors().accentBg : this.colors().bubble,
+                    )
+                    .borderRadius(18)
+                    .onClick(() => this.openTodoDatePicker('start'))
+
+                    if (!this.newTodoUndated) {
+                      Row({ space: 4 }) {
+                        PiBotIcon({
+                          name: 'close',
+                          iconColor: this.colors().textSecondary,
+                          iconSize: 13,
+                          iconStrokeWidth: 2,
+                        })
+                        Text(this.uiLang === 'en' ? 'Clear' : '不定日期')
+                          .fontSize(12.5)
+                          .fontColor(this.colors().textSecondary)
+                      }
+                      .height(36)
+                      .padding({ left: 10, right: 12 })
+                      .backgroundColor(this.colors().bubble)
+                      .borderRadius(18)
+                      .onClick(() => {
+                        this.newTodoUndated = true;
+                        this.newTodoTime = '';
+                        this.newTodoEndDate = '';
+                      })
+                    }
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+
+                // Time & End Date (only when dated)
+                if (!this.newTodoUndated) {
+                  Row({ space: 12 }) {
+                    Column({ space: 6 }) {
+                      Text(this.uiLang === 'en' ? 'Time (optional)' : '时间（选填）')
+                        .fontSize(12.5)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.colors().textSecondary)
+                        .width('100%')
+                      Row({ space: 6 }) {
+                        Row({ space: 6 }) {
+                          PiBotIcon({
+                            name: 'clock',
+                            iconColor: this.newTodoTime
+                              ? this.colors().todosTint.ink
+                              : this.colors().textSecondary,
+                            iconSize: 14,
+                            iconStrokeWidth: 1.8,
+                          })
+                          Text(
+                            this.newTodoTime
+                              ? this.newTodoTime
+                              : (this.uiLang === 'en' ? 'Pick time' : '选择时间'),
+                          )
+                            .fontSize(13)
+                            .fontColor(
+                              this.newTodoTime
+                                ? this.colors().todosTint.ink
+                                : this.colors().textSecondary,
+                            )
+                        }
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .backgroundColor(
+                          this.newTodoTime ? this.colors().accentBg : this.colors().bubble,
+                        )
+                        .borderRadius(18)
+                        .onClick(() => this.openTodoTimePicker())
+
+                        if (this.newTodoTime.length > 0) {
+                          Stack({ alignContent: Alignment.Center }) {
+                            PiBotIcon({
+                              name: 'close',
+                              iconColor: this.colors().textSecondary,
+                              iconSize: 12,
+                              iconStrokeWidth: 2,
+                            })
+                          }
+                          .width(28)
+                          .height(28)
+                          .borderRadius(14)
+                          .backgroundColor(this.colors().bubble)
+                          .onClick(() => {
+                            this.newTodoTime = '';
+                          })
+                        }
+                      }
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+
+                    Column({ space: 6 }) {
+                      Text(this.uiLang === 'en' ? 'End date (optional)' : '结束日期（选填）')
+                        .fontSize(12.5)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.colors().textSecondary)
+                        .width('100%')
+                      Row({ space: 6 }) {
+                        Row({ space: 6 }) {
+                          PiBotIcon({
+                            name: 'calendar',
+                            iconColor: this.newTodoEndDate
+                              ? this.colors().todosTint.ink
+                              : this.colors().textSecondary,
+                            iconSize: 14,
+                            iconStrokeWidth: 1.8,
+                          })
+                          Text(
+                            this.newTodoEndDate
+                              ? this.newTodoEndDate
+                              : (this.uiLang === 'en' ? 'Single day' : '仅当天'),
+                          )
+                            .fontSize(13)
+                            .fontColor(
+                              this.newTodoEndDate
+                                ? this.colors().todosTint.ink
+                                : this.colors().textSecondary,
+                            )
+                        }
+                        .height(36)
+                        .padding({ left: 12, right: 12 })
+                        .backgroundColor(
+                          this.newTodoEndDate ? this.colors().accentBg : this.colors().bubble,
+                        )
+                        .borderRadius(18)
+                        .onClick(() => this.openTodoDatePicker('end'))
+
+                        if (this.newTodoEndDate.length > 0) {
+                          Stack({ alignContent: Alignment.Center }) {
+                            PiBotIcon({
+                              name: 'close',
+                              iconColor: this.colors().textSecondary,
+                              iconSize: 12,
+                              iconStrokeWidth: 2,
+                            })
+                          }
+                          .width(28)
+                          .height(28)
+                          .borderRadius(14)
+                          .backgroundColor(this.colors().bubble)
+                          .onClick(() => {
+                            this.newTodoEndDate = '';
+                          })
+                        }
+                      }
+                    }
+                    .alignItems(HorizontalAlign.Start)
+                    .layoutWeight(1)
+                  }
+                  .width('100%')
+                }
+
+                // Color picker (8 colors matching Android TodoSheet)
+                Column({ space: 8 }) {
+                  Text(this.uiLang === 'en' ? 'Color' : '颜色')
+                    .fontSize(12.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors().textSecondary)
+                    .width('100%')
+                  Row({ space: 12 }) {
+                    ForEach(
+                      TODO_COLORS,
+                      (cKey: string) => {
+                        Stack({ alignContent: Alignment.Center }) {
+                          Column()
+                            .width(28)
+                            .height(28)
+                            .borderRadius(14)
+                            .backgroundColor(resolveTodoColorHex(cKey))
+                            .border({
+                              width: this.newTodoColor === cKey ? 2.5 : 0,
+                              color: this.colors().textPrimary,
+                            })
+                        }
+                        .width(32)
+                        .height(32)
+                        .onClick(() => {
+                          this.newTodoColor = cKey;
+                        })
+                      },
+                      (cKey: string) => `${cKey}_${this.newTodoColor === cKey}`,
+                    )
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+
+                // Sticker picker (None + 12 emoji stickers matching Android TodoSheet)
+                Column({ space: 8 }) {
+                  Text(this.uiLang === 'en' ? 'Sticker' : '贴纸')
+                    .fontSize(12.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors().textSecondary)
+                    .width('100%')
+                  Flex({
+                    wrap: FlexWrap.Wrap,
+                    space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } },
+                  }) {
+                    Text(this.uiLang === 'en' ? 'None' : '无')
+                      .fontSize(12.5)
+                      .fontColor(
+                        this.newTodoSticker === ''
+                          ? this.colors().todosTint.ink
+                          : this.colors().textSecondary,
+                      )
+                      .height(36)
+                      .padding({ left: 12, right: 12 })
+                      .textAlign(TextAlign.Center)
+                      .backgroundColor(
+                        this.newTodoSticker === ''
+                          ? this.colors().accentBg
+                          : this.colors().bubble,
+                      )
+                      .borderRadius(18)
+                      .onClick(() => {
+                        this.newTodoSticker = '';
+                      })
+
+                    ForEach(
+                      TODO_STICKERS,
+                      (st: TodoStickerItem) => {
+                        Stack({ alignContent: Alignment.Center }) {
+                          Text(st.emoji).fontSize(18)
+                        }
+                        .width(36)
+                        .height(36)
+                        .borderRadius(18)
+                        .backgroundColor(
+                          this.newTodoSticker === st.key
+                            ? this.colors().accentBg
+                            : this.colors().bubble,
+                        )
+                        .onClick(() => {
+                          this.newTodoSticker = st.key;
+                        })
+                      },
+                      (st: TodoStickerItem) => `${st.key}_${this.newTodoSticker === st.key}`,
+                    )
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+
+                if (this.newTodoError.length > 0) {
+                  Text(this.newTodoError)
+                    .fontSize(12.5)
+                    .fontColor(this.colors().danger)
+                    .width('100%')
+                }
+
+                Button(this.uiLang === 'en' ? 'Save' : '保存')
+                  .width('100%')
+                  .height(46)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#FFFFFF')
+                  .backgroundColor(this.colors().todosTint.fill)
+                  .borderRadius(23)
+                  .margin({ top: 4 })
+                  .onClick(() => this.saveTodoEditor())
+
+                if (this.editingTodoId) {
+                  if (this.confirmingDeleteTodo) {
+                    Column({ space: 8 }) {
+                      Text(this.uiLang === 'en' ? 'Delete this to-do?' : '确定删除这条待办吗？')
+                        .fontSize(13)
+                        .fontColor(this.colors().textSecondary)
+                        .width('100%')
+                      Row({ space: 10 }) {
+                        Button(this.tr('cancel'))
+                          .layoutWeight(1)
+                          .height(42)
+                          .fontSize(14)
+                          .fontColor(this.colors().textPrimary)
+                          .backgroundColor(this.colors().bubble)
+                          .borderRadius(21)
+                          .onClick(() => {
+                            this.confirmingDeleteTodo = false;
+                          })
+                        Button(this.uiLang === 'en' ? 'Delete' : '确认删除')
+                          .layoutWeight(1)
+                          .height(42)
+                          .fontSize(14)
+                          .fontColor('#FFFFFF')
+                          .backgroundColor(this.colors().danger)
+                          .borderRadius(21)
+                          .onClick(() => {
+                            if (this.editingTodoId) {
+                              PiBotStore.get().deleteTodo(this.editingTodoId);
+                            }
+                            this.editingTodoId = null;
+                            this.confirmingDeleteTodo = false;
+                            this.showNewTodoInput = false;
+                          })
+                      }
+                      .width('100%')
+                    }
+                    .width('100%')
+                  } else {
+                    Button(this.uiLang === 'en' ? 'Delete' : '删除待办')
+                      .width('100%')
+                      .height(44)
+                      .fontSize(14.5)
+                      .fontColor(this.colors().danger)
+                      .backgroundColor(this.colors().dangerBg)
+                      .borderRadius(22)
+                      .onClick(() => {
+                        this.confirmingDeleteTodo = true;
+                      })
+                  }
+                }
+              }
+              .width('100%')
+              .padding({ bottom: 8 })
+            }
+            .constraintSize({ maxHeight: '72%' })
+            .scrollBar(BarState.Off)
+          }
+          .width('100%')
+          .padding({ left: 20, right: 20, top: 10, bottom: 28 })
+          .backgroundColor(this.colors().card)
+          .borderRadius({ topLeft: 24, topRight: 24 })
+          .shadow({ radius: 24, color: '#26000000', offsetY: -4 })
+        }
+        .width('100%')
+        .height('100%')
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
       }
 
       if (this.confirmingUnpair && this.activeComputer()) {

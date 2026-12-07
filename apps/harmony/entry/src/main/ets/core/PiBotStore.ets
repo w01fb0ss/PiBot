@@ -203,6 +203,8 @@ export interface TodoView {
   date: string;
   time?: string;
   endDate?: string;
+  color?: string;
+  sticker?: string;
   completed: boolean;
   syncState: 'synced' | 'pending_sync';
   updatedAt?: string;
@@ -590,6 +592,8 @@ interface RawPersonalTodo {
   title?: string;
   dueAt?: string | null;
   endAt?: string | null;
+  color?: string | null;
+  sticker?: string | null;
   status?: string;
   updatedAt?: string;
   createdAt?: string;
@@ -606,12 +610,18 @@ interface PersonalTodosCreateParams {
   requestId: string;
   title: string;
   dueAt: string | null;
+  endAt?: string | null;
+  color?: string | null;
+  sticker?: string | null;
 }
 
 interface PersonalTodosUpdateParams {
   id: string;
   title: string;
   dueAt: string | null;
+  endAt?: string | null;
+  color?: string | null;
+  sticker?: string | null;
 }
 
 interface PersonalTodosStatusParams {
@@ -2825,6 +2835,8 @@ export class PiBotStore {
       date: datePart,
       time: timePart,
       endDate: row.endAt ?? undefined,
+      color: row.color ?? undefined,
+      sticker: row.sticker ?? undefined,
       completed: row.status === 'done',
       syncState: 'synced',
       updatedAt: row.updatedAt ?? row.createdAt,
@@ -2908,15 +2920,27 @@ export class PiBotStore {
     }
   }
 
-  async addTodo(title: string, date: string, time?: string): Promise<void> {
+  async addTodo(
+    title: string,
+    date: string,
+    time?: string,
+    endDate?: string,
+    color?: string,
+    sticker?: string,
+  ): Promise<void> {
     const trimmed = title.trim();
     if (!trimmed) return;
     const reqId = this.crypto.randomUuid();
+    const cleanDate = date.trim();
+    const cleanEnd = cleanDate && endDate && endDate.trim() >= cleanDate ? endDate.trim() : '';
     const item: TodoView = {
       id: reqId,
       title: trimmed,
-      date: date.trim(),
-      time: time?.trim() || undefined,
+      date: cleanDate,
+      time: cleanDate ? (time?.trim() || undefined) : undefined,
+      endDate: cleanEnd || undefined,
+      color: color || 'apricot',
+      sticker: sticker || undefined,
       completed: false,
       syncState: 'pending_sync',
       updatedAt: new Date().toISOString(),
@@ -2929,7 +2953,10 @@ export class PiBotStore {
       const params: PersonalTodosCreateParams = {
         requestId: reqId,
         title: trimmed,
-        dueAt: this.buildDueAt(date, time),
+        dueAt: this.buildDueAt(cleanDate, time),
+        endAt: cleanEnd ? cleanEnd : null,
+        color: color || 'apricot',
+        sticker: sticker ? sticker : null,
       };
       try {
         const raw = await this.session.callJson('personalTodos.create', JSON.stringify(params));
@@ -2947,17 +2974,29 @@ export class PiBotStore {
     }
   }
 
-  async updateTodo(id: string, title: string, date: string, time?: string): Promise<void> {
+  async updateTodo(
+    id: string,
+    title: string,
+    date: string,
+    time?: string,
+    endDate?: string,
+    color?: string,
+    sticker?: string,
+  ): Promise<void> {
     const trimmed = title.trim();
     if (!trimmed) return;
+    const cleanDate = date.trim();
+    const cleanEnd = cleanDate && endDate && endDate.trim() >= cleanDate ? endDate.trim() : '';
     this.todos = this.todos.map((t) =>
       t.id === id
         ? {
             id: t.id,
             title: trimmed,
-            date: date.trim(),
-            time: time?.trim() || undefined,
-            endDate: t.endDate,
+            date: cleanDate,
+            time: cleanDate ? (time?.trim() || undefined) : undefined,
+            endDate: cleanEnd || undefined,
+            color: color || t.color || 'apricot',
+            sticker: sticker !== undefined ? (sticker || undefined) : t.sticker,
             completed: t.completed,
             syncState: this.session ? 'synced' : 'pending_sync',
             updatedAt: new Date().toISOString(),
@@ -2971,7 +3010,10 @@ export class PiBotStore {
       const params: PersonalTodosUpdateParams = {
         id,
         title: trimmed,
-        dueAt: this.buildDueAt(date, time),
+        dueAt: this.buildDueAt(cleanDate, time),
+        endAt: cleanEnd ? cleanEnd : null,
+        color: color || 'apricot',
+        sticker: sticker ? sticker : null,
       };
       try {
         const raw = await this.session.callJson('personalTodos.update', JSON.stringify(params));
