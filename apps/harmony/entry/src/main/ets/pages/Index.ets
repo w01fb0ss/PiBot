@@ -120,6 +120,7 @@ struct Index {
   @State newTodoTitle: string = '';
   @State newTodoTime: string = '';
   @State newTodoUndated: boolean = false;
+  @State newTodoError: string = '';
   @State editingTodoId: string | null = null;
   @State showNewTodoInput: boolean = false;
   @State undatedExpanded: boolean = false;
@@ -463,6 +464,7 @@ struct Index {
     this.newTodoTitle = '';
     this.newTodoTime = '';
     this.newTodoUndated = false;
+    this.newTodoError = '';
     this.showNewTodoInput = true;
   }
 
@@ -471,18 +473,43 @@ struct Index {
     this.newTodoTitle = todo.title;
     this.newTodoTime = todo.time ?? '';
     this.newTodoUndated = !todo.date;
+    this.newTodoError = '';
     this.showNewTodoInput = true;
+  }
+
+  private openTodoTimePicker(): void {
+    const initial = new Date();
+    const m = /^(\d{1,2}):(\d{2})$/.exec(this.newTodoTime.trim());
+    if (m) {
+      initial.setHours(Number(m[1]), Number(m[2]), 0, 0);
+    }
+    TimePickerDialog.show({
+      selected: initial,
+      useMilitaryTime: true,
+      onAccept: (value: TimePickerResult) => {
+        const hh = String(value.hour).padStart(2, '0');
+        const mm = String(value.minute).padStart(2, '0');
+        this.newTodoTime = `${hh}:${mm}`;
+      },
+    });
   }
 
   private saveTodoEditor(): void {
     const title = this.newTodoTitle.trim();
-    if (!title) return;
+    if (!title) {
+      this.newTodoError = this.uiLang === 'en' ? 'Please enter a to-do title' : '请输入待办内容';
+      return;
+    }
+    this.newTodoError = '';
     const dateVal = this.newTodoUndated ? '' : this.selectedDay;
     const timeVal = this.newTodoUndated ? '' : this.newTodoTime.trim();
     if (this.editingTodoId) {
       PiBotStore.get().updateTodo(this.editingTodoId, title, dateVal, timeVal);
     } else {
       PiBotStore.get().addTodo(title, dateVal, timeVal);
+      if (this.newTodoUndated) {
+        this.undatedExpanded = true;
+      }
     }
     this.editingTodoId = null;
     this.newTodoTitle = '';
@@ -1013,18 +1040,31 @@ struct Index {
           if (this.showNewTodoInput) {
             Column({ space: 10 }) {
               TextInput({
-                placeholder: this.newTodoUndated
-                  ? this.tr('todoNoDate')
-                  : `${this.formatSelectedDayLabel()}`,
+                placeholder: this.uiLang === 'en' ? 'What needs to be done?' : '输入待办内容…',
                 text: this.newTodoTitle,
               })
                 .height(42)
+                .fontSize(15)
+                .fontColor(this.colors().textPrimary)
+                .placeholderColor(this.colors().textSecondary)
                 .backgroundColor(this.colors().bubble)
                 .borderRadius(12)
                 .padding({ left: 12, right: 12 })
+                .enterKeyType(EnterKeyType.Done)
                 .onChange((val: string) => {
                   this.newTodoTitle = val;
+                  if (this.newTodoError && val.trim().length > 0) {
+                    this.newTodoError = '';
+                  }
                 })
+                .onSubmit(() => this.saveTodoEditor())
+
+              if (this.newTodoError.length > 0) {
+                Text(this.newTodoError)
+                  .fontSize(12)
+                  .fontColor(this.colors().danger)
+                  .width('100%')
+              }
 
               Row({ space: 8 }) {
                 Button(this.newTodoUndated ? this.tr('todoNoDate') : this.selectedDay)
@@ -1043,16 +1083,53 @@ struct Index {
                   })
 
                 if (!this.newTodoUndated) {
-                  TextInput({ placeholder: this.tr('todoTimeHint'), text: this.newTodoTime })
-                    .height(34)
-                    .fontSize(12.5)
-                    .backgroundColor(this.colors().bubble)
-                    .borderRadius(17)
-                    .padding({ left: 12, right: 12 })
-                    .layoutWeight(1)
-                    .onChange((val: string) => {
-                      this.newTodoTime = val;
+                  Row({ space: 6 }) {
+                    PiBotIcon({
+                      name: 'clock',
+                      iconColor: this.newTodoTime
+                        ? this.colors().todosTint.ink
+                        : this.colors().textSecondary,
+                      iconSize: 14,
+                      iconStrokeWidth: 1.8,
                     })
+                    Text(
+                      this.newTodoTime
+                        ? this.newTodoTime
+                        : (this.uiLang === 'en' ? 'Add time' : '选择时间'),
+                    )
+                      .fontSize(12.5)
+                      .fontColor(
+                        this.newTodoTime
+                          ? this.colors().todosTint.ink
+                          : this.colors().textSecondary,
+                      )
+                  }
+                  .height(34)
+                  .padding({ left: 12, right: 12 })
+                  .backgroundColor(
+                    this.newTodoTime ? this.colors().accentBg : this.colors().bubble,
+                  )
+                  .borderRadius(17)
+                  .onClick(() => this.openTodoTimePicker())
+
+                  if (this.newTodoTime.length > 0) {
+                    Stack({ alignContent: Alignment.Center }) {
+                      PiBotIcon({
+                        name: 'close',
+                        iconColor: this.colors().textSecondary,
+                        iconSize: 13,
+                        iconStrokeWidth: 2,
+                      })
+                    }
+                    .width(28)
+                    .height(28)
+                    .borderRadius(14)
+                    .backgroundColor(this.colors().bubble)
+                    .onClick(() => {
+                      this.newTodoTime = '';
+                    })
+                  }
+                  Blank()
                 } else {
                   Blank()
                 }

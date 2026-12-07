@@ -2808,8 +2808,17 @@ export class PiBotStore {
 
   private mapRawTodo(row: RawPersonalTodo): TodoView {
     const due = row.dueAt ?? '';
-    const datePart = due.length >= 10 ? due.slice(0, 10) : '';
-    const timePart = due.length >= 16 && due.includes('T') ? due.slice(11, 16) : undefined;
+    let datePart = due.length >= 10 ? due.slice(0, 10) : '';
+    let timePart: string | undefined = undefined;
+    if (due.includes('T')) {
+      const dt = new Date(due);
+      if (Number.isFinite(dt.getTime())) {
+        datePart = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+        timePart = `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+      } else if (due.length >= 16) {
+        timePart = due.slice(11, 16);
+      }
+    }
     return {
       id: row.id,
       title: row.title ?? '',
@@ -2826,8 +2835,16 @@ export class PiBotStore {
     const d = date.trim();
     if (!d) return null;
     const tm = (time ?? '').trim();
-    if (/^\d{2}:\d{2}$/.test(tm)) {
-      return `${d}T${tm}`;
+    const m = /^(\d{1,2}):(\d{2})$/.exec(tm);
+    if (m) {
+      const hh = m[1].padStart(2, '0');
+      const mm = m[2];
+      const offMin = -new Date().getTimezoneOffset();
+      const sign = offMin >= 0 ? '+' : '-';
+      const absMin = Math.abs(offMin);
+      const offH = String(Math.floor(absMin / 60)).padStart(2, '0');
+      const offM = String(absMin % 60).padStart(2, '0');
+      return `${d}T${hh}:${mm}:00${sign}${offH}:${offM}`;
     }
     return d;
   }
