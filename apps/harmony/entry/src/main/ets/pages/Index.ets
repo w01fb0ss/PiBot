@@ -3140,22 +3140,25 @@ struct Index {
                     wrap: FlexWrap.Wrap,
                     space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } },
                   }) {
-                    Text(this.uiLang === 'en' ? 'None' : '无')
+                    Button(this.uiLang === 'en' ? 'None' : '无')
                       .fontSize(12.5)
                       .fontColor(
                         this.newTodoSticker === ''
                           ? this.colors().todosTint.ink
                           : this.colors().textSecondary,
                       )
-                      .height(36)
-                      .padding({ left: 12, right: 12 })
-                      .textAlign(TextAlign.Center)
+                      .height(38)
+                      .padding({ left: 14, right: 14 })
                       .backgroundColor(
                         this.newTodoSticker === ''
                           ? this.colors().accentBg
                           : this.colors().bubble,
                       )
-                      .borderRadius(18)
+                      .border({
+                        width: this.newTodoSticker === '' ? 2 : 0,
+                        color: this.colors().todosTint.fill,
+                      })
+                      .borderRadius(19)
                       .onClick(() => {
                         this.newTodoSticker = '';
                       })
@@ -3163,22 +3166,25 @@ struct Index {
                     ForEach(
                       TODO_STICKERS,
                       (st: TodoStickerItem) => {
-                        Stack({ alignContent: Alignment.Center }) {
-                          Text(st.emoji).fontSize(18)
+                        Button({ type: ButtonType.Circle }) {
+                          Text(st.emoji).fontSize(19)
                         }
-                        .width(36)
-                        .height(36)
-                        .borderRadius(18)
+                        .width(38)
+                        .height(38)
                         .backgroundColor(
                           this.newTodoSticker === st.key
                             ? this.colors().accentBg
                             : this.colors().bubble,
                         )
+                        .border({
+                          width: this.newTodoSticker === st.key ? 2 : 0,
+                          color: this.colors().todosTint.fill,
+                        })
                         .onClick(() => {
-                          this.newTodoSticker = st.key;
+                          this.newTodoSticker = this.newTodoSticker === st.key ? '' : st.key;
                         })
                       },
-                      (st: TodoStickerItem) => `${st.key}_${this.newTodoSticker === st.key}`,
+                      (st: TodoStickerItem) => st.key,
                     )
                   }
                   .width('100%')
