@@ -169,14 +169,54 @@ export interface ApprovalView {
   botId?: string;
   botName: string;
   conversationId?: string;
+  routineRunId?: string;
+  category?: string;
+  specialKind?: 'computer' | 'login' | 'draft';
   actionTitle: string;
   summary: string;
   directory?: string;
   riskLevel: 'standard' | 'dangerous';
   rememberable: boolean;
+  allowRunAvailable: boolean;
+  preauthorizeAvailable: boolean;
+  windowsConsentOffer: boolean;
   desktopOnly: boolean;
+  computerApps?: Array<string>;
+  loginDefaultCredentialId?: string;
   policySteps: Array<string>;
   createdAt: string;
+}
+
+export interface ApprovalResolveOptions {
+  allowRun?: boolean;
+  preauthorize?: boolean;
+  grantWindowsConsent?: boolean;
+}
+
+export interface RoutineProposalView {
+  id: string;
+  botId: string;
+  botName: string;
+  messageId: string;
+  title: string;
+  scheduleText: string;
+  grantsPermissions: boolean;
+  needsComputer: boolean;
+  status: string;
+}
+
+export interface GroupEvidenceItemView {
+  id: string;
+  label: string;
+  status: 'pass' | 'fail' | 'unverified';
+  screenshotIds: Array<string>;
+}
+
+export interface CheckpointView {
+  id: string;
+  label: string;
+  createdAt: string;
+  fileCount: number;
 }
 
 export interface TaskRunView {
@@ -275,22 +315,46 @@ interface RawApprovalStep {
   text?: string;
 }
 
+interface RawApprovalLocalized {
+  title?: string;
+  summary?: string;
+}
+
+interface RawComputerGrantInfo {
+  apps?: Array<string>;
+}
+
+interface RawLoginAccount {
+  id?: string;
+  label?: string;
+}
+
+interface RawLoginApprovalInfo {
+  accounts?: Array<RawLoginAccount>;
+}
+
 interface RawPendingApproval {
   id: string;
   botId?: string;
   botName?: string;
   conversationId?: string;
+  routineRunId?: string;
+  category?: string;
   toolName?: string;
   title?: string;
   command?: string;
   summary?: string;
+  localized?: RawApprovalLocalized;
   cwd?: string;
   risk?: string;
   canRemember?: boolean;
   rememberOnly?: boolean;
-  computer?: boolean;
-  login?: boolean;
-  draft?: boolean;
+  canAllowRun?: boolean;
+  canPreauthorize?: boolean;
+  windowsConsentOffer?: boolean;
+  computer?: RawComputerGrantInfo | boolean;
+  login?: RawLoginApprovalInfo | boolean;
+  draft?: Object | boolean;
   facts?: Array<RawApprovalFact>;
   explanation?: Array<RawApprovalStep>;
   createdAt?: string;
@@ -303,8 +367,119 @@ interface ApprovalsPendingParams {
 interface ApprovalResolveRpcParams {
   id: string;
   decision: 'allow' | 'deny';
-  remember?: boolean;
+  remember: boolean;
+  allowRun?: boolean;
+  preauthorize?: boolean;
+  grantWindowsConsent?: boolean;
   conversationId?: string;
+}
+
+interface PhoneReviewRpcParams {
+  id: string;
+}
+
+interface PhoneReviewRpcResult {
+  kind?: string;
+  contentDigest?: string;
+}
+
+interface ComputerGrantResolveParams {
+  approvalId: string;
+  decision: 'allow' | 'deny';
+  apps?: Array<string>;
+  duration?: string;
+  foregroundAsk?: boolean;
+  allowCoordinates?: boolean;
+  preauthorize?: boolean;
+}
+
+interface CredentialsLoginResolveParams {
+  approvalId: string;
+  decision: 'allow' | 'deny';
+  credentialId?: string;
+  remember?: boolean;
+  preauthorize?: boolean;
+}
+
+interface DraftsResolveParams {
+  approvalId: string;
+  action: 'send' | 'discard';
+  reviewedDigest?: string;
+}
+
+interface RawRoutineProposalDraft {
+  name?: string;
+  title?: string;
+  scheduleText?: string;
+  cron?: string;
+  preauth?: Array<Object>;
+}
+
+interface RawRoutineProposalPayload {
+  draft?: RawRoutineProposalDraft;
+  missingFields?: Array<string>;
+}
+
+interface RawRoutineProposal {
+  id: string;
+  botId: string;
+  messageId?: string;
+  status?: string;
+  payload?: RawRoutineProposalPayload;
+}
+
+interface RoutineProposalResolveParams {
+  proposalId: string;
+  accept: boolean;
+}
+
+interface AppAboutResult {
+  version?: string;
+}
+
+interface OfflineChangedPayload {
+  clear?: boolean;
+}
+
+interface GroupEvidenceListParams {
+  groupId: string;
+  workflowRunId: string;
+  stepId: string;
+}
+
+interface RawGroupEvidenceShot {
+  id: string;
+  available?: boolean;
+}
+
+interface RawGroupEvidenceCriterion {
+  id: string;
+  label?: string;
+  status?: string;
+  screenshots?: Array<RawGroupEvidenceShot>;
+}
+
+interface CheckpointGetParams {
+  conversationKey: string;
+  topicId?: string;
+}
+
+interface RawCheckpointEntry {
+  id?: string;
+  label?: string;
+  title?: string;
+  createdAt?: string;
+  fileCount?: number;
+  files?: Array<Object>;
+}
+
+interface RawCheckpointGetResult {
+  checkpoints?: Array<RawCheckpointEntry>;
+}
+
+interface CheckpointRestoreParams {
+  checkpointId: string;
+  confirmed: boolean;
 }
 
 interface RawMessagePart {
@@ -918,7 +1093,15 @@ export class PiBotStore {
   loadingHistoryConvId: string | null = null;
   loadingOlderConvId: string | null = null;
   approvals: Array<ApprovalView> = [];
+  routineProposals: Array<RoutineProposalView> = [];
   heldPlans: Array<HeldPlanView> = [];
+  desktopVersion: string = '';
+  supportsRoutineProposals: boolean = false;
+  supportsGroupEvidence: boolean = false;
+  supportsRelayReason: boolean = false;
+  supportsEndpointCapabilities: boolean = false;
+  private lastEventStreamId: string = '';
+  private lastEventSeq: number = 0;
   tasks: Array<TaskRunView> = [];
   routinesPausedUntil: string | null = null;
   nextRoutineName: string = '';
@@ -1206,8 +1389,8 @@ export class PiBotStore {
         credJson,
         (url: string) => this.network.connectWebSocket(url),
         (length: number) => this.crypto.randomBytes(length),
-        (eventName: string, payloadJson: string) => {
-          this.handleDesktopEvent(eventName, payloadJson);
+        (eventName: string, payloadJson: string, seq?: number) => {
+          this.handleDesktopEvent(eventName, payloadJson, seq);
         },
         (reason: string) => {
           if (this.session === handle) {
@@ -1239,6 +1422,33 @@ export class PiBotStore {
       this.session = handle;
       this.reconnectAttempt = 0;
       this.cancelReconnect();
+      this.supportsRoutineProposals = handle.supportsRoutineProposals;
+      this.supportsGroupEvidence = handle.supportsGroupEvidence;
+      this.supportsRelayReason = handle.supportsRelayReason;
+      this.supportsEndpointCapabilities = handle.supportsEndpointCapabilities;
+      if (handle.eventStreamId && handle.eventStreamId === this.lastEventStreamId && this.lastEventSeq > 0) {
+        try {
+          const replayed = await handle.resumeEvents(this.lastEventSeq);
+          hilog.info(0x0000, 'PiBotLink', 'events.resumed count=%{public}d afterSeq=%{public}d', replayed, this.lastEventSeq);
+        } catch (resumeErr) {
+          hilog.warn(0x0000, 'PiBotLink', 'events.resume.failed %{public}s', String(resumeErr));
+          this.lastEventSeq = handle.eventStreamSeq ?? 0;
+        }
+      } else {
+        this.lastEventStreamId = handle.eventStreamId ?? '';
+        this.lastEventSeq = handle.eventStreamSeq ?? 0;
+      }
+      // Read desktop version via app.about (best-effort, non-blocking).
+      handle
+        .callJson('app.about')
+        .then((aboutRaw: string) => {
+          const about = JSON.parse(aboutRaw) as AppAboutResult;
+          if (about && typeof about.version === 'string' && about.version.length > 0) {
+            this.desktopVersion = about.version;
+            this.notify();
+          }
+        })
+        .catch(() => {});
       if (this.connectionPath === 'connecting' || this.connectionPath === 'offline') {
         this.connectionPath = handle.path === 'lan' ? 'lan' : 'relay';
       }
@@ -1316,6 +1526,7 @@ export class PiBotStore {
         return '';
       });
     const approvalsPromise = this.refreshApprovals();
+    this.refreshRoutineProposals();
     this.refreshHeldPlans();
 
     const results = await Promise.all([botsPromise, groupsPromise, sidebarPromise, approvalsPromise]);
@@ -1474,17 +1685,44 @@ export class PiBotStore {
           const steps = (a.explanation ?? [])
             .map((s) => s.reason ?? s.text ?? s.code ?? '')
             .filter((s) => s.length > 0);
+          const specialKind: 'computer' | 'login' | 'draft' | undefined = a.computer
+            ? 'computer'
+            : a.login
+              ? 'login'
+              : a.draft
+                ? 'draft'
+                : undefined;
+          const compObj = typeof a.computer === 'object' && a.computer !== null
+            ? (a.computer as RawComputerGrantInfo)
+            : null;
+          const loginObj = typeof a.login === 'object' && a.login !== null
+            ? (a.login as RawLoginApprovalInfo)
+            : null;
+          const defaultCredId =
+            loginObj && Array.isArray(loginObj.accounts) && loginObj.accounts.length > 0
+              ? loginObj.accounts[0].id
+              : undefined;
+          const titleText = a.localized?.title ?? a.title ?? a.toolName ?? t('actionRequestFallback');
+          const summaryText = a.localized?.summary ?? a.summary ?? a.command ?? factSummary;
           return {
             id: a.id,
             botId: a.botId,
             botName: a.botName ?? matchedBot?.name ?? 'Pi',
             conversationId: a.conversationId,
-            actionTitle: a.title ?? a.toolName ?? t('actionRequestFallback'),
-            summary: a.summary ?? a.command ?? factSummary,
+            routineRunId: a.routineRunId,
+            category: a.category,
+            specialKind,
+            actionTitle: titleText,
+            summary: summaryText,
             directory: a.cwd,
             riskLevel: a.risk === 'danger' ? 'dangerous' : 'standard',
             rememberable: a.canRemember === true && a.rememberOnly !== true && a.risk !== 'danger',
-            desktopOnly: Boolean(a.computer || a.login || a.draft),
+            allowRunAvailable: a.canAllowRun === true,
+            preauthorizeAvailable: a.canPreauthorize === true || Boolean(a.routineRunId),
+            windowsConsentOffer: a.windowsConsentOffer === true,
+            desktopOnly: false,
+            computerApps: compObj?.apps,
+            loginDefaultCredentialId: defaultCredId,
             policySteps: steps,
             createdAt: a.createdAt ?? new Date().toISOString(),
           };
@@ -1751,7 +1989,10 @@ export class PiBotStore {
     this.activeConversationId = conversationId;
   }
 
-  private handleDesktopEvent(eventName: string, payloadJson: string): void {
+  private handleDesktopEvent(eventName: string, payloadJson: string, seq?: number): void {
+    if (typeof seq === 'number' && seq > this.lastEventSeq) {
+      this.lastEventSeq = seq;
+    }
     let payload: ChatEventPayload = {};
     try {
       payload = JSON.parse(payloadJson) as ChatEventPayload;
@@ -1830,11 +2071,60 @@ export class PiBotStore {
       eventName === 'approval.resolved'
     ) {
       this.refreshApprovals();
+      this.refreshRoutineProposals();
+      this.refreshHeldPlans();
       return;
     }
 
-    if (eventName === 'runs.changed') {
+    if (eventName === 'runs.changed' || eventName === 'routines.changed' || eventName === 'routines.proposal.changed') {
       this.refreshTasks();
+      this.refreshRoutineProposals();
+      return;
+    }
+
+    if (
+      eventName === 'chat.tool' ||
+      eventName === 'chat.activity' ||
+      eventName === 'chat.status' ||
+      eventName === 'chat.dependencyNotice' ||
+      eventName === 'changes.changed' ||
+      eventName === 'yolo.changed' ||
+      eventName === 'execution.changed'
+    ) {
+      if (this.activeConversationId) {
+        this.loadChatControls(this.activeConversationId);
+      }
+      return;
+    }
+
+    if (
+      eventName === 'groups.plan.changed' ||
+      eventName === 'teams.dispatch.changed' ||
+      eventName === 'teams.health.changed'
+    ) {
+      this.refreshHeldPlans();
+      if (this.activeConversationId) {
+        this.loadChatControls(this.activeConversationId);
+      }
+      return;
+    }
+
+    if (eventName === 'todos.changed') {
+      this.refreshTodos();
+      return;
+    }
+
+    if (eventName === 'remote.offline.changed') {
+      try {
+        const off = JSON.parse(payloadJson) as OfflineChangedPayload;
+        if (off.clear) {
+          this.clearOfflineSecrets();
+          return;
+        }
+      } catch {
+        // Fall through to manifest refresh.
+      }
+      this.refreshOfflineManifest();
     }
   }
 
@@ -2982,30 +3272,190 @@ export class PiBotStore {
     }
   }
 
+  async refreshRoutineProposals(): Promise<void> {
+    if (!this.session || !this.supportsRoutineProposals) return;
+    try {
+      const raw = await this.session.callJson('routines.proposals', JSON.stringify({}));
+      const list = JSON.parse(raw) as Array<RawRoutineProposal>;
+      if (Array.isArray(list)) {
+        const openItems: Array<RoutineProposalView> = [];
+        for (const item of list) {
+          if (item.status && item.status !== 'open') continue;
+          const bot = this.conversations.find((c) => c.kind === 'bot' && c.id === item.botId);
+          const draft = item.payload?.draft;
+          const missing = item.payload?.missingFields ?? [];
+          const preauth = draft?.preauth ?? [];
+          openItems.push({
+            id: item.id,
+            botId: item.botId,
+            botName: bot?.name ?? 'Pi',
+            messageId: item.messageId ?? '',
+            title: draft?.name ?? draft?.title ?? t('routineTaskFallback'),
+            scheduleText: draft?.scheduleText ?? draft?.cron ?? '',
+            grantsPermissions: preauth.length > 0,
+            needsComputer: missing.length > 0,
+            status: item.status ?? 'open',
+          });
+        }
+        this.routineProposals = openItems;
+        this.notify();
+      }
+    } catch (err) {
+      hilog.warn(0x0000, 'PiBotLink', 'routines.proposals.failed %{public}s', String(err));
+    }
+  }
+
+  async resolveRoutineProposal(proposal: RoutineProposalView, accept: boolean): Promise<boolean> {
+    if (!this.session) return false;
+    if (accept && proposal.needsComputer) return false;
+    if (accept && proposal.grantsPermissions) {
+      const auth = await this.userAuth.authenticate(t1('authAllowBotPrompt', 'bot', proposal.botName));
+      if (!auth.verified) return false;
+    }
+    try {
+      const params: RoutineProposalResolveParams = { proposalId: proposal.id, accept };
+      await this.session.callJson('routines.proposal.resolve', JSON.stringify(params));
+      this.routineProposals = this.routineProposals.filter((p) => p.id !== proposal.id);
+      this.notify();
+      return true;
+    } catch (err) {
+      hilog.warn(0x0000, 'PiBotLink', 'routines.proposal.resolve.failed %{public}s', String(err));
+      return false;
+    }
+  }
+
+  async listGroupEvidence(
+    groupId: string,
+    workflowRunId: string,
+    stepId: string,
+  ): Promise<Array<GroupEvidenceItemView>> {
+    if (!this.session || !this.supportsGroupEvidence) return [];
+    try {
+      const params: GroupEvidenceListParams = { groupId, workflowRunId, stepId };
+      const raw = await this.session.callJson('remote.groupEvidence.list', JSON.stringify(params));
+      const rows = JSON.parse(raw) as Array<RawGroupEvidenceCriterion>;
+      if (!Array.isArray(rows)) return [];
+      return rows.map((r): GroupEvidenceItemView => {
+        const st: 'pass' | 'fail' | 'unverified' =
+          r.status === 'pass' ? 'pass' : r.status === 'fail' ? 'fail' : 'unverified';
+        const shots = (r.screenshots ?? [])
+          .filter((s) => s.available !== false)
+          .map((s) => s.id);
+        return {
+          id: r.id,
+          label: r.label ?? r.id,
+          status: st,
+          screenshotIds: shots,
+        };
+      });
+    } catch (err) {
+      hilog.warn(0x0000, 'PiBotLink', 'groupEvidence.list.failed %{public}s', String(err));
+      return [];
+    }
+  }
+
+  async listCheckpoints(conversationId: string): Promise<Array<CheckpointView>> {
+    if (!this.session) return [];
+    const conv = this.conversations.find((c) => c.id === conversationId);
+    if (!conv) return [];
+    try {
+      const params: CheckpointGetParams = {
+        conversationKey: conv.kind === 'bot' ? `dm:${conv.id}` : `group:${conv.id}`,
+        topicId: conv.kind === 'bot' ? conv.topicId : undefined,
+      };
+      const raw = await this.session.callJson('changes.checkpoints.get', JSON.stringify(params));
+      const res = JSON.parse(raw) as RawCheckpointGetResult;
+      const list = Array.isArray(res?.checkpoints) ? res.checkpoints : [];
+      return list
+        .filter((c) => Boolean(c.id))
+        .map((c): CheckpointView => ({
+          id: c.id ?? '',
+          label: c.label ?? c.title ?? (c.id ?? '').slice(0, 8),
+          createdAt: c.createdAt ?? '',
+          fileCount: typeof c.fileCount === 'number' ? c.fileCount : Array.isArray(c.files) ? c.files.length : 0,
+        }));
+    } catch (err) {
+      hilog.warn(0x0000, 'PiBotLink', 'checkpoints.get.failed %{public}s', String(err));
+      return [];
+    }
+  }
+
+  async restoreCheckpoint(checkpointId: string): Promise<boolean> {
+    if (!this.session || !checkpointId) return false;
+    try {
+      const params: CheckpointRestoreParams = { checkpointId, confirmed: true };
+      await this.session.callJson('changes.checkpoints.restore', JSON.stringify(params));
+      return true;
+    } catch (err) {
+      hilog.warn(0x0000, 'PiBotLink', 'checkpoints.restore.failed %{public}s', String(err));
+      return false;
+    }
+  }
+
   async decideApproval(
     approval: ApprovalView,
     decision: 'allow' | 'allow_remember' | 'deny',
+    opts?: ApprovalResolveOptions,
   ): Promise<boolean> {
     if (approval.desktopOnly) return false;
     // Without a live session nothing reaches the computer: keep the card and report failure.
     if (!this.session) return false;
-    if (decision !== 'deny' && approval.riskLevel === 'dangerous') {
+    const allow = decision !== 'deny';
+    if (allow && (approval.riskLevel === 'dangerous' || Boolean(approval.specialKind))) {
       const auth = await this.userAuth.authenticate(t1('authAllowBotPrompt', 'bot', approval.botName));
       if (!auth.verified) return false;
     }
-    if (this.session) {
-      const params: ApprovalResolveRpcParams = {
-        id: approval.id,
-        decision: decision === 'deny' ? 'deny' : 'allow',
-        remember: decision === 'allow_remember' ? true : false,
-        conversationId: approval.conversationId,
-      };
-      try {
+    try {
+      if (approval.specialKind) {
+        const reviewParams: PhoneReviewRpcParams = { id: approval.id };
+        const reviewRaw = await this.session.callJson('approvals.phoneReview', JSON.stringify(reviewParams));
+        const review = JSON.parse(reviewRaw) as PhoneReviewRpcResult;
+        if (review.kind === 'desktop') {
+          return false;
+        }
+        if (approval.specialKind === 'computer') {
+          const cp: ComputerGrantResolveParams = {
+            approvalId: approval.id,
+            decision: allow ? 'allow' : 'deny',
+            apps: allow ? (approval.computerApps ?? []) : undefined,
+            duration: allow ? '15m' : undefined,
+            foregroundAsk: allow ? true : undefined,
+            allowCoordinates: allow ? false : undefined,
+            preauthorize: allow && opts?.preauthorize ? true : undefined,
+          };
+          await this.session.callJson('computer.grant.resolve', JSON.stringify(cp));
+        } else if (approval.specialKind === 'login') {
+          const lp: CredentialsLoginResolveParams = {
+            approvalId: approval.id,
+            decision: allow ? 'allow' : 'deny',
+            credentialId: allow ? approval.loginDefaultCredentialId : undefined,
+            remember: allow && decision === 'allow_remember' && !approval.routineRunId,
+            preauthorize: allow && decision === 'allow_remember' && Boolean(approval.routineRunId) ? true : undefined,
+          };
+          await this.session.callJson('credentials.login.resolve', JSON.stringify(lp));
+        } else if (approval.specialKind === 'draft') {
+          const dp: DraftsResolveParams = {
+            approvalId: approval.id,
+            action: allow ? 'send' : 'discard',
+            reviewedDigest: allow ? review.contentDigest : undefined,
+          };
+          await this.session.callJson('drafts.resolve', JSON.stringify(dp));
+        }
+      } else {
+        const params: ApprovalResolveRpcParams = {
+          id: approval.id,
+          decision: allow ? 'allow' : 'deny',
+          remember: decision === 'allow_remember',
+          allowRun: allow && opts?.allowRun ? true : undefined,
+          preauthorize: allow && opts?.preauthorize ? true : undefined,
+          grantWindowsConsent: allow && opts?.grantWindowsConsent ? true : undefined,
+          conversationId: approval.conversationId,
+        };
         await this.session.callJson('approvals.resolve', JSON.stringify(params));
-      } catch (err) {
-        hilog.warn(0x0000, 'PiBotLink', 'approvals.resolve.failed %{public}s', String(err));
-        return false;
       }
+    } catch (err) {
+      hilog.warn(0x0000, 'PiBotLink', 'approvals.resolve.failed %{public}s', String(err));
+      return false;
     }
     this.approvals = this.approvals.filter((a) => a.id !== approval.id);
     this.notify();

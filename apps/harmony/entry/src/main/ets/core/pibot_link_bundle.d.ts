@@ -29,6 +29,13 @@ export interface EncryptedSessionHandle {
   desktopName: string;
   path: "lan" | "relay";
   lanAddresses: Array<string>;
+  eventStreamId?: string;
+  eventStreamSeq?: number;
+  supportsRoutineProposals: boolean;
+  supportsGroupEvidence: boolean;
+  supportsRelayReason: boolean;
+  supportsEndpointCapabilities: boolean;
+  resumeEvents(afterSeq: number): Promise<number>;
   callJson(method: string, paramsJson?: string): Promise<string>;
   close(): void;
 }
@@ -74,7 +81,7 @@ export declare function connectEncryptedSession(
   credentialJson: string,
   createSocket: HarmonySocketFactory,
   randomBytes: HarmonyRandomBytes,
-  onEventJson: (eventName: string, payloadJson: string) => void,
+  onEventJson: (eventName: string, payloadJson: string, seq?: number) => void,
   onClosed: (reason: string) => void,
   onLog?: (msg: string) => void,
   createRawRtcPeer?: HarmonyRtcFactory,

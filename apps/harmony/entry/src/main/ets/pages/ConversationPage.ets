@@ -7,6 +7,7 @@ import {
   AvatarLookView,
   ChangedFileView,
   ChatControlsView,
+  CheckpointView,
   ConversationView,
   MessageAttachmentView,
   MessageQuestionView,
@@ -40,6 +41,7 @@ type ActiveSheet =
   | 'folder'
   | 'plan'
   | 'changes'
+  | 'checkpoints'
   | 'yolo'
   | 'plus'
   | 'mode'
@@ -118,6 +120,8 @@ struct ConversationPage {
   @State offlineDirectReady: boolean = false;
   @State activeReceipt: RunReceiptView | null = null;
   @State loadingReceipt: boolean = false;
+  @State checkpoints: Array<CheckpointView> = [];
+  @State loadingCheckpoints: boolean = false;
   @State pendingApprovals: Array<ApprovalView> = [];
   @State groupMembers: Array<ConversationView> = [];
   @State answeredQuestions: Record<string, string> = {};
@@ -1478,6 +1482,75 @@ struct ConversationPage {
               const ok = await PiBotStore.get().compactTopic(this.conversationId);
               this.showToast(ok ? t('toastCompacted') : t('toastCompactFailed'));
             })
+            this.sheetActionRow('refresh', t('checkpointsAction'), async () => {
+              this.activeSheet = 'checkpoints';
+              this.loadingCheckpoints = true;
+              this.checkpoints = await PiBotStore.get().listCheckpoints(this.conversationId);
+              this.loadingCheckpoints = false;
+            })
+          }
+        } else if (this.activeSheet === 'checkpoints') {
+          Text(t('checkpointsTitle'))
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors().textPrimary)
+            .width('100%')
+          if (this.loadingCheckpoints) {
+            Text(t('loading'))
+              .fontSize(13.5)
+              .fontColor(this.colors().textSecondary)
+              .padding({ top: 14, bottom: 14 })
+          } else if (this.checkpoints.length === 0) {
+            Text(t('noCheckpointsAvailable'))
+              .fontSize(13.5)
+              .fontColor(this.colors().textSecondary)
+              .padding({ top: 14, bottom: 14 })
+          } else {
+            Scroll() {
+              Column({ space: 8 }) {
+                ForEach(
+                  this.checkpoints,
+                  (cp: CheckpointView) => {
+                    Row({ space: 10 }) {
+                      Column({ space: 2 }) {
+                        Text(cp.label)
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(this.colors().textPrimary)
+                        Text(`${cp.createdAt.slice(0, 16).replace('T', ' ')} · ${t1('changedFilesCountFmt', 'count', cp.fileCount)}`)
+                          .fontSize(12)
+                          .fontColor(this.colors().textSecondary)
+                      }
+                      .alignItems(HorizontalAlign.Start)
+                      .layoutWeight(1)
+
+                      Button(t('restoreBtn'))
+                        .height(30)
+                        .fontSize(12)
+                        .backgroundColor(this.colors().accentBg)
+                        .fontColor(this.colors().accent)
+                        .borderRadius(15)
+                        .padding({ left: 12, right: 12 })
+                        .onClick(async () => {
+                          const ok = await PiBotStore.get().restoreCheckpoint(cp.id);
+                          this.activeSheet = 'none';
+                          this.showToast(ok ? t('toastCheckpointRestored') : t('toastCheckpointRestoreFailed'));
+                          if (ok) {
+                            PiBotStore.get().loadChatControls(this.conversationId);
+                          }
+                        })
+                    }
+                    .width('100%')
+                    .padding(12)
+                    .borderRadius(12)
+                    .backgroundColor(this.colors().bubble)
+                  },
+                  (cp: CheckpointView) => cp.id,
+                )
+              }
+            }
+            .constraintSize({ maxHeight: 320 })
+            .width('100%')
           }
         } else if (this.activeSheet === 'folder') {
           Text(t('workFolderLabel'))

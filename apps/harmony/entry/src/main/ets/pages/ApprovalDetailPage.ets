@@ -319,6 +319,49 @@ struct ApprovalDetailPage {
                       }
                     })
                 }
+
+                if (this.card.allowRunAvailable && !this.card.specialKind) {
+                  Button(t('allowRunBtn'))
+                    .width('100%')
+                    .height(42)
+                    .borderRadius(21)
+                    .backgroundColor(this.colors().bubble)
+                    .fontColor(this.colors().textPrimary)
+                    .onClick(async () => {
+                      if (this.card) {
+                        const ok = await PiBotStore.get().decideApproval(this.card, 'allow', {
+                          allowRun: true,
+                          grantWindowsConsent: this.card.windowsConsentOffer ? true : undefined,
+                        });
+                        if (ok) {
+                          router.back();
+                        } else {
+                          this.statusNotice = this.failureNotice();
+                        }
+                      }
+                    })
+                }
+
+                if (this.card.preauthorizeAvailable && this.card.riskLevel !== 'dangerous') {
+                  Button(t('preauthorizeBtn'))
+                    .width('100%')
+                    .height(42)
+                    .borderRadius(21)
+                    .backgroundColor(this.colors().bubble)
+                    .fontColor(this.colors().textPrimary)
+                    .onClick(async () => {
+                      if (this.card) {
+                        const ok = await PiBotStore.get().decideApproval(this.card, 'allow', {
+                          preauthorize: true,
+                        });
+                        if (ok) {
+                          router.back();
+                        } else {
+                          this.statusNotice = this.failureNotice();
+                        }
+                      }
+                    })
+                }
               }
 
               if (this.statusNotice) {

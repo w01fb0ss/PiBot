@@ -861,6 +861,13 @@ export interface EncryptedSessionHandle {
   desktopName: string;
   path: "lan" | "relay";
   lanAddresses: string[];
+  eventStreamId?: string;
+  eventStreamSeq?: number;
+  supportsRoutineProposals: boolean;
+  supportsGroupEvidence: boolean;
+  supportsRelayReason: boolean;
+  supportsEndpointCapabilities: boolean;
+  resumeEvents(afterSeq: number): Promise<number>;
   callJson(method: string, paramsJson?: string): Promise<string>;
   close(): void;
 }
@@ -880,7 +887,7 @@ export async function connectEncryptedSession(
   credentialJson: string,
   createSocket: HarmonySocketFactory,
   randomBytes: RandomBytes,
-  onEventJson: (eventName: string, payloadJson: string) => void,
+  onEventJson: (eventName: string, payloadJson: string, seq?: number) => void,
   onClosed: (reason: string) => void,
   onLog?: (msg: string) => void,
   createRawRtcPeer?: HarmonyRtcFactory,
@@ -1097,25 +1104,16 @@ export async function connectEncryptedSession(
     events: lenientEvents(Events, lenient),
   });
 
-  // Forward key real-time desktop events to ArkTS UI.
-  for (const evt of [
-    "chat.message",
-    "chat.delta",
-    "chat.done",
-    "chat.error",
-    "sidebar.changed",
-    "inbox.changed",
-    "approval.requested",
-    "approval.resolved",
-    "runs.changed",
-  ] as const) {
+  // Forward all real-time desktop events in the protocol catalog to ArkTS UI with sequence numbers.
+  for (const evt of Object.keys(Events)) {
     try {
-      (peer as unknown as { on(e: string, fn: (p: unknown) => void): () => void }).on(
-        evt,
-        (payload: unknown) => {
-          onEventJson(evt, JSON.stringify(payload ?? {}));
-        },
-      );
+      (
+        peer as unknown as {
+          on(e: string, fn: (p: unknown, meta?: { seq?: number }) => void): () => void;
+        }
+      ).on(evt, (payload: unknown, meta?: { seq?: number }) => {
+        onEventJson(evt, JSON.stringify(payload ?? {}), meta?.seq);
+      });
     } catch {
       // Ignore if event name differs across desktop versions.
     }
@@ -1125,16 +1123,39 @@ export async function connectEncryptedSession(
     desktopId?: string;
     desktopName?: string;
     lanAddresses?: unknown;
-    linkKeepalive?: boolean;
+    linkKeepalive?: boolean | number;
+    endpointCapabilities?: number;
+    relayReason?: number;
+    groupEvidence?: number;
+    routineProposals?: number;
+    eventStream?: { id?: string; seq?: number };
     direct?: { stunUrl?: string };
   };
   let self: SelfInfo;
   try {
-    self = (await (
-      peer as unknown as {
-        call(m: string, p?: unknown, s?: AbortSignal): Promise<SelfInfo>;
-      }
-    ).call("devices.self", undefined, AbortSignal.timeout(8_000))) as SelfInfo;
+    const selfCaps = {
+      extendedThinking: 1 as const,
+      runOrigin: 2 as const,
+      groupEvidence: 1 as const,
+      memoryLayers: 1 as const,
+    };
+    const callPeer = peer as unknown as {
+      call(m: string, p?: unknown, s?: AbortSignal): Promise<SelfInfo>;
+    };
+    try {
+      self = (await callPeer.call(
+        "devices.self",
+        selfCaps,
+        AbortSignal.timeout(8_000),
+      )) as SelfInfo;
+    } catch {
+      // Older desktop builds reject unknown devices.self capability keys; fall back cleanly.
+      self = (await callPeer.call(
+        "devices.self",
+        undefined,
+        AbortSignal.timeout(8_000),
+      )) as SelfInfo;
+    }
   } catch (err) {
     detachActive?.();
     return failSetup(err);
@@ -1175,6 +1196,33 @@ export async function connectEncryptedSession(
     desktopName: self.desktopName ?? "Pi Bot Desktop",
     path,
     lanAddresses: sanitizeLanUrls(self.lanAddresses),
+    eventStreamId: self.eventStream?.id,
+    eventStreamSeq: self.eventStream?.seq,
+    supportsRoutineProposals: self.routineProposals === 1,
+    supportsGroupEvidence: self.groupEvidence === 1,
+    supportsRelayReason: self.relayReason === 1,
+    supportsEndpointCapabilities: self.endpointCapabilities === 1,
+    async resumeEvents(afterSeq: number): Promise<number> {
+      const resumed = (await (
+        peer as unknown as {
+          call(
+            m: string,
+            p?: unknown,
+            s?: AbortSignal,
+          ): Promise<Array<{ method?: string; params?: { seq?: number; payload?: unknown } }>>;
+        }
+      ).call("events.resume", { afterSeq }, AbortSignal.timeout(10_000))) as Array<{
+        method?: string;
+        params?: { seq?: number; payload?: unknown };
+      }>;
+      if (!Array.isArray(resumed)) return 0;
+      for (const item of resumed) {
+        if (item?.method) {
+          onEventJson(item.method, JSON.stringify(item.params?.payload ?? {}), item.params?.seq);
+        }
+      }
+      return resumed.length;
+    },
     async callJson(method: string, paramsJson?: string): Promise<string> {
       const params = paramsJson ? (JSON.parse(paramsJson) as unknown) : undefined;
       const result = await (

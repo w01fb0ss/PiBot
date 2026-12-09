@@ -2,7 +2,7 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { AvatarLookView, ConversationView, PiBotStore } from '../core/PiBotStore';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
-import { getLanguage, t, t1 } from '../core/I18n';
+import { getLanguage, t, t1, t2 } from '../core/I18n';
 import { BotAvatarView } from '../components/PiBotAvatar';
 import { PiBotIcon } from '../components/PiBotIcon';
 
@@ -97,7 +97,39 @@ interface MemoryRemoveParam {
   confirmed: boolean;
 }
 
-type BotSheet = 'none' | 'rename' | 'desc' | 'model' | 'skills' | 'routines' | 'memory';
+interface RawMemoryGraphNode {
+  id: string;
+  label?: string;
+  memoryType?: string | null;
+  usedCount?: number;
+}
+
+interface RawMemoryGraphResult {
+  nodes?: Array<RawMemoryGraphNode>;
+  edges?: Array<Object>;
+}
+
+interface MemoryGraphListParam {
+  scope: string;
+  ownerId: string;
+  nodesLimit: number;
+  edgesLimit: number;
+}
+
+interface RawGrantEntry {
+  id: string;
+  category?: string;
+  toolName?: string;
+  scope?: string;
+  summary?: string;
+  label?: string;
+}
+
+interface GrantRevokeParam {
+  id: string;
+}
+
+type BotSheet = 'none' | 'rename' | 'desc' | 'model' | 'skills' | 'routines' | 'memory' | 'memory_graph' | 'grants';
 
 @Entry
 @Component
@@ -116,6 +148,9 @@ struct BotSettingsPage {
   @State skills: Array<RawSkillEntry> = [];
   @State routines: Array<RawRoutineEntry> = [];
   @State memories: Array<RawMemoryEntry> = [];
+  @State graphNodes: Array<RawMemoryGraphNode> = [];
+  @State graphEdgeCount: number = 0;
+  @State grants: Array<RawGrantEntry> = [];
   @State loading: boolean = false;
   @State busy: boolean = false;
   @State toastText: string = '';
@@ -181,6 +216,12 @@ struct BotSettingsPage {
     const botParam: BotIdParam = { botId: this.botId };
     const listParam: BotScopedListParam = { botId: this.botId, limit: 100 };
     const modelParam: ModelsListParam = { availableOnly: true };
+    const graphParam: MemoryGraphListParam = {
+      scope: 'bot',
+      ownerId: this.botId,
+      nodesLimit: 100,
+      edgesLimit: 200,
+    };
     try {
       const res = await Promise.all([
         store.callRpcJson('bots.profile', JSON.stringify(botParam)).catch((): string | null => null),
@@ -188,6 +229,8 @@ struct BotSettingsPage {
         store.callRpcJson('skills.list', JSON.stringify(listParam)).catch((): string | null => null),
         store.callRpcJson('routines.list', JSON.stringify(botParam)).catch((): string | null => null),
         store.callRpcJson('memory.list', JSON.stringify(listParam)).catch((): string | null => null),
+        store.callRpcJson('memory.graph.list', JSON.stringify(graphParam)).catch((): string | null => null),
+        store.callRpcJson('grants.list', JSON.stringify(botParam)).catch((): string | null => null),
       ]);
       if (res[0]) {
         const p = JSON.parse(res[0]) as RawBotProfile;
@@ -221,8 +264,35 @@ struct BotSettingsPage {
         const list = JSON.parse(res[4]) as Array<RawMemoryEntry>;
         this.memories = Array.isArray(list) ? list : [];
       }
+      if (res[5]) {
+        const graph = JSON.parse(res[5]) as RawMemoryGraphResult;
+        this.graphNodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+        this.graphEdgeCount = Array.isArray(graph?.edges) ? graph.edges.length : 0;
+      }
+      if (res[6]) {
+        const list = JSON.parse(res[6]) as Array<RawGrantEntry>;
+        this.grants = Array.isArray(list) ? list : [];
+      }
     } finally {
       this.loading = false;
+    }
+  }
+
+  private async revokeGrant(item: RawGrantEntry): Promise<void> {
+    if (this.busy) return;
+    const store = PiBotStore.get();
+    const ok = await store.authenticateUser(this.tr('authRevokeGrant'));
+    if (!ok) return;
+    this.busy = true;
+    try {
+      const p: GrantRevokeParam = { id: item.id };
+      await store.callRpcJson('grants.revoke', JSON.stringify(p));
+      this.grants = this.grants.filter((g) => g.id !== item.id);
+      this.showToast(this.tr('toastGrantRevoked'));
+    } catch {
+      this.showToast(this.tr('toastGrantRevokeFailed'));
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -464,6 +534,18 @@ struct BotSettingsPage {
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
               this.settingRow(this.tr('memoryLabel'), t1('countEntriesFmt', 'count', this.memories.length, this.uiLang), () => {
                 this.activeSheet = 'memory';
+              })
+              Divider().color(this.colors().border).margin({ left: 16, right: 16 })
+              this.settingRow(
+                this.tr('memoryGraphLabel'),
+                t2('memoryGraphNodesFmt', 'nodes', this.graphNodes.length, 'edges', this.graphEdgeCount, this.uiLang),
+                () => {
+                  this.activeSheet = 'memory_graph';
+                },
+              )
+              Divider().color(this.colors().border).margin({ left: 16, right: 16 })
+              this.settingRow(this.tr('grantsLabel'), t1('countItemsFmt', 'count', this.grants.length, this.uiLang), () => {
+                this.activeSheet = 'grants';
               })
             }
             .width('100%')
@@ -768,6 +850,96 @@ struct BotSettingsPage {
                         .backgroundColor(this.colors().bubble)
                       },
                       (item: RawMemoryEntry) => item.id,
+                    )
+                  }
+                }
+                .constraintSize({ maxHeight: 340 })
+                .width('100%')
+              }
+            } else if (this.activeSheet === 'memory_graph') {
+              Text(this.tr('memoryGraphLabel'))
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.colors().textPrimary)
+                .width('100%')
+              if (this.graphNodes.length === 0) {
+                Text(this.tr('noMemoryGraph'))
+                  .fontSize(13.5)
+                  .fontColor(this.colors().textSecondary)
+                  .padding({ top: 14, bottom: 14 })
+              } else {
+                Scroll() {
+                  Column({ space: 8 }) {
+                    ForEach(
+                      this.graphNodes,
+                      (node: RawMemoryGraphNode) => {
+                        Row({ space: 8 }) {
+                          Text(node.label || node.id)
+                            .fontSize(13.5)
+                            .lineHeight(19)
+                            .fontColor(this.colors().textPrimary)
+                            .layoutWeight(1)
+                          if (node.memoryType) {
+                            Text(node.memoryType)
+                              .fontSize(11)
+                              .fontColor(this.colors().accent)
+                              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                              .borderRadius(8)
+                              .backgroundColor(this.colors().accentBg)
+                          }
+                        }
+                        .width('100%')
+                        .padding(12)
+                        .borderRadius(12)
+                        .backgroundColor(this.colors().bubble)
+                      },
+                      (node: RawMemoryGraphNode) => node.id,
+                    )
+                  }
+                }
+                .constraintSize({ maxHeight: 340 })
+                .width('100%')
+              }
+            } else if (this.activeSheet === 'grants') {
+              Text(this.tr('grantsLabel'))
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.colors().textPrimary)
+                .width('100%')
+              if (this.grants.length === 0) {
+                Text(this.tr('noGrantsAvailable'))
+                  .fontSize(13.5)
+                  .fontColor(this.colors().textSecondary)
+                  .padding({ top: 14, bottom: 14 })
+              } else {
+                Scroll() {
+                  Column({ space: 8 }) {
+                    ForEach(
+                      this.grants,
+                      (item: RawGrantEntry) => {
+                        Row({ space: 10 }) {
+                          Text(item.summary || item.label || item.toolName || item.category || item.id)
+                            .fontSize(13.5)
+                            .lineHeight(19)
+                            .fontColor(this.colors().textPrimary)
+                            .layoutWeight(1)
+                          Button(this.tr('revokeGrantBtn'))
+                            .height(30)
+                            .fontSize(12)
+                            .backgroundColor(this.colors().dangerBg)
+                            .fontColor(this.colors().danger)
+                            .borderRadius(15)
+                            .padding({ left: 10, right: 10 })
+                            .onClick(() => {
+                              this.revokeGrant(item);
+                            })
+                        }
+                        .width('100%')
+                        .padding(12)
+                        .borderRadius(12)
+                        .backgroundColor(this.colors().bubble)
+                      },
+                      (item: RawGrantEntry) => item.id,
                     )
                   }
                 }

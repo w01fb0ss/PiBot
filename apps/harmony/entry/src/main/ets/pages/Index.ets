@@ -6,6 +6,7 @@ import {
   HeldPlanView,
   PairedComputerView,
   PiBotStore,
+  RoutineProposalView,
   TaskRunView,
   TodoView,
 } from '../core/PiBotStore';
@@ -261,7 +262,9 @@ struct Index {
   @State activeComputerId: string | null = null;
   @State conversations: Array<ConversationView> = [];
   @State approvals: Array<ApprovalView> = [];
+  @State routineProposals: Array<RoutineProposalView> = [];
   @State heldPlans: Array<HeldPlanView> = [];
+  @State desktopVersion: string = '';
   @State tasks: Array<TaskRunView> = [];
   @State routinesPausedUntil: string | null = null;
   @State nextRoutineName: string = '';
@@ -401,6 +404,8 @@ struct Index {
     this.conversations = [...store.conversations];
     this.approvals = [...store.approvals];
     this.heldPlans = [...store.heldPlans];
+    this.routineProposals = [...store.routineProposals];
+    this.desktopVersion = store.desktopVersion;
     this.tasks = [...store.tasks];
     this.routinesPausedUntil = store.routinesPausedUntil;
     this.nextRoutineName = store.nextRoutineName;
@@ -1834,11 +1839,11 @@ struct Index {
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
               Text(
-                this.approvals.length + this.heldPlans.length > 0
+                this.approvals.length + this.heldPlans.length + this.routineProposals.length > 0
                   ? this.tr1(
                       'approvalsWaitingLine',
                       'count',
-                      this.approvals.length + this.heldPlans.length,
+                      this.approvals.length + this.heldPlans.length + this.routineProposals.length,
                     )
                 : this.tr('approvalsNone'),
             )
@@ -1955,7 +1960,86 @@ struct Index {
             .width('100%')
           }
 
-          if (this.approvals.length === 0 && this.heldPlans.length === 0) {
+          if (this.routineProposals.length > 0) {
+            Column({ space: 10 }) {
+              Text(this.tr('routineProposalsTitle'))
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.colors().textSecondary)
+                .width('100%')
+
+              ForEach(
+                this.routineProposals,
+                (prop: RoutineProposalView) => {
+                  Column({ space: 8 }) {
+                    Row({ space: 6 }) {
+                      Text(prop.botName)
+                        .fontSize(15)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(this.colors().textPrimary)
+                        .layoutWeight(1)
+                      if (prop.scheduleText.length > 0) {
+                        Text(prop.scheduleText)
+                          .fontSize(11.5)
+                          .fontColor(this.colors().approvalsTint.ink)
+                          .padding({ left: 8, right: 8, top: 2, bottom: 2 })
+                          .borderRadius(8)
+                          .backgroundColor(this.colors().approvalsTint.washTop)
+                      }
+                    }
+                    .width('100%')
+
+                    Text(prop.title)
+                      .fontSize(14)
+                      .lineHeight(20)
+                      .fontColor(this.colors().textPrimary)
+                      .width('100%')
+
+                    if (prop.needsComputer) {
+                      Text(this.tr('proposalNeedsComputer'))
+                        .fontSize(12.5)
+                        .fontColor(this.colors().textSecondary)
+                        .width('100%')
+                    } else {
+                      Row({ space: 8 }) {
+                        Button(this.tr('proposalAcceptBtn'))
+                          .layoutWeight(1)
+                          .height(34)
+                          .fontSize(13)
+                          .backgroundColor(this.colors().ok)
+                          .fontColor(this.colors().onTone)
+                          .borderRadius(17)
+                          .onClick(() => {
+                            PiBotStore.get().resolveRoutineProposal(prop, true);
+                          })
+                        Button(this.tr('proposalDeclineBtn'))
+                          .layoutWeight(1)
+                          .height(34)
+                          .fontSize(13)
+                          .backgroundColor(this.colors().dangerBg)
+                          .fontColor(this.colors().danger)
+                          .borderRadius(17)
+                          .onClick(() => {
+                            PiBotStore.get().resolveRoutineProposal(prop, false);
+                          })
+                      }
+                      .width('100%')
+                    }
+                  }
+                  .width('100%')
+                  .padding(14)
+                  .borderRadius(18)
+                  .backgroundColor(this.colors().card)
+                  .border({ width: 1, color: this.colors().approvalsTint.fill })
+                  .shadow({ radius: 8, color: this.colors().shadowColor, offsetY: 1 })
+                },
+                (prop: RoutineProposalView) => prop.id,
+              )
+            }
+            .width('100%')
+          }
+
+          if (this.approvals.length === 0 && this.heldPlans.length === 0 && this.routineProposals.length === 0) {
             Column({ space: 12 }) {
               PiBotIcon({
                 name: 'inbox',
@@ -2763,8 +2847,8 @@ struct Index {
                   .fill('#1084FE')
                   .offset({ x: 3, y: -2 })
               }
-              if (tab.index === 3 && this.approvals.length + this.heldPlans.length > 0) {
-                Text(`${this.approvals.length + this.heldPlans.length}`)
+              if (tab.index === 3 && this.approvals.length + this.heldPlans.length + this.routineProposals.length > 0) {
+                Text(`${this.approvals.length + this.heldPlans.length + this.routineProposals.length}`)
                   .fontSize(10)
                   .fontColor('#FFFFFF')
                   .backgroundColor(this.colors().brand)
