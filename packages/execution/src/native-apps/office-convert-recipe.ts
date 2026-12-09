@@ -18,8 +18,18 @@ const TIMEOUT_MS = 120_000;
 const MAX_INPUT_BYTES = 100 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
 
-export type OfficeConvertSource = "docx" | "xlsx" | "pptx" | "doc" | "xls" | "ppt";
-export type OfficeConvertTarget = "pdf" | "docx" | "xlsx" | "pptx";
+export type OfficeConvertSource =
+  | "docx"
+  | "xlsx"
+  | "pptx"
+  | "doc"
+  | "xls"
+  | "ppt"
+  | "rtf"
+  | "odt"
+  | "ods"
+  | "odp";
+export type OfficeConvertTarget = "pdf" | "docx" | "xlsx" | "pptx" | "txt";
 
 export type OfficeLibreOfficeReason =
   | "libreoffice_missing"
@@ -47,11 +57,16 @@ const LEGACY_TARGETS: Partial<Record<OfficeConvertSource, OfficeConvertTarget>> 
   doc: "docx",
   xls: "xlsx",
   ppt: "pptx",
+  rtf: "docx",
+  odt: "docx",
+  ods: "xlsx",
+  odp: "pptx",
 };
 
-/** A doc/xls/ppt input only converts to its own OOXML family; PDF stays available from all six. */
+/** Legacy inputs convert to their own OOXML family or PDF; textutil is attachment-only. */
 export function officeConvertTarget(source: OfficeConvertSource, target: OfficeConvertTarget) {
   if (target === "pdf") return true;
+  if (target === "txt") return source === "doc" || source === "rtf" || source === "odt";
   return LEGACY_TARGETS[source] === target;
 }
 
@@ -77,7 +92,13 @@ export async function convertOfficeDocument(
   // Windows has no command sandbox, and this recipe never falls back to an unisolated run.
   if (!libreOfficePlatformSupported(options.platform))
     return { status: "unavailable", reason: "libreoffice_platform_unsupported" };
-  const engine = await findEngine(engineCandidates(options.platform, options.env), signal);
+  const textutil = input.target === "txt";
+  if (textutil && options.platform !== "darwin")
+    return { status: "unavailable", reason: "libreoffice_platform_unsupported" };
+  const engine = await findEngine(
+    textutil ? ["/usr/bin/textutil"] : engineCandidates(options.platform, options.env),
+    signal,
+  );
   if (!engine) return { status: "unavailable", reason: "libreoffice_missing" };
   let owner: string | undefined;
   let retained: ReturnType<typeof cleanupRecord>;
@@ -154,21 +175,29 @@ async function convertIn(
   )
     throw new ExecError("outside_workplace");
   const env = commandEnvironment(options.platform, options.env, work, work);
-  const command = [
-    engine,
-    "--headless",
-    "--norestore",
-    "--nodefault",
-    "--nolockcheck",
-    `-env:UserInstallation=${pathToFileURL(profile).href}`,
-    "--convert-to",
-    input.target,
-    "--outdir",
-    outbound,
-    source,
-  ]
+  const command = (
+    input.target === "txt"
+      ? [engine, "-convert", "txt", "-encoding", "UTF-8", "-stdout", source]
+      : [
+          engine,
+          "--headless",
+          "--norestore",
+          "--nodefault",
+          "--nolockcheck",
+          `-env:UserInstallation=${pathToFileURL(profile).href}`,
+          "--convert-to",
+          input.target,
+          "--outdir",
+          outbound,
+          source,
+        ]
+  )
     .map(quote)
     .join(" ");
+  // Cocoa's file writer can need access outside the private directory even for a text export.
+  // The macOS-only recipe instead redirects stdout into its own sandboxed output file.
+  const exportCommand =
+    input.target === "txt" ? `${command} > ${quote(join(outbound, "input.txt"))}` : command;
   // Conversion output may contain document data. Keep it out of persistent command logs.
   const log = new Writable({ write: (_chunk, _encoding, done) => done() });
   try {
@@ -176,8 +205,9 @@ async function convertIn(
       options,
       config,
       allowAll: false,
-      command: tempCommand(command, work),
-      commandText: "office_convert_libreoffice",
+      command: tempCommand(exportCommand, work),
+      commandText:
+        input.target === "txt" ? "office_attachment_textutil" : "office_convert_libreoffice",
       commandId: randomUUID(),
       cwd: work,
       env,

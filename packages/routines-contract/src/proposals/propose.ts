@@ -3,12 +3,14 @@ import { z } from "zod";
 import { RoutinePartialDraftSchema, RoutineTriggerInputSchema } from "../definitions/entities.ts";
 
 // A proposal may omit required fields; only the user's acceptance becomes a complete draft.
-// A workflow binding names a skill id the model never sees; only the editor sets it.
+// A workflow binding names a skill id the model never sees; only the editor sets it. The same
+// holds for an IM delivery destination: a Bot never chooses where a routine's results go.
 // Connection and calendar triggers name a connection and preset the person picks in the
 // editor; a Bot proposes the task and the person adds those triggers there.
 export const RoutineProposeInputSchema = RoutinePartialDraftSchema.omit({
   botId: true,
   workflow: true,
+  imDelivery: true,
 }).extend({
   routineId: IdSchema.optional(),
   triggers: z

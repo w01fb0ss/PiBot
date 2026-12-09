@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 import appStyles from "../app-menu.module.css";
 import { MenuPopover } from "../MenuPopover.tsx";
 import styles from "./conversation-import.module.css";
-import type { Destination, FolderTarget, Plan } from "./import-state.ts";
+import type { Destination, FolderTarget, Plan, ProjectDestination } from "./import-state.ts";
 
 const MENU_WIDTH = 300;
 
@@ -15,12 +15,15 @@ function ChipMenu({
   title,
   chip,
   disabled,
+  plain,
   children,
 }: {
   label: string;
   title?: string;
   chip: ReactNode;
   disabled?: boolean;
+  /** Text only, no leading avatar or icon. */
+  plain?: boolean;
   children(close: () => void): ReactNode;
 }) {
   const [menu, setMenu] = useState<{ opener: HTMLElement; x: number; y: number }>();
@@ -30,6 +33,7 @@ function ChipMenu({
       <button
         type="button"
         className={styles.chip}
+        data-plain={plain || undefined}
         aria-label={label}
         title={title ?? label}
         aria-haspopup="menu"
@@ -93,6 +97,68 @@ function roleLine(bot: Bot) {
   return bot.description?.split(/\r?\n/u)[0]?.slice(0, 80) || undefined;
 }
 
+/** The destination menu body: 关于你 first when allowed, then this batch's projects, then Bots. */
+function DestinationItems({
+  value,
+  bots,
+  aboutYou,
+  projects = [],
+  choose,
+}: {
+  value: Destination | undefined;
+  bots: readonly Bot[];
+  aboutYou: boolean;
+  projects?: readonly ProjectDestination[];
+  choose(next: Destination): void;
+}) {
+  const t = useT();
+  return (
+    <>
+      {aboutYou && (
+        <>
+          <MenuItem
+            lead={<IconTile icon="user" tone="pink" size="lg" className={styles.person} />}
+            name={t("appMenu.aboutYou")}
+            note={t("conversationImport.aboutYouNote")}
+            current={value === "user"}
+            onClick={() => choose("user")}
+          />
+          <div className={appStyles.separator} />
+        </>
+      )}
+      {projects.length > 0 && (
+        <>
+          <div className={styles.menuLabel}>{t("conversationImport.projectsMenu")}</div>
+          {projects.map((project) => (
+            <MenuItem
+              key={project.target}
+              lead={<IconTile icon="folder" tone="orange" size="lg" />}
+              name={<span dir="auto">{project.name}</span>}
+              note={t("conversationImport.projectMemoryNote")}
+              current={value === project.target}
+              onClick={() => choose(project.target)}
+            />
+          ))}
+          <div className={appStyles.separator} />
+        </>
+      )}
+      {(aboutYou || projects.length > 0) && (
+        <div className={styles.menuLabel}>{t("conversationImport.onlyOneBot")}</div>
+      )}
+      {bots.map((item) => (
+        <MenuItem
+          key={item.id}
+          lead={<BotAvatar bot={item} size={30} />}
+          name={item.name}
+          note={roleLine(item)}
+          current={item.id === value}
+          onClick={() => choose(item.id)}
+        />
+      ))}
+    </>
+  );
+}
+
 /**
  * Where something goes: 关于你 (every Bot can use it) or one Bot. Without `aboutYou` it is the
  * plain Bot choice used for project, chat and role owners.
@@ -101,6 +167,7 @@ export function DestinationChip({
   value,
   bots,
   aboutYou = false,
+  projects,
   label,
   disabled,
   onChange,
@@ -108,6 +175,8 @@ export function DestinationChip({
   value: Destination;
   bots: readonly Bot[];
   aboutYou?: boolean;
+  /** Projects of this batch whose folder can hold project memory (memories only). */
+  projects?: readonly ProjectDestination[];
   label: string;
   disabled?: boolean;
   onChange(value: Destination): void;
@@ -115,6 +184,7 @@ export function DestinationChip({
   const t = useT();
   const bot = bots.find(({ id }) => id === value);
   const user = aboutYou && value === "user";
+  const project = projects?.find(({ target }) => target === value);
   return (
     <ChipMenu
       label={label}
@@ -123,48 +193,71 @@ export function DestinationChip({
         <>
           {user ? (
             <IconTile icon="user" tone="pink" size="sm" className={styles.person} />
+          ) : project ? (
+            <IconTile icon="folder" tone="orange" size="sm" />
           ) : (
             <BotAvatar bot={bot} unknown={!bot} size={18} />
           )}
-          <span className={styles.chipLabel}>
-            {user ? t("appMenu.aboutYou") : (bot?.name ?? t("conversationImport.selectBot"))}
+          <span className={styles.chipLabel} dir="auto">
+            {user
+              ? t("appMenu.aboutYou")
+              : (project?.name ?? bot?.name ?? t("conversationImport.selectBot"))}
           </span>
         </>
       }
     >
-      {(close) => {
-        const choose = (next: Destination) => {
-          close();
-          onChange(next);
-        };
-        return (
-          <>
-            {aboutYou && (
-              <>
-                <MenuItem
-                  lead={<IconTile icon="user" tone="pink" size="lg" className={styles.person} />}
-                  name={t("appMenu.aboutYou")}
-                  note={t("conversationImport.aboutYouNote")}
-                  current={value === "user"}
-                  onClick={() => choose("user")}
-                />
-                <div className={appStyles.separator} />
-                <div className={styles.menuLabel}>{t("conversationImport.onlyOneBot")}</div>
-              </>
-            )}
-            {bots.map((item) => (
-              <MenuItem
-                key={item.id}
-                lead={<BotAvatar bot={item} size={30} />}
-                name={item.name}
-                note={roleLine(item)}
-                current={item.id === value}
-                onClick={() => choose(item.id)}
-              />
-            ))}
-          </>
-        );
-      }}
+      {(close) => (
+        <DestinationItems
+          value={value}
+          bots={bots}
+          aboutYou={aboutYou}
+          projects={projects}
+          choose={(next) => {
+            close();
+            onChange(next);
+          }}
+        />
+      )}
+    </ChipMenu>
+  );
+}
+
+/** 「整组改到 ▾」: the same destination menu, applied to every memory of one group. */
+export function MoveGroupMenu({
+  current,
+  bots,
+  projects,
+  label,
+  disabled,
+  onChange,
+}: {
+  current: Destination;
+  bots: readonly Bot[];
+  projects: readonly ProjectDestination[];
+  label: string;
+  disabled?: boolean;
+  onChange(value: Destination): void;
+}) {
+  const t = useT();
+  return (
+    <ChipMenu
+      label={label}
+      disabled={disabled}
+      plain
+      chip={<span className={styles.chipLabel}>{t("conversationImport.moveGroup")}</span>}
+    >
+      {(close) => (
+        <DestinationItems
+          value={current}
+          bots={bots}
+          aboutYou
+          projects={projects}
+          choose={(next) => {
+            close();
+            if (next !== current) onChange(next);
+          }}
+        />
+      )}
     </ChipMenu>
   );
 }

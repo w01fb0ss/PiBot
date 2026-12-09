@@ -52,10 +52,17 @@ export function connectorWebsites(
     ]),
   ].filter((site) => domains.includes(site));
   const platform = deps.platform ?? process.platform;
+  const builtinMcp = deps.registry.fromInstallation(installation)?.mcp;
+  const builtinOutside =
+    installation?.sourceKind === "builtin" &&
+    (builtinMcp?.outsideSandboxAlways === true ||
+      (builtinMcp?.outsideSandboxConsent === true && connector.outsideSandbox));
   const mode =
     effective.transport !== "stdio"
       ? "none"
-      : platform === "win32" || (connector.outsideSandbox && installation?.sourceKind !== "builtin")
+      : platform === "win32" ||
+          builtinOutside ||
+          (connector.outsideSandbox && installation?.sourceKind !== "builtin")
         ? "unisolated"
         : "sandbox";
   return { declared, domains, mode } as const;

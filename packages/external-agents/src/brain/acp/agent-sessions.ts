@@ -129,6 +129,7 @@ export class AgentSessions {
     private readonly note: Note,
     /** The agent changed its own options (mode, settings, commands): the owner persists them. */
     private readonly onOptions?: (key: TopicKey, options: AgentSessionOptions) => void,
+    private readonly onImageCapability?: (botId: string, acceptsImages: boolean) => void,
   ) {}
 
   /**
@@ -370,6 +371,10 @@ export class AgentSessions {
         });
         throw new AgentStartError("agent_failed");
       }
+      this.onImageCapability?.(
+        input.key.botId,
+        info.agentCapabilities?.promptCapabilities?.image === true,
+      );
       const process = new AgentProcess(connection, info, signature, input.key.botId);
       // Frames are routed by the session they name; one naming no session of this process (or a
       // session still opening) reaches no topic.

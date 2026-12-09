@@ -2,6 +2,7 @@ import {
   auditGroup,
   auditResult,
   auditSummary,
+  channelAuditOperator,
   isSystemAudit,
   isUserAudit,
 } from "@pibot/client-core";
@@ -31,13 +32,17 @@ export function AuditRow({
   const group = auditGroup(entry);
   const result = auditResult(entry, t);
   const system = isSystemAudit(entry);
-  const user = isUserAudit(entry);
+  const channelName = channelAuditOperator(entry.detail);
+  const user = !!channelName || isUserAudit(entry);
+  const botName = bot?.name ?? t("audit.actor.deletedBot");
   const name = system
     ? t("audit.actor.system")
     : user
-      ? t("audit.actor.user")
-      : (bot?.name ?? t("audit.actor.deletedBot"));
-  const what = auditSummary(entry, t, { source, botName: name });
+      ? (channelName ?? t("audit.actor.user"))
+      : botName;
+  // Titles and details still need the Bot the record belongs to (「把技能给了 Win测试」) when the
+  // row itself shows the person or the app.
+  const what = auditSummary(entry, t, { source, botName });
   const mark = activityMark(group);
   const kind = t(group === "identity" ? "audit.kind.oauth.changed" : `activity.kind.${group}`);
   return (
@@ -57,7 +62,14 @@ export function AuditRow({
             hour12: false,
           })}
         </time>
-        <BotAvatar bot={system || user ? undefined : bot} label={name} size={22} state="idle" />
+        {system || user ? (
+          // A person (here or in a messaging app) or the app itself, never a Bot's face.
+          <span className={styles.actorFace} aria-hidden="true">
+            <Icon name={system ? "settings" : channelName ? "message" : "user"} size={13} />
+          </span>
+        ) : (
+          <BotAvatar bot={bot} label={name} size={22} state="idle" />
+        )}
         <span className={styles.botName} title={name}>
           {name}
         </span>
@@ -65,9 +77,11 @@ export function AuditRow({
         <span className={styles.what} title={what}>
           {what}
         </span>
-        <span className={styles.result} data-tone={result.tone}>
-          {result.text}
-        </span>
+        {result.text && (
+          <span className={styles.result} data-tone={result.tone}>
+            {result.text}
+          </span>
+        )}
         <Icon
           name="chevronRight"
           size={14}
@@ -76,7 +90,7 @@ export function AuditRow({
         />
       </button>
       <div id={id} hidden={!expanded}>
-        {expanded && <AuditDetails entry={entry} loadedSource={source} botName={name} />}
+        {expanded && <AuditDetails entry={entry} loadedSource={source} botName={botName} />}
       </div>
     </article>
   );

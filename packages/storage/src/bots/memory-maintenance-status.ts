@@ -13,7 +13,7 @@ type Issue = NonNullable<MemoryMaintenanceStatus["issue"]>;
 function failure(db: DatabaseSync, botId: string | undefined, since: string): Issue | undefined {
   const row = db
     .prepare(
-      `SELECT h.task,h.reason_code,h.streak FROM background_task_health h
+      `SELECT h.task,h.subject,h.reason_code,h.streak FROM background_task_health h
        JOIN bots b ON b.id=h.subject
       WHERE h.task IN ('memory_extraction','memory_organization')
         AND b.archived_at IS NULL AND b.kind IS NOT 'agent'
@@ -28,6 +28,7 @@ function failure(db: DatabaseSync, botId: string | undefined, since: string): Is
     reason: memoryFailureReason(row.reason_code),
     count: Number(row.streak),
     task: row.task === "memory_extraction" ? "extraction" : "organization",
+    botId: String(row.subject),
   };
 }
 

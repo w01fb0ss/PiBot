@@ -16,9 +16,15 @@ export const connectorAuditEvents = {
   startupTimeout: "Connector startup wait updated",
   confirmationRestored: "Connection confirmation restored to the default",
   windows: "Windows unisolated connector acknowledged",
+  windowsDenied: "Windows unisolated connector declined",
   /** The person confirmed in the native dialog that this MCP runs as them. */
   outsideSandboxOn: "Local MCP set to run outside the sandbox",
   outsideSandboxOff: "Local MCP returned to the sandbox",
+  outsideSandboxDenied: "Local MCP outside-sandbox request declined",
+  runtimeInstalled: "Plugin runtime installed",
+  runtimeInstallFailed: "Plugin runtime installation failed",
+  runtimeTampered: "Plugin runtime integrity check failed",
+  runtimeDisconnected: "Plugin runtime disconnected and removed",
   plugin: "Plugin imported",
   pluginLifecycle: "Plugin enabled or disabled",
   /** Plain settings of an installed package changed (names only in the detail). */

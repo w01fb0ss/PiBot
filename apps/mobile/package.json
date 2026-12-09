@@ -1,6 +1,6 @@
 {
   "name": "@pibot/mobile",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "pibot": {
     "layer": "L5"
@@ -49,6 +49,8 @@
     "expo-sqlite": "58.0.13",
     "expo-task-manager": "58.0.12",
     "expo-video-thumbnails": "58.0.2",
+    "fast-png": "8.0.0",
+    "fflate": "0.8.3",
     "punycode": "2.3.1",
     "react": "19.3.0",
     "react-native": "0.88.0",

@@ -17,6 +17,7 @@ export interface ActivityTool
     | "settingsAction"
     | "codeAnalysis"
     | "inputTranslation"
+    | "outsideSandbox"
   > {
   messageId: string;
   runId: string;

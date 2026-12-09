@@ -48,6 +48,10 @@ export function registerHostRpc(
     openExternal(url: string): Promise<void>;
     setLoginItem(openAtLogin: boolean): Promise<void>;
     onBusyChange?(busy: boolean): void;
+    memoryOllama?(
+      action: HostParams["host.memoryOllama"]["action"],
+      signal: AbortSignal,
+    ): Promise<HostResults["host.memoryOllama"]>;
     memoryDreamActivity?(): HostResults["host.memoryDreamActivity"];
     remoteKeepAwake?(enabled: boolean): HostResults["host.remote.keepAwake"];
     routines?: {
@@ -81,6 +85,9 @@ export function registerHostRpc(
       stepThumbnail(
         params: HostParams["host.attachments.stepThumbnail"],
       ): Promise<HostResults["host.attachments.stepThumbnail"]>;
+      evidencePng?(
+        params: HostParams["host.attachments.evidencePng"],
+      ): Promise<HostResults["host.attachments.evidencePng"]>;
       changeThumbnail(
         params: HostParams["host.attachments.changeThumbnail"],
       ): Promise<HostResults["host.attachments.changeThumbnail"]>;
@@ -273,6 +280,10 @@ export function registerHostRpc(
     signal.throwIfAborted();
     return options.remoteKeepAwake?.(enabled) ?? "unsupported";
   });
+  handle("host.memoryOllama", async ({ action }, signal) => {
+    signal.throwIfAborted();
+    return options.memoryOllama?.(action, signal) ?? "unsupported";
+  });
   handle("host.memoryDreamActivity", async () => options.memoryDreamActivity?.() ?? null);
   handle("host.keepAwake", (params) => routines().keepAwake(params));
   handle("host.backgroundState", () => routines().backgroundState());
@@ -342,6 +353,12 @@ export function registerHostRpc(
     if (!options.attachments)
       throw new RpcError(RpcErrorCodes.attachmentConversion, "attachment_host_unavailable");
     return options.attachments.stepThumbnail(params);
+  });
+  handle("host.attachments.evidencePng", async (params) => {
+    const attachments = options.attachments;
+    if (!attachments?.evidencePng)
+      throw new RpcError(RpcErrorCodes.unsupported, "group_evidence_format_unavailable");
+    return attachments.evidencePng(params);
   });
   handle("host.attachments.changeThumbnail", async (params) => {
     if (!options.attachments)

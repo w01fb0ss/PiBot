@@ -3,6 +3,8 @@ import {
   CanonicalTimeSchema,
   GithubTriggerSchema,
   GithubTriggerStateSchema,
+  RoutineBlockedStepSchema,
+  RoutineNonRememberableOpSchema,
   RoutinePreauthInputSchema,
   RoutinePreauthSchema,
   SessionFileSchema,
@@ -102,6 +104,13 @@ export const RoutineOutputSchema = z.strictObject({
   period: z.enum(["auto", "day", "week", "month"]).default("auto"),
 });
 export const RoutineOutputDefaults = Object.freeze(RoutineOutputSchema.parse({}));
+/** Optional IM conversation where a completed routine posts its result under the Bot's name. */
+export const RoutineImDeliverySchema = z.strictObject({
+  accountId: IdSchema,
+  chatId: z.string().trim().min(1).max(200),
+  topic: z.string().trim().max(200).optional(),
+});
+export type RoutineImDelivery = z.infer<typeof RoutineImDeliverySchema>;
 export const RoutineSettingsSchema = z.strictObject({
   missedPolicy: z.enum(["catchup", "skip", "ask"]).default("catchup"),
   keepAwake: z.enum(["on_ac", "always", "never"]).default("on_ac"),
@@ -133,6 +142,8 @@ const RoutineDraftObjectSchema = z.strictObject({
    */
   workflow: WorkflowBindingSchema.nullable().default(null),
   missedPolicy: z.enum(["catchup", "skip", "ask"]).nullable().default(null),
+  /** Optional messaging-app destination for delivering routine completion results. */
+  imDelivery: RoutineImDeliverySchema.nullable().optional(),
   enabled: z.boolean().default(true),
 });
 export const RoutineDraftSchema = RoutineDraftObjectSchema.refine(
@@ -158,6 +169,7 @@ export const RoutinePartialDraftSchema = z
     output: RoutineOutputSchema,
     workflow: WorkflowBindingSchema.nullable(),
     missedPolicy: z.enum(["catchup", "skip", "ask"]).nullable(),
+    imDelivery: RoutineImDeliverySchema.nullable(),
     enabled: z.boolean(),
   })
   .partial();
@@ -226,6 +238,13 @@ export const RoutineSchema = RoutineDraftObjectSchema.omit({
   id: IdSchema,
   triggers: z.array(RoutineTriggerSchema).max(32),
   preauth: z.array(RoutinePreauthSchema).max(200),
+  /** Per-routine auto-approve toggle (changed only via explicit confirmation RPC). */
+  autoApprove: z.boolean().optional(),
+  autoApproveAt: CanonicalTimeSchema.nullable().optional(),
+  /** Explicit acknowledgement that Windows has no command sandbox when auto-approve was enabled. */
+  autoApproveWindowsAck: z.boolean().optional(),
+  /** Set once the routine's first run (acting as trial run) has finished. */
+  trialCompletedAt: CanonicalTimeSchema.nullable().optional(),
   /** Display/dispatch failure only; never authority and never persisted as consent. */
   authorizationError: z.literal("routine_preauth_reauthorization_required").optional(),
   pausedReason: z.enum(["away_7d", "bot_archived", "trigger_error"]).nullable(),
@@ -280,10 +299,22 @@ export const RoutineRunRecordSchema = z.strictObject({
   attentionReason: z.string().min(1).max(200).nullable().optional(),
   /** The failed / interrupted run this one continues (same occurrence, same period). */
   resumeOf: IdSchema.nullable().optional(),
+  /** The run whose blocked approval step this one reruns ("Allow and rerun this step"). */
+  rerunOf: IdSchema.nullable().optional(),
+  /** The blocked step ID on `rerunOf` that this rerun targets. */
+  rerunStepId: IdSchema.nullable().optional(),
   /** The first run of this occurrence; null means the run is its own occurrence. */
   occurrenceId: IdSchema.nullable().optional(),
   /** The output period this run writes (e.g. 2026-10-22, 2026-W43, 2026-10). */
   periodKey: z.string().min(1).max(40).nullable().optional(),
+  /** True when this run is the newly created routine's first run acting as a trial run. */
+  isFirstRun: z.boolean().optional(),
+  /** When the first run's eligible operations were promoted (or dismissed). */
+  trialPromotedAt: CanonicalTimeSchema.nullable().optional(),
+  /** Steps blocked because an approval went unanswered / timed out while remaining work proceeded. */
+  blockedSteps: z.array(RoutineBlockedStepSchema).max(50).optional(),
+  /** Non-rememberable operations observed during the first run / trial (surfaced clearly). */
+  nonRememberableOps: z.array(RoutineNonRememberableOpSchema).max(100).optional(),
   allowedOps: z.array(RoutinePreauthInputSchema).max(200),
   trialDraft: RoutineDraftSchema.nullable(),
   dedupeKey: z.string().min(1).max(1024),

@@ -35,6 +35,7 @@ export function requestObservation(
       : prompt.includes("You maintain the long-term memory notes of an AI assistant.")
         ? "extraction"
         : prompt.includes("You curate the saved memory notes of an AI assistant.") ||
+            prompt.includes("If verifiedEpisodes lists at least two distinct ids") ||
             prompt.includes(
               "You classify saved shared memory notes for an owner-initiated Sort into place run.",
             )

@@ -1,3 +1,4 @@
+import { runErrorText } from "@pibot/i18n";
 import type { GroupTask, GroupTaskBrief } from "@pibot/protocol";
 import { useT } from "@pibot/renderer-kit";
 import type { GroupSnapshot } from "../data.ts";
@@ -16,6 +17,7 @@ export function TaskStatus({
   step?: GroupTaskBrief["step"]["status"];
 }) {
   const t = useT();
+  const queueStop = task.status === "open" ? runErrorText(task.activity?.queueStop, t) : undefined;
   // A step run can close its task row while the step itself is still open (it ended asking the
   // user, or waits for its checks); the plan bar and chat card follow the step, so the chip does too.
   if (task.status === "done" && step && UNFINISHED_STEP.has(step))
@@ -43,26 +45,28 @@ export function TaskStatus({
     <span
       className={styles.taskStatus}
       data-status={task.handoff?.state === "unmet" ? "error" : status}
+      data-queue-stop={queueStop ? true : undefined}
     >
-      {task.handoff?.state === "unmet"
-        ? t("group.handoff.state.unmet")
-        : task.status === "open" && task.activity?.stop?.code === "context_full"
-          ? t("group.taskState.contextFull")
-          : finishing
-            ? t("group.taskFinishing")
-            : status === "paused"
-              ? t("group.taskState.paused")
-              : task.status === "open" && task.activity?.waitingForUser
-                ? t("group.taskWaitingUser")
-                : task.status === "open" && task.activity?.waitingForBackground
-                  ? t("group.plan.step.background")
-                  : task.status === "open" && task.activity?.waitingForTasks
-                    ? t("group.taskWaitingAssignments")
-                    : task.status === "open" && task.activity?.waitingForChildren
-                      ? t("group.taskWaitingChildren")
-                      : name
-                        ? t("group.taskWaitingFor", { name })
-                        : t(`group.taskState.${status}`)}
+      {queueStop ??
+        (task.handoff?.state === "unmet"
+          ? t("group.handoff.state.unmet")
+          : task.status === "open" && task.activity?.stop?.code === "context_full"
+            ? t("group.taskState.contextFull")
+            : finishing
+              ? t("group.taskFinishing")
+              : status === "paused"
+                ? t("group.taskState.paused")
+                : task.status === "open" && task.activity?.waitingForUser
+                  ? t("group.taskWaitingUser")
+                  : task.status === "open" && task.activity?.waitingForBackground
+                    ? t("group.plan.step.background")
+                    : task.status === "open" && task.activity?.waitingForTasks
+                      ? t("group.taskWaitingAssignments")
+                      : task.status === "open" && task.activity?.waitingForChildren
+                        ? t("group.taskWaitingChildren")
+                        : name
+                          ? t("group.taskWaitingFor", { name })
+                          : t(`group.taskState.${status}`))}
     </span>
   );
 }

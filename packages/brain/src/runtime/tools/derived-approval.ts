@@ -5,9 +5,10 @@ import { auditToolFields } from "../../core/audit-fields.ts";
 import type { PreparedTool } from "../../core/local-types.ts";
 import { toolPermissionCategory } from "../../core/tool-category.ts";
 import { allowedByYolo } from "../../core/yolo.ts";
-import { approvedUnchanged, toolFingerprint } from "./local-prepare.ts";
+import { toolFingerprint } from "./local-prepare.ts";
 import type { LocalRun } from "./local-run.ts";
 import { openPrivateTargets } from "./private-network.ts";
+import { routineConsentRecheck } from "./routine-consent-recheck.ts";
 import { blockedReason } from "./tools.ts";
 
 const notApplicable = { available: true, reason: "command_isolation_not_applicable" };
@@ -99,6 +100,7 @@ export async function approveDerived(
         return prepared;
       }
       const approved = toolFingerprint(prepared);
+      const routineRecheck = routineConsentRecheck(local, context, prepared, isolation.available);
       const status = await local.approvals.request(
         { ...context, signal },
         options.display ?? call,
@@ -122,13 +124,15 @@ export async function approveDerived(
             !!context.routineRunId &&
             context.routineSource === "routine" &&
             !!local.unattendedAuthorization.operation(prepared, isolation.available),
-          allow: (approval) =>
+          allow: (approval) => {
             local.unattendedAuthorization.rememberInRun(
               context,
               prepared,
               approval,
               isolation.available,
-            ),
+            );
+            routineRecheck.remembered();
+          },
         },
       );
       if (status !== "allowed")
@@ -138,7 +142,10 @@ export async function approveDerived(
             ? "用户未响应，请换办法，不要重复请求 / The user did not respond; use another approach rather than repeating the request"
             : "用户拒绝，请换办法，不要重复请求 / The user denied permission; use another approach rather than repeating the request";
       const current = await prepare();
-      if (current.result.decision === "deny" || !approvedUnchanged(current, prepared, approved))
+      if (
+        current.result.decision === "deny" ||
+        !routineRecheck.unchanged(current, prepared, approved)
+      )
         return blockedReason("changed");
       openPrivateTargets(local, context, prepared.result, current.result);
       options.onApproved?.(current);

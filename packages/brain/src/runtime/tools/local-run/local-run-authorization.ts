@@ -3,6 +3,7 @@ import { ExecError, type ExecutionTarget } from "@pibot/execution";
 import {
   ACP_CREATE_CONFIRM,
   applyEditorTerminal,
+  applyRoutineAutoApprove,
   applyWindowsCommandConsent,
   applyYolo,
   automaticOutsidePatterns,
@@ -13,15 +14,18 @@ import {
   explainPolicyResult,
   LISTED_OUTSIDE_SANDBOX_REASON,
   mustAskNow,
+  nonRememberableReason,
   OUTSIDE_SANDBOX_REASON,
   OUTSIDE_WRITE_REASON,
   type PolicyResult,
   REVEAL_CONFIRMATION_REASON,
+  ROUTINE_AUTO_APPROVE_REASON,
   recordPolicyStep,
+  WINDOWS_FILE_READ_CONFIRMATION,
   WINDOWS_ORDINARY_COMMAND,
   WINDOWS_READ_ONLY,
 } from "@pibot/policy";
-import { BrowserNetworkConsentText, RpcError } from "@pibot/protocol-base";
+import { type Approval, BrowserNetworkConsentText, RpcError } from "@pibot/protocol-base";
 import { BotsRepo, ChatNoticesRepo, SettingsRepo } from "@pibot/storage";
 import { BROWSER_RESOURCE_BUSY, loginChoiceText } from "@pibot/tools/browser";
 import { approvalCallHash } from "../../../core/approval-pause.ts";
@@ -41,6 +45,7 @@ import {
 } from "../../../integrations/search/search-consent.ts";
 import type { SearchRecipient } from "../../../integrations/search/search-service.ts";
 import { isComputerTool } from "../../computer/computer-grants-policy.ts";
+import { routineOperationHash } from "../../unattended/operation.ts";
 import { loginNeedsChoice, loginTitle } from "../browser/browser-login.ts";
 import { CommandInputError } from "../command-input.ts";
 import { connectionRuled } from "../connectors/capability-adapter.ts";
@@ -54,6 +59,7 @@ import {
 import type { LocalRunOperations } from "../local-run.ts";
 import { policyWebsiteGuidance } from "../policy-website-notices.ts";
 import { openPrivateTargets } from "../private-network.ts";
+import { routineConsentRecheck } from "../routine-consent-recheck.ts";
 import { linkSandboxApproval } from "../sandbox-notices.ts";
 import { RunnerToolUnsupportedError, runnerFailure } from "../target-tools.ts";
 import { authorizationCheckText } from "../tool-error-text.ts";
@@ -94,6 +100,11 @@ export function applyExplicitUnisolatedTarget(
   const consent =
     runYolo(this.local, this.context) &&
     new SettingsRepo(this.local.deps.db).get().yoloUnisolatedCommands === true;
+  // "Allow this round" on a Windows command card answers that run's later ordinary commands
+  // without the device-wide consent: the person saw this run's card and chose it, and it ends
+  // with the run. Danger and the other Windows confirmations still ask.
+  const round =
+    reason === "windows_unisolated" && this.local.approvals.runAllowsDirect(this.context);
   const bounded =
     reason === EDITOR_TERMINAL_UNISOLATED
       ? applyYolo(
@@ -104,7 +115,7 @@ export function applyExplicitUnisolatedTarget(
           consent,
           { unisolatedCommands: true },
         )
-      : applyWindowsCommandConsent(prepared.result, consent);
+      : applyWindowsCommandConsent(prepared.result, consent || round);
   prepared.result = browserSecretPolicy(bounded, prepared.browserSecretUses?.length ?? 0);
 }
 
@@ -172,6 +183,7 @@ export async function authorizeStep(
   }
   state.preauthId = undefined;
   state.preauthWriteRoot = undefined;
+  state.routineAutoApproved = false;
   // A retry of the same call id is a new call; what was opened before is not reused.
   state.outsideWriteRoots = undefined;
   state.modelCallInput = undefined;
@@ -270,6 +282,29 @@ export async function authorizeStep(
     ...(prepared.result.decision === "deny" ? { reasonCode: prepared.result.reason } : {}),
   };
   if (prepared.result.decision === "deny") {
+    if (this.context.routineRunId) {
+      const platform = prepared.boundary?.location?.platform ?? this.local.deps.platform;
+      const category = this.local.approvals.cardCategory(call, prepared.result);
+      const reason = nonRememberableReason(
+        category,
+        prepared.result,
+        prepared.boundary,
+        platform,
+        true,
+      );
+      if (reason && reason !== "unsupported_scope") {
+        const label = auditText(
+          prepared.result.command ?? prepared.result.url ?? prepared.result.path?.path ?? call.tool,
+          this.local.deps.redactor,
+          200,
+        );
+        this.local.unattendedAuthorization.recordNonRememberable(this.context, {
+          category: category as import("@pibot/protocol-base").Approval["category"],
+          reason,
+          summary: { zh: label, en: label },
+        });
+      }
+    }
     state.settingsAction = prepared.settingsAction;
     const website = policyWebsiteGuidance(
       this.local,
@@ -426,7 +461,16 @@ export async function authorizeStep(
       "browser_login_choose",
       loginChoiceText(prepared.login?.accounts.map((account) => account.label) ?? []),
     );
+  const windowsFileRead =
+    isCommandCall(call.tool) &&
+    !isolation.available &&
+    !prepared.docker &&
+    isolation.reason === "windows_unisolated" &&
+    prepared.result.reason === WINDOWS_FILE_READ_CONFIRMATION;
   prepared.result = applyRunYolo(this.local, this.context, prepared.result, prepared.call);
+  // A proven read outside the work folder that YOLO or this round answered runs like the card
+  // the person would have allowed: still pinned to the proven read-only command.
+  if (windowsFileRead && allowedByYolo(prepared.result)) state.unisolatedApproved = true;
   // A capability tool served by a connection asks about the connection first. Secrets the
   // connection's own configuration references ride on that answer (`secret_connector_config`).
   if (
@@ -488,16 +532,24 @@ export async function authorizeStep(
       resumed ? "routine_resumed_allowed" : "routine_resumed_denied",
       "info",
     );
+  const rerunAllowed =
+    resumed === undefined
+      ? this.local.unattendedAuthorization.rerunAllowance(this.context, prepared)
+      : undefined;
+  if (rerunAllowed === true)
+    recordPolicyStep(prepared.result, "grant", "routine_blocked_step_rerun", "info");
   state.auditFacts = {
     ...state.auditFacts,
     policySteps: prepared.result.explanation.map((step) => step.code),
   };
-  if (resumed === true) {
+  if (resumed === true || rerunAllowed === true) {
     if (prepared.memorySafety) prepared.confirmedNow = true;
     state.unisolatedApproved = isCommandCall(call.tool) && !isolation.available;
-    // The parked card was answered by the person; its hash covers the roots it named.
+    // The parked card or blocked-step rerun was answered by the person; its hash covers the roots it named.
     state.outsideWriteRoots = openedByPerson(prepared.result);
     openPrivateTargets(this.local, this.context, prepared.result, prepared.result);
+    if (prepared.result.domain) state.onceDomains.add(prepared.result.domain);
+    if (prepared.result.url) state.onceUrls.add(prepared.result.url);
   }
   if (resumed === false)
     return refuse(
@@ -505,7 +557,7 @@ export async function authorizeStep(
       "用户拒绝或未响应，请换办法，不要重复请求 / The user denied or did not respond; use another approach and do not repeat the request",
     );
   const preauth =
-    resumed === undefined
+    resumed === undefined && rerunAllowed !== true
       ? this.local.unattendedAuthorization.match(this.context, prepared, isolation.available)
       : undefined;
   if (preauth && prepared.result.decision === "ask") {
@@ -519,14 +571,45 @@ export async function authorizeStep(
       policySteps: prepared.result.explanation.map((step) => step.code),
     });
   }
+  if (
+    this.context.routineRunId &&
+    prepared.result.decision === "ask" &&
+    !preauth &&
+    resumed !== true &&
+    rerunAllowed !== true
+  ) {
+    const routineAuto = this.local.unattendedAuthorization.autoApprove(this.context);
+    if (routineAuto.enabled) {
+      prepared.result = applyRoutineAutoApprove(prepared.result, true, {
+        isolated: isolation.available,
+        windowsAcknowledged: routineAuto.windowsAcknowledged,
+        isCommand: isCommandCall(call.tool),
+      });
+      if (
+        prepared.result.decision === "allow" &&
+        prepared.result.reason === ROUTINE_AUTO_APPROVE_REASON
+      ) {
+        state.routineAutoApproved = true;
+        if (isCommandCall(call.tool) && !isolation.available) state.unisolatedApproved = true;
+        if (prepared.result.domain) state.onceDomains.add(prepared.result.domain);
+        if (prepared.result.url) state.onceUrls.add(prepared.result.url);
+        this.local.unattendedAuthorization.auditAutoApprove(this.context, call, prepared.result);
+      }
+    }
+  }
   // A card answered by YOLO turning on is audited as that approval, not again as a step.
   // The connection card above already answered this exact call's mandatory question.
   const carded =
     prepared.result.decision === "ask" &&
     !preauth &&
     resumed !== true &&
+    rerunAllowed !== true &&
     !(prepared.confirmedNow && mustAskNow(prepared.result));
   if (carded) {
+    const routineConsent = this.context.routineRunId
+      ? this.local.unattendedAuthorization.operations(prepared, isolation.available)
+      : undefined;
+    let requestedApproval: Approval | undefined;
     const invalid = this.local.toolCards.get(call.tool)?.(
       this.context,
       call.input,
@@ -536,6 +619,12 @@ export async function authorizeStep(
     if (invalid) return refuse(invalid.code, invalid.text);
     let original = prepared;
     let approvedFingerprint = fingerprint(original);
+    const routineRecheck = routineConsentRecheck(
+      this.local,
+      this.context,
+      original,
+      isolation.available,
+    );
     const originalInput = JSON.stringify(original.call.input);
     const modelOptions = original.capabilityModelOptions?.();
     const shownModel = modelOptions?.find(
@@ -676,16 +765,29 @@ export async function authorizeStep(
           : undefined,
       {
         ...lifecycle,
+        ...(call.tool === "run_command"
+          ? {
+              resuming: () => {
+                state.commandCardApproval = "card";
+              },
+            }
+          : {}),
         resumedApproval: (id) => {
           // The existing must-ask checks below still re-prepare before confirming this call.
           approvalId = id;
         },
         requested: (approval) => {
+          requestedApproval = approval;
           lifecycle?.requested(approval);
           linkSandboxApproval(this.local, this.context, original, approval);
         },
         resolved: (approval, by) => {
-          if (approval.status === "allowed") approvalId = approval.id;
+          if (approval.status === "allowed") {
+            approvalId = approval.id;
+            if (call.tool === "run_command")
+              state.commandCardApproval =
+                by === "user" || by === "acp" ? "user" : by === "yolo" ? "yolo" : "card";
+          }
           if (approval.status === "allowed" && rememberDirectRun)
             state.directRunSaveRequested = approval.id;
           windowsYoloCard =
@@ -699,14 +801,20 @@ export async function authorizeStep(
         available:
           !!this.context.routineRunId &&
           this.context.routineSource === "routine" &&
-          !!this.local.unattendedAuthorization.operation(prepared, isolation.available),
-        allow: (approval) =>
+          !!routineConsent?.primary,
+        ...(routineConsent?.primary ? { scope: routineConsent.primary } : {}),
+        ...(routineConsent?.nonRememberable
+          ? { nonRememberableReason: routineConsent.nonRememberable }
+          : {}),
+        allow: (approval) => {
           this.local.unattendedAuthorization.remember(
             this.context,
             original,
             approval,
             isolation.available,
-          ),
+          );
+          routineRecheck.remembered();
+        },
       },
       {
         ...card,
@@ -731,7 +839,48 @@ export async function authorizeStep(
       );
     if (status === "denied" && failedRecheck)
       return refuse(failedRecheck.check, failedRecheck.text);
-    if (status !== "allowed")
+    if (this.context.routineRunId && routineConsent?.nonRememberable && requestedApproval) {
+      this.local.unattendedAuthorization.recordNonRememberable(this.context, {
+        category: requestedApproval.category,
+        reason: routineConsent.nonRememberable,
+        summary: {
+          zh: requestedApproval.localized?.zh.title ?? requestedApproval.title,
+          en: requestedApproval.localized?.en.title ?? requestedApproval.title,
+        },
+      });
+    }
+    if (status !== "allowed") {
+      if (
+        this.context.routineRunId &&
+        requestedApproval &&
+        (status === "expired" || status === "auto_denied")
+      ) {
+        this.local.unattendedAuthorization.recordBlockedStep(this.context, {
+          approvalId: requestedApproval.id,
+          toolCallId: call.id,
+          tool: call.tool,
+          category: requestedApproval.category,
+          title: {
+            zh: requestedApproval.localized?.zh.title ?? requestedApproval.title,
+            en: requestedApproval.localized?.en.title ?? requestedApproval.title,
+          },
+          summary: {
+            zh:
+              requestedApproval.localized?.zh.lead ??
+              requestedApproval.localized?.zh.title ??
+              requestedApproval.title,
+            en:
+              requestedApproval.localized?.en.lead ??
+              requestedApproval.localized?.en.title ??
+              requestedApproval.title,
+          },
+          operationHash: routineOperationHash(original),
+          canPreauthorize: requestedApproval.canPreauthorize === true,
+          preauthorizeScope: requestedApproval.preauthorizeScope ?? null,
+          nonPreauthorizableReason: requestedApproval.nonPreauthorizableReason ?? null,
+          blockedAt: new Date().toISOString(),
+        });
+      }
       return refuse(
         loginNeedsChoice(original) && runYolo(this.local, this.context)
           ? "browser_login_choose"
@@ -747,9 +896,12 @@ export async function authorizeStep(
             : status === "cancelled"
               ? "已停止 / Stopped"
               : status === "expired" || status === "auto_denied"
-                ? "用户未响应，请换办法，不要重复请求 / The user did not respond; use another approach rather than repeating the request"
+                ? this.context.routineRunId
+                  ? "这一步因审批超时暂未执行（已记入运行记录，用户稍后可点「允许并补跑这一步」）。请只跳过这一步，继续完成其余互不依赖的工作，不要重复请求此审批。 / This step was skipped because approval timed out (recorded so the user can allow and rerun this step later). Skip only this step and continue remaining independent work without repeating the request."
+                  : "用户未响应，请换办法，不要重复请求 / The user did not respond; use another approach rather than repeating the request"
                 : "用户拒绝了这次请求。不要自行重试；只有用户之后明确再次请求时，才提交新的审批。 / The user denied this request. Do not retry automatically. Submit a fresh request only if the person explicitly asks again in a later turn.",
       );
+    }
     state.unisolatedApproved = isCommandCall(call.tool) && !isolation.available;
     if (prepared.result.domain) state.onceDomains.add(prepared.result.domain);
     if (prepared.result.url) state.onceUrls.add(prepared.result.url);
@@ -771,7 +923,7 @@ export async function authorizeStep(
       if (
         prepared.result.decision === "deny" ||
         (windowsYoloCard && !allowedByYolo(prepared.result)) ||
-        !approvedUnchanged(prepared, original, approvedFingerprint)
+        !routineRecheck.unchanged(prepared, original, approvedFingerprint)
       )
         return refuse("changed", blockedReason("changed"));
       // The card was let through by YOLO turning on; its step says so while live.

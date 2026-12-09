@@ -10,7 +10,7 @@ import { AuditRepo, BotsRepo, transaction } from "@pibot/storage";
 import { RemoteOfflineRepo } from "../../store/index.ts";
 import type { RemoteResources } from "../runtime/context.ts";
 import { OfflineImport } from "./import.ts";
-import { OfflineModels } from "./models.ts";
+import { type OfflineCatalog, OfflineModels } from "./models.ts";
 import { OfflineSnapshots } from "./snapshot.ts";
 
 export type OfflinePhoneMethod =
@@ -78,17 +78,21 @@ export class RemoteOfflineService {
       },
     });
   }
-  async view(deviceId: string): Promise<OfflineDeviceView> {
+  async view(deviceId: string, catalog = this.models.catalog()): Promise<OfflineDeviceView> {
     this.phone(deviceId);
-    await this.syncGrants(deviceId);
+    await this.syncGrants(deviceId, catalog);
     const grants = this.repo.grants(deviceId);
     const models: OfflineDeviceView["models"] = [];
-    for (const candidate of (await this.models.candidates(grants)).slice(
+    for (const candidate of (await this.models.candidates(grants, catalog)).slice(
       0,
       OFFLINE_MAX_VIEW_MODELS,
     )) {
       const grant = grants.find((g) => g.providerId === candidate.providerId);
-      const unavailable = await this.models.unavailable(candidate.providerId, candidate.modelId);
+      const unavailable = await this.models.unavailable(
+        candidate.providerId,
+        candidate.modelId,
+        catalog,
+      );
       models.push({
         providerId: candidate.providerId,
         providerName: (
@@ -96,7 +100,7 @@ export class RemoteOfflineService {
         ).slice(0, 200),
         modelId: candidate.modelId,
         modelName: (
-          (await this.models.modelName(candidate.providerId, candidate.modelId)) ||
+          (await this.models.modelName(candidate.providerId, candidate.modelId, catalog)) ||
           candidate.modelId
         ).slice(0, 200),
         ...(unavailable ? { unavailable } : {}),
@@ -106,7 +110,7 @@ export class RemoteOfflineService {
     }
     // Agent Bots have no switch to show: they are never available offline.
     const bots = this.snapshots.activeBots().filter((bot) => bot.kind !== "agent");
-    const usable = await this.snapshots.usableModels(grants, bots);
+    const usable = await this.snapshots.usableModels(grants, bots, catalog);
     const offline = this.snapshots.enabled(deviceId);
     const result = {
       deviceId,
@@ -136,14 +140,14 @@ export class RemoteOfflineService {
    * offline are this phone's grants, delivered without a separate click; a model no longer used
    * is withdrawn (the phone is told to clear its key). Runs before every view and phone pull.
    */
-  private async syncGrants(deviceId: string) {
+  private async syncGrants(deviceId: string, catalog: OfflineCatalog) {
     // T7 changes the unit of choice from a Bot's current model to the provider catalog. Every
     // portable model from an eligible API-key provider follows the provider; Bot switches only
     // control whether that Bot may answer offline.
     const wanted: { providerId: string; modelId: string }[] = [];
     const providers = new Set<string>();
-    for (const candidate of await this.models.candidates(this.repo.grants(deviceId))) {
-      if (await this.models.unavailable(candidate.providerId, candidate.modelId)) continue;
+    for (const candidate of await this.models.candidates(this.repo.grants(deviceId), catalog)) {
+      if (await this.models.unavailable(candidate.providerId, candidate.modelId, catalog)) continue;
       if (!providers.has(candidate.providerId) && providers.size >= OFFLINE_MAX_PROVIDERS) continue;
       providers.add(candidate.providerId);
       wanted.push(candidate);
@@ -171,6 +175,7 @@ export class RemoteOfflineService {
   }
   async set(deviceId: string, input: MethodParams["remote.offline.set"]) {
     this.phone(deviceId);
+    const catalog = this.models.catalog();
     const bot = input.bot;
     if (!this.snapshots.activeBots().some((entry) => entry.id === bot.botId))
       throw new RpcError(RpcErrorCodes.invalidParams, "offline_bot_unavailable");
@@ -178,9 +183,9 @@ export class RemoteOfflineService {
       this.repo.setBot(deviceId, bot.botId, bot.offline);
       this.audit(deviceId, bot.offline ? "bot_offline_on" : "bot_offline_off", "user");
     });
-    await this.syncGrants(deviceId);
+    await this.syncGrants(deviceId, catalog);
     this.notify(deviceId, {});
-    return this.view(deviceId);
+    return this.view(deviceId, catalog);
   }
   /** Revoke / unpair: inside the caller's transaction; the phone is told before its link closes. */
   clear(deviceId: string) {
@@ -213,8 +218,9 @@ export class RemoteOfflineService {
     if (method === "remote.offline.upload")
       return this.importer.upload(deviceId, OfflineMethods[method].params.parse(input), signal);
     const params = OfflineMethods[method].params.parse(input);
-    await this.syncGrants(deviceId);
-    const manifest = await this.snapshots.manifest(deviceId, signal, extendedThinking);
+    const catalog = this.models.catalog();
+    await this.syncGrants(deviceId, catalog);
+    const manifest = await this.snapshots.manifest(deviceId, signal, extendedThinking, catalog);
     const held = new Map(params.keys.map((key) => [key.grantId, key.digest]));
     const keys: { grantId: string; key: string; digest: string }[] = [];
     const sent = new Set<string>();

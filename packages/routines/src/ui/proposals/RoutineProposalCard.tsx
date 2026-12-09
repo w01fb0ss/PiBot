@@ -2,7 +2,11 @@ import type { Routine, RoutineDraft, RoutineProposal } from "@pibot/protocol";
 import { type Peer, useRpc, useSettings } from "@pibot/renderer-kit";
 import { Button, Card } from "@pibot/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { RoutineEditor, routineDraft } from "../editor/RoutineEditor.tsx";
+import {
+  RoutineEditor,
+  type RoutineSubmitOptions,
+  routineDraft,
+} from "../editor/RoutineEditor.tsx";
 import { operationText } from "../preauth/preauth.ts";
 import { useRemote, useRoutineAction } from "../shell/remote.ts";
 import styles from "../shell/routines.module.css";
@@ -83,7 +87,7 @@ export function RoutineProposalCard({
     if (remote.value.routine) setBase((old) => old ?? remote.value?.routine);
     if (remote.value.proposal.status !== "open") onResolved.current?.(remote.value.proposal);
   }, [remote.value]);
-  const finish = async (accept: boolean, draft?: RoutineDraft) => {
+  const finish = async (accept: boolean, draft?: RoutineDraft, options?: RoutineSubmitOptions) => {
     if (!peer) return;
     if (
       accept &&
@@ -94,14 +98,26 @@ export function RoutineProposalCard({
       setMissing(true);
       return;
     }
-    const result = await action.run(() =>
-      peer.call("routines.proposal.resolve", {
+    const result = await action.run(async () => {
+      const resolved = await peer.call("routines.proposal.resolve", {
         proposalId: current.id,
         accept,
         ...(draft ? { edits: draft } : {}),
         answers,
-      }),
-    );
+      });
+      // A new routine has no ID while its card is open, so the switch confirmed there is only
+      // pending; the editor dialog applies it after creating, and the card must too (the switch
+      // showed on, the routine was saved without it, and its runs kept asking).
+      const pending = options?.pendingAutoApprove;
+      if (accept && pending?.enabled && resolved.routine && !current.payload.routineId)
+        await peer.call("routines.autoApprove.set", {
+          id: resolved.routine.id,
+          enabled: true,
+          confirmed: pending.confirmed,
+          windowsWarningAcknowledged: pending.windowsWarningAcknowledged,
+        });
+      return resolved;
+    });
     if (result && result.proposal.id === current.id && result.proposal.botId === current.botId) {
       setCurrent(result.proposal);
       resolved?.(result.proposal);
@@ -207,7 +223,7 @@ export function RoutineProposalCard({
               submitLabel={t(
                 current.payload.routineId ? "routineProposal.save" : "routineProposal.build",
               )}
-              onSubmit={(draft) => finish(true, draft)}
+              onSubmit={(draft, options) => finish(true, draft, options)}
             />
           )}
           <Button variant="secondary" disabled={action.disabled} onClick={() => void finish(false)}>

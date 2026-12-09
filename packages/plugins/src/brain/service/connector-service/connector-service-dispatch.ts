@@ -1,4 +1,4 @@
-import type { ConnectorNetworkApproval } from "@pibot/plugins-contract/full";
+import type { ConnectorCallContext, ConnectorNetworkApproval } from "@pibot/plugins-contract/full";
 // Brain-side connector orchestration: the 13 registered RPCs, lifecycle
 // operations, the connection pool and tool catalog publishing live here. The
 // pool borrows connections; dispatch permissions are enforced per call and
@@ -113,9 +113,11 @@ export function resolveToolStep(
   );
   if (availability.reason !== "available")
     throw new ConnectorToolError(
-      availability.reason === "tool_disabled" || availability.reason === "read_only_mode"
-        ? "connector_tool_denied"
-        : "connector_unavailable",
+      availability.reason === "needs_auth"
+        ? "connector_auth_required"
+        : availability.reason === "tool_disabled" || availability.reason === "read_only_mode"
+          ? "connector_tool_denied"
+          : "connector_unavailable",
     );
   const connector = this.deps.connectors.get(input.connectorId);
   const plugin = connector ? this.deps.plugins.get(connector.pluginInstallationId) : undefined;
@@ -192,6 +194,15 @@ export function resolveToolStep(
         validation === "invalid" ? "connector_args_invalid" : "connector_schema_unsupported",
       );
   } else validateConnectorArgs(tool.schema, input.args);
+  const builtinCallTimeout =
+    plugin.sourceKind === "builtin"
+      ? this.registry.fromInstallation(plugin)?.mcp?.callTimeoutMs
+      : undefined;
+  const effectiveOutsideSandbox =
+    connector.outsideSandbox ||
+    (plugin.sourceKind === "builtin" &&
+      this.registry.fromInstallation(plugin)?.mcp?.outsideSandboxAlways === true) ||
+    (connector.kind === "mcp_stdio" && (this.deps.platform ?? process.platform) === "win32");
   return {
     ...(groupId ? { groupId } : {}),
     secretUses,
@@ -200,9 +211,10 @@ export function resolveToolStep(
       connector.serverId === "image-inspiration" &&
       tool.tool === "inspiration_search" &&
       tool.readOnly && { translateImageInspirationQuery: true as const }),
+    ...(builtinCallTimeout ? { callTimeoutMs: builtinCallTimeout } : {}),
     pluginRevision: plugin.revision,
     pluginDigest: plugin.digest,
-    connector,
+    connector: effectiveOutsideSandbox ? { ...connector, outsideSandbox: true } : connector,
     access,
     tool,
     argsDigest: connectorDigest(input.args),
@@ -218,6 +230,7 @@ export async function dispatchDraftStep(
   signal: AbortSignal,
   authorize: () => void,
   networkApproval?: ConnectorNetworkApproval,
+  callContext?: ConnectorCallContext,
 ): Promise<unknown> {
   const draft = this.deps.drafts?.get(approvalId);
   if (
@@ -247,6 +260,8 @@ export async function dispatchDraftStep(
     true,
     key,
     networkApproval,
+    false,
+    callContext,
   );
 }
 
@@ -258,6 +273,7 @@ export async function dispatchStep(
   signal: AbortSignal,
   authorize: () => void,
   networkApproval?: ConnectorNetworkApproval,
+  callContext?: ConnectorCallContext,
 ): Promise<unknown> {
   if (!approved.tool.readOnly) throw new ConnectorToolError("connector_tool_denied");
   return this.dispatchChecked(
@@ -269,6 +285,8 @@ export async function dispatchStep(
     false,
     undefined,
     networkApproval,
+    false,
+    callContext,
   );
 }
 
@@ -283,6 +301,7 @@ export async function dispatchCheckedStep(
   idempotencyKey?: string,
   networkApproval?: ConnectorNetworkApproval,
   knowledgeWrite = false,
+  callContext?: ConnectorCallContext,
 ): Promise<unknown> {
   let authorizedSnapshot = approved;
   const verify = () => {
@@ -371,6 +390,7 @@ export async function dispatchCheckedStep(
               }
             : {}),
           ...(idempotencyKey ? { idempotencyKey } : {}),
+          ...(callContext ? { callContext } : {}),
         });
         pooledSignal.throwIfAborted();
         // A successful acknowledgement remains a fact even if access or the catalog changed
@@ -382,16 +402,32 @@ export async function dispatchCheckedStep(
     report(true, null, connectorResultCount(value), value);
     return value;
   } catch (error) {
+    // A connection with no auth kind has no sign-in to offer: an auth failure there
+    // means authorization was never configured, not that it expired. Report and throw
+    // the distinct code instead of the sign-in prompt, and do not mark needs_auth.
+    // An authentication rejection means the server did not run the tool, so the
+    // outcome is known even when the call had already been dispatched.
+    const authNotConfigured = (() => {
+      if (!(error instanceof ConnectorAuthenticationError)) return false;
+      try {
+        return this.deps.connectors.configuration(input.connectorId)?.auth.kind === "none";
+      } catch {
+        // A connector removed mid-call cannot prove its auth kind; keep the sign-in prompt.
+        return false;
+      }
+    })();
     report(
       false,
-      error instanceof ConnectorCallError
-        ? (error.reason ??
+      authNotConfigured
+        ? "connector_auth_not_configured"
+        : error instanceof ConnectorCallError
+          ? (error.reason ??
             (error.outcome === "unknown" ? "outcome_unknown" : "connector_tool_failed"))
-        : error instanceof ConnectorToolError
-          ? error.code
-          : signal.aborted
-            ? "cancelled"
-            : "connector_call_failed",
+          : error instanceof ConnectorToolError
+            ? error.code
+            : signal.aborted
+              ? "cancelled"
+              : "connector_call_failed",
       null,
       error,
     );
@@ -399,6 +435,9 @@ export async function dispatchCheckedStep(
     if (dispatched && dispatchSignal?.aborted) throw new ConnectorCallError("unknown");
     if (error instanceof ConnectorCallError) throw error;
     if (error instanceof ConnectorAuthenticationError) {
+      if (authNotConfigured) {
+        throw new ConnectorToolError("connector_auth_not_configured");
+      }
       try {
         await this.markNeedsAuth(input.connectorId);
       } catch (transitionError) {

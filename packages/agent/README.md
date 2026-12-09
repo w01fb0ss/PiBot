@@ -1,6 +1,6 @@
 # pi SDK 摸底
 
-> 当前版本（2026-12-02）：pi-ai / pi-coding-agent 及传递的 pi-agent-core 精确锁定 **1.7.0**，`probe` 核对该版本。下方 1.1.0 的早期记录供溯源。
+> 当前版本（2026-12-03）：pi-ai / pi-coding-agent 及传递的 pi-agent-core 精确锁定 **1.8.0**，`probe` 核对该版本。下方 1.1.0 的早期记录供溯源。
 
 2026-10-09，Node **26.11.1**、pnpm **10.28.2**。安装时 npm `latest` 为
 [`@earendil-works/pi-coding-agent@1.1.0`](https://registry.npmjs.org/@earendil-works/pi-coding-agent/latest)，
@@ -505,4 +505,4 @@ pi.on("before_agent_start", (event, ctx) => {
 
 ## 本地补丁
 
-`patches/@earendil-works__pi-ai@1.7.0.patch` 保留 Pi Bot OAuth 回调页（`dist/utils/oauth-page.js`）的双语、深浅色和清理授权 URL 行为，以及旧 Codex 回调的 GET/state 校验。升级时核对工作区解析到带 `patch_hash` 的对应包，步骤见 [pi 补丁升级手册](../../tools/dev/pi-patch-upgrade.md)。
+`patches/@earendil-works__pi-ai@1.8.0.patch` 保留 Pi Bot OAuth 回调页（`dist/utils/oauth-page.js`）的双语、深浅色和清理授权 URL 行为，以及旧 Codex 回调的 GET/state 校验。升级时核对工作区解析到带 `patch_hash` 的对应包，步骤见 [pi 补丁升级手册](../../tools/dev/pi-patch-upgrade.md)。

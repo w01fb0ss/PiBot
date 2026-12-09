@@ -8,6 +8,7 @@ export interface BackgroundDependencies {
   env: () => NodeJS.ProcessEnv;
   redactor: ExecRedactor;
   onMonitorFailure?(id: string): void;
+  snapshotReporter?(id: string): import("../windows-snapshot.ts").SnapshotReporter;
   /**
    * Report pending cleanup, including when Windows can still run other commands.
    */

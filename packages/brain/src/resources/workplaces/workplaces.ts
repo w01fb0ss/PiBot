@@ -26,7 +26,7 @@ import {
 import { abortable } from "../../core/abort.ts";
 import type { BrainHost } from "../../index.ts";
 import type { ExecutionTargets } from "./execution-targets.ts";
-import { refuseFolderCapacity } from "./folder-capacity.ts";
+import { folderGone, isFolderCapacity, refuseFolderCapacity } from "./folder-capacity.ts";
 import { ensureOwnHome } from "./own-home.ts";
 import { runnerWorkplace } from "./runner-workplace.ts";
 import { workspaceBoundary } from "./workspace-boundary.ts";
@@ -223,17 +223,21 @@ export class WorkplaceService {
     { path, displayPath }: { path: string; displayPath?: string | null },
     association: "user" | "monitor" | "session" = "user",
   ): WorkingFolder {
+    const register = () =>
+      this.repo.register(botId, path, basename(path) || path, association, "local", displayPath);
     try {
-      return this.repo.register(
-        botId,
-        path,
-        basename(path) || path,
-        association,
-        "local",
-        displayPath,
-      );
+      return register();
     } catch (error) {
-      return refuseFolderCapacity(error);
+      // A full pool of records for deleted folders (old worktrees) refused a dispatch and sent the
+      // person to prune a list by hand (Mac, 2026-12-06: 197 of 200 paths were gone). Records that
+      // nothing uses and whose folder is gone are dropped once, then the refusal stands.
+      if (!isFolderCapacity(error) || !this.repo.reclaimGone(botId, association, folderGone))
+        return refuseFolderCapacity(error);
+      try {
+        return register();
+      } catch (retry) {
+        return refuseFolderCapacity(retry);
+      }
     }
   }
   /** @deprecated Registers the picked folder and returns the registry (older clients). */

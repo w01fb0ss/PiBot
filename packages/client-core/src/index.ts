@@ -11,13 +11,14 @@ export {
   isDirectRunApproval,
   isolationReasonText,
   isWindowsDirectRunApproval,
+  isWindowsRunDisclosureFact,
   runErrorText,
   sandboxRuleText,
   sandboxTargetText,
   systemServiceLabel,
 } from "./approvals/facts.ts";
 export { groupTimeline, readGroupApprovals } from "./approvals/group-timeline.ts";
-export { approvalText } from "./approvals/text.ts";
+export { approvalRememberHint, approvalText, routinePreauthScopeText } from "./approvals/text.ts";
 export { topicGrantLabel } from "./approvals/topic-grant-label.ts";
 export { collapseRepeats, type RepeatGroup } from "./audit/collapse.ts";
 export * from "./audit/facts.ts";
@@ -64,6 +65,7 @@ export type {
   PendingChatAddition,
   RequestError,
 } from "./chat/types.ts";
+export { groupAcceptanceLabel } from "./groups/acceptance-label.ts";
 export { GroupConversation } from "./groups/controller.ts";
 export { readGroupWindow } from "./groups/history-window.ts";
 export { mentionOptions, mentionQuery, pickedMentions } from "./groups/mentions.ts";
@@ -78,8 +80,16 @@ export {
   inboxGroups,
 } from "./inbox/groups.ts";
 export { inboxTotal } from "./inbox/total.ts";
+export * from "./memory/memory-graph.ts";
+export { runOriginFacts, runOriginLine, storedRunOrigin } from "./receipt/origin.ts";
 export * from "./receipt/presentation.ts";
 export { relaxationText, visibleRelaxations } from "./receipt/relaxations.ts";
+export {
+  cronText,
+  onceText,
+  routineScheduleText,
+  routineTime,
+} from "./routines/schedule-text.ts";
 export type { ClientPeer } from "./rpc/peer.ts";
 export { waitRpc } from "./rpc/wait.ts";
 export { type ReplyCards, replyCards } from "./tasks/reply-cards.ts";
@@ -110,6 +120,7 @@ export {
   connectorToolLabel,
   displayToolTarget,
   isPlanReadOnly,
+  isQuietStep,
   type RunActivityText,
   runActivityText,
   type ToolPaths,

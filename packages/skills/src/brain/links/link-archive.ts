@@ -15,6 +15,11 @@ import {
   type SkillLinkListing,
 } from "@pibot/skills-contract/full";
 import { z } from "zod";
+import {
+  installationCommands,
+  isInstallationTemplate,
+  skillProgramNames,
+} from "../service/skill-cli.ts";
 import { linkError, linkSubpath, parseLink } from "./link-source.ts";
 
 export interface LinkCandidate {
@@ -26,6 +31,8 @@ export interface LinkCandidate {
   bytes: number;
   fileCount: number;
   runtimes: ("python" | "node" | "bash" | "powershell")[];
+  installCommands?: Record<string, string>;
+  installationTemplate?: true;
 }
 function localPath(value: string) {
   const path = value.replace(/^\.\//, "").replace(/\/$/, "");
@@ -79,9 +86,18 @@ export async function extractLinkArchive(
     if (roots.size > 200) throw linkError("skill_link_too_many_skills");
   };
   addRoot(subpath);
+  const ignoredSkillRoot =
+    /^(?:node_modules|\.git|tests?|fixtures?|examples?|__tests__|__pycache__|\.venv|venv|vendor|dist|build)$/i;
   for (const file of files) {
     if (!inScope(file.path)) continue;
-    if (/(?:^|\/)skills\/[^/]+\/SKILL\.md$/.test(file.path))
+    const relative = subpath ? file.path.slice(subpath.length + 1) : file.path;
+    if (
+      /(?:^|\/)skills\/[^/]+\/SKILL\.md$/.test(relative) &&
+      !relative
+        .split("/")
+        .slice(0, -1)
+        .some((folder) => ignoredSkillRoot.test(folder))
+    )
       addRoot(dirname(file.path).split("\\").join("/"));
     if (/(?:^|\/)commands\//.test(file.path)) components.commands = true;
     if (/(?:^|\/)\.mcp\.json$/.test(file.path)) components.mcp = true;
@@ -147,12 +163,27 @@ export async function extractLinkArchive(
       }
     }
   }
+  // Standard roots take precedence. Only fall back to nested candidates when the source is not
+  // a conventional skill collection, and never offer examples or dependency/test fixtures.
+  const nestedFallback = !roots.size;
+  if (nestedFallback) {
+    for (const file of files) {
+      if (!inScope(file.path) || basename(file.path) !== "SKILL.md") continue;
+      const relative = subpath ? file.path.slice(subpath.length + 1) : file.path;
+      const folders = relative.split("/").slice(0, -1);
+      if (folders.length > 4 || folders.some((folder) => ignoredSkillRoot.test(folder))) continue;
+      addRoot(file.path.slice(0, -"/SKILL.md".length));
+    }
+  }
   // A skill collection keeps its individual selection/compatibility flow. Only explicit plugin
   // components or a descriptor at the selected root opt into the host package review.
   const prefix = subpath ? `${subpath}/` : "";
   const pluginPackage =
     components.mcp ||
-    components.commands ||
+    (components.commands &&
+      (!nestedFallback ||
+        !roots.size ||
+        files.some((file) => file.path.startsWith(`${prefix}commands/`)))) ||
     [".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugin.json", ".mcp.json"].some(
       (name) => byPath.has(`${prefix}${name}`),
     );
@@ -171,11 +202,10 @@ export async function extractLinkArchive(
       touch,
     );
     let document: ReturnType<typeof importedDocument>;
+    let raw: string;
     try {
-      document = importedDocument(
-        parseSkillFile(new TextDecoder("utf-8", { fatal: true }).decode(text)),
-        basename(root) || "skill",
-      );
+      raw = new TextDecoder("utf-8", { fatal: true }).decode(text);
+      document = importedDocument(parseSkillFile(raw), basename(root) || "skill");
     } catch {
       throw linkError("skill_link_manifest_invalid");
     }
@@ -191,6 +221,30 @@ export async function extractLinkArchive(
       if (tag) runtimes.add(tag);
       selectedFiles.set(file.path, file);
     }
+    const template = isInstallationTemplate(raw);
+    const programs = skillProgramNames(document.body);
+    const installDocs: string[] = [];
+    if (programs.length) {
+      for (const file of files) {
+        if (installDocs.length >= 4) break;
+        if (
+          !/^readme(?:[._-][A-Za-z0-9_-]+)?\.md$/i.test(basename(file.path)) ||
+          file.bytes > 256 * 1024
+        )
+          continue;
+        const directory = file.path.slice(0, -basename(file.path).length);
+        if (!(root ? `${root}/` : "").startsWith(directory)) continue;
+        try {
+          installDocs.push(
+            (await readScannedFile(file, signal, 256 * 1024, touch)).toString("utf8"),
+          );
+        } catch {
+          // Installation hints are advisory; an unreadable README must not block the skills.
+          signal.throwIfAborted();
+        }
+      }
+    }
+    const commands = installationCommands(installDocs, programs);
     candidates.push({
       id: randomUUID(),
       path: join(destination, ...root.split("/").filter(Boolean)),
@@ -200,6 +254,8 @@ export async function extractLinkArchive(
       bytes,
       fileCount: resources.length,
       runtimes: [...runtimes],
+      ...(template ? { installationTemplate: true } : {}),
+      ...(Object.keys(commands).length ? { installCommands: commands } : {}),
     });
   }
   // Skill collections retain the original resource filter; plugin review needs all components.

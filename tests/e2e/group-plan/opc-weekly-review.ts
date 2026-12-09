@@ -2,6 +2,7 @@
 // support report from local files, the chief of staff checks and briefs, and the customer replies
 // support prepares stay drafts until the owner answers each one; nothing is sent or remembered.
 import assert from "node:assert/strict";
+import { fixtureArtifactCheck } from "./delivery-correction.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -178,6 +179,7 @@ export async function opcWeeklyReviewScenario(root: string) {
       coordinator: [
         { toolCalls: [{ name: "group_plan", arguments: { plan: {} } }] },
         done(),
+        { toolCalls: [{ name: "run_command", arguments: { command: "__CASH_CHECK__" } }] },
         write("# 周经营复盘\n## 现金\n期末 6001.00 USD（来源：cash-flow.md）\n## 运营指标\n见 weekly-metrics.md\n## 客服\n2 条回复草稿待你确认（来源：support-weekly.md）\n## 要你拍板\n- 两条客户回复是否发送\n## 缺口与待办\n- 无\n结论：通过（Verdict: PASS）\n"),
         done(),
       ],
@@ -205,13 +207,19 @@ export async function opcWeeklyReviewScenario(root: string) {
       const last = (pattern: RegExp) => [...text.matchAll(pattern)].at(-1)?.[1];
       if (route === "coordinator")
         for (const [stepId, file] of [["cash", "cash-flow.md"], ["metrics", "weekly-metrics.md"], ["support", "support-weekly.md"]] as const)
-          if (text.includes(`"stepId":"${stepId}","deliverableId":"report","path":"${file}"`)) inputsSeen.add(stepId);
+          // Inputs carry the upstream file's located path (inside the plan's output folder).
+          if (text.includes(`"stepId":"${stepId}","deliverableId":"report","path":"`) && new RegExp(`"stepId":"${stepId}","deliverableId":"report","path":"[^"]*${file.replace(".", "\\.")}"`).test(text)) inputsSeen.add(stepId);
       for (const call of source.routes?.[route]?.[index]?.toolCalls ?? []) {
         if (call.name === "group_plan") call.arguments.plan = plan;
         if (call.name === "connector_call") {
           assert(connection, "mail connection is ready before the plan starts");
           call.arguments.connectorId = connection.id;
           call.arguments.catalogVersion = connection.catalogVersion;
+        }
+        if (call.name === "run_command" && call.arguments.command === "__CASH_CHECK__") {
+          const folder = last(/产物目录 \/ Output folder:\n([^\n]+)/g);
+          assert(folder);
+          call.arguments.command = fixtureArtifactCheck(folder, "cash-flow.md", "6001.00");
         }
         if (call.name === "write_file" && call.arguments.path === "__REPORT__") {
           const folder = last(/产物目录 \/ Output folder:\n([^\n]+)/g);

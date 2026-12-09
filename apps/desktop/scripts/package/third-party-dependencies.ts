@@ -20,11 +20,16 @@ export function desktopMainInputs(root: string, includeLocalGmail = false) {
     "sandbox-doctor": join(root, "src/main/sandbox-doctor-cli.ts"),
     "linux-sandbox-check": join(root, "src/main/linux/sandbox-check.ts"),
     brain: join(root, "src/brain/index.ts"),
+    "win-app-list-worker": join(root, "src/main/computer/win-app-list-worker.ts"),
     "attachment-worker": join(
       root,
       "../../packages/brain/src/conversations/attachments/attachment-worker.ts",
     ),
     "import-cleanup-worker": join(root, "../../packages/import/src/store/import-cleanup-worker.ts"),
+    "memory-semantic-worker": join(
+      root,
+      "../../packages/memory/src/brain/semantic/memory-semantic-worker.ts",
+    ),
     "office-worker": join(root, "../../packages/office/src/brain/worker-entry.ts"),
     "semantic-worker": join(root, "../../packages/execution/src/semantic/worker.ts"),
     "codemap-worker": join(root, "../../packages/execution/src/codemap/worker.ts"),
@@ -33,6 +38,7 @@ export function desktopMainInputs(root: string, includeLocalGmail = false) {
     "violation-log": join(root, "../../packages/execution/src/sandbox/violation-log.ts"),
     "plugin-calendar-server": join(root, "../plugins/calendar/server/index.ts"),
     "plugin-contacts-server": join(root, "../plugins/contacts/server/index.ts"),
+    "plugin-douyin-server": join(root, "../plugins/douyin/server/index.ts"),
     "plugin-image-inspiration-server": join(root, "../plugins/image-inspiration/server/index.ts"),
     // The relay an external agent starts as its `pibot` MCP server (helper Node, sandboxed).
     "pibot-mcp-bridge": join(root, "../../packages/external-agents/src/bridge/pibot-mcp-bridge.ts"),

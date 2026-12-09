@@ -51,8 +51,8 @@ export const externalAgentsZh = {
     "本机端口（它通过本机端口和自己通信；沙箱里的代码也能连到这台电脑上的其他本机服务）",
   "externalAgents.create.pty":
     "终端设备（它在伪终端里运行每条命令；沙箱里的代码也能打开你这台电脑上其他终端窗口的设备）",
-  "externalAgents.noPerCommandAsk":
-    "{name} 执行命令前不会逐条询问你：它在 Pi Bot 的沙箱里运行，只能写这个话题的文件夹、只能连放行的网络；选「手动」模式也不能让它逐条询问。",
+  "externalAgents.codexCommandApprovals":
+    "在 Pi Bot 沙箱模式下，{name} 会在执行未被 Codex 规则放行的命令前交给 Pi Bot 审批。你可以只允许这一次或允许本轮同类操作，也可以开启自动批准（YOLO）来放行符合条件的命令。",
   "externalAgents.create.adapter":
     "第一次使用需要下载 {name} 的 ACP 适配器 {package} {version}（{size}，固定版本，下载后校验）。",
   "externalAgents.create.footnote": "名字和头像之后可以改；头像默认是 {name} 的 logo。",
@@ -213,6 +213,8 @@ export const externalAgentsZh = {
   "externalAgents.receipt.plan": "{name} 的计划",
   "errors.agent_unavailable":
     "这个外部 Agent 现在启动不了：程序、适配器或沙箱不可用。请到这个 Bot 资料的「Agent」标签查看。",
+  "errors.agent_external_request":
+    "这个外部 Agent 无法为受授权联系人的请求逐步审批。请选普通 Bot，或请主人在 Pi Bot 中发起。",
   "errors.agent_group_task_required":
     "这轮群聊没有分配任务。请在群聊中 @ 这个外部 Agent，或让统筹在计划里给它分配一个步骤。",
   "errors.agent_folder_required": "先给这个话题选一个工作文件夹，外部 Agent 只在你的文件夹里工作。",
@@ -291,8 +293,8 @@ export const externalAgentsEn: { [K in keyof typeof externalAgentsZh]: string } 
     "local ports (it talks to itself over a local port; code in the sandbox can also reach other local services on this computer)",
   "externalAgents.create.pty":
     "terminal devices (it runs every command in a pseudo-terminal; code in the sandbox can also open the devices of your other terminal windows on this computer)",
-  "externalAgents.noPerCommandAsk":
-    "{name} runs commands without asking you each time. It runs inside Pi Bot's sandbox, so it writes only the topic's folder and reaches only the allowed network; Manual mode cannot make it ask.",
+  "externalAgents.codexCommandApprovals":
+    "In Pi Bot sandbox mode, {name} sends commands to Pi Bot for approval before running them, unless a Codex rule already allows them. You can allow a command once, allow similar actions for this round, or use auto-approve (YOLO) for eligible commands.",
   "externalAgents.create.adapter":
     "First use downloads {name}'s ACP adapter {package} {version} ({size}, pinned version, checked after download).",
   "externalAgents.create.footnote":
@@ -463,6 +465,8 @@ export const externalAgentsEn: { [K in keyof typeof externalAgentsZh]: string } 
   "externalAgents.receipt.plan": "{name}'s plan",
   "errors.agent_unavailable":
     "This external agent cannot start right now: its program, adapter or sandbox is unavailable. See the Agent tab of this Bot's panel.",
+  "errors.agent_external_request":
+    "This external agent cannot ask for approval on each action for an authorized contact. Choose a regular Bot or ask the owner to start it in Pi Bot.",
   "errors.agent_group_task_required":
     "This group turn had no assigned task. Mention the external agent in the group or have the coordinator assign it a plan step.",
   "errors.agent_folder_required":

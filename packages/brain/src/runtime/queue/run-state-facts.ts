@@ -1,4 +1,5 @@
 import { BackgroundCommandsRepo, PersonalTodosRepo, RunsRepo } from "@pibot/storage";
+import { externalRequest } from "../../core/external-request.ts";
 import type { ToolRunContext } from "../../core/local-types.ts";
 import type { LocalService } from "../../local-service.ts";
 import { canAskUser } from "../questions/user-question-tools.ts";
@@ -57,6 +58,7 @@ export function runStateFacts(local: LocalService, context: ToolRunContext) {
     ...(() => {
       if (
         !current ||
+        externalRequest(local, context) ||
         context.groupId ||
         context.permissionGroupId ||
         (!canAskUser(context) && (!context.routineRunId || context.executionTaskId))

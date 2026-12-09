@@ -91,8 +91,8 @@ export async function executeOffice(
             libreOffice: !libreOfficePlatformSupported(local.deps.platform)
               ? LIBREOFFICE_NOTES.libreoffice_platform_unsupported
               : libreOfficeInstalled(local.deps.platform, local.deps.env)
-                ? "available: docx/xlsx/pptx/doc/xls/ppt→pdf and doc/xls/ppt→ooxml run one fixed headless LibreOffice recipe inside the command sandbox"
-                : "not installed: docx/xlsx/pptx/doc/xls/ppt→pdf and doc/xls/ppt→ooxml need LibreOffice on this computer; Pi Bot never installs it for you",
+                ? "available: docx/xlsx/pptx/doc/xls/ppt/rtf/odt/ods/odp→pdf and doc/xls/ppt/rtf/odt/ods/odp→ooxml run one fixed headless LibreOffice recipe inside the command sandbox"
+                : "not installed: docx/xlsx/pptx/doc/xls/ppt/rtf/odt/ods/odp→pdf and doc/xls/ppt/rtf/odt/ods/odp→ooxml need LibreOffice on this computer; Pi Bot never installs it for you",
           },
           render:
             local.deps.host.office?.render &&

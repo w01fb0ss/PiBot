@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { opendir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import type { Logger } from "@pibot/observability";
 import {
   type AttachmentInput,
   AttachmentInputSchema,
@@ -10,6 +11,7 @@ import {
   FILE_LIMIT,
   fileMime,
   IMAGE_LIMIT,
+  type ImageContent,
   ImageContentSchema,
   type ModelInfo,
   mediaMime,
@@ -22,11 +24,13 @@ import type { OfficePort } from "../../runtime/media/office-port.ts";
 import {
   AttachmentBatch,
   type AttachmentSource,
+  attachedImagePrompt,
   type PreparedAttachments,
 } from "./attachment-batch.ts";
 import {
   attachmentDirectory,
   attachmentFile,
+  checkedImage,
   imageMime,
   invalidAttachment,
   readOwnedFile,
@@ -42,6 +46,7 @@ export class AttachmentService {
     private readonly dataDir: string,
     private readonly host?: AttachmentHost,
     private readonly office?: () => OfficePort,
+    private readonly logger?: Pick<Logger, "warn">,
   ) {
     this.repo = new AttachmentsRepo(db);
   }
@@ -100,6 +105,43 @@ export class AttachmentService {
       mimeType: item.metadata.mimeType,
     });
   }
+  /** Read the immutable image copies already admitted on a group user message. */
+  async restoreGroupImages(
+    scope: { groupId: string; botId: string; messageId: string },
+    ids: string[],
+    model: Pick<ModelInfo, "input">,
+    signal: AbortSignal,
+  ) {
+    if (ids.length > 5 || new Set(ids).size !== ids.length) invalidAttachment();
+    if (ids.length && !model.input.includes("image"))
+      throw new RpcError(RpcErrorCodes.imageUnsupported, "image_unsupported");
+    const root = await attachmentDirectory(this.dataDir, scope.botId);
+    const images: ImageContent[] = [];
+    const sections: string[] = [];
+    for (const id of ids) {
+      signal.throwIfAborted();
+      const item = this.repo.get(id);
+      if (
+        item?.metadata.kind !== "image" ||
+        item.messageId !== scope.messageId ||
+        item.botId !== scope.botId ||
+        this.repo.groupId(id) !== scope.groupId
+      )
+        invalidAttachment();
+      const path = await attachmentFile(this.dataDir, item.path);
+      const data = await readOwnedFile(root, path, signal);
+      const image = ImageContentSchema.parse({
+        type: "image",
+        data: data.toString("base64"),
+        mimeType: item.metadata.mimeType,
+      });
+      checkedImage(image.data, image.mimeType);
+      images.push(image);
+      sections.push(attachedImagePrompt(item.metadata.name, image, data.length, path, id));
+    }
+    return { images, text: sections.join("\n\n") };
+  }
+
   /** Thumbnails are generated once by the host and kept beside the original. */
   async preview(id: string) {
     const item = this.repo.get(id);
@@ -249,7 +291,21 @@ export class AttachmentService {
   ): Promise<PreparedAttachments> {
     if (inputs.length + ids.length > 5 || new Set(ids).size !== ids.length) invalidAttachment();
     const root = inputs.length || ids.length ? await attachmentDirectory(this.dataDir, botId) : "";
-    const batch = new AttachmentBatch(root, model, this.host, signal, this.office);
+    const batch = new AttachmentBatch(
+      root,
+      model,
+      this.host,
+      signal,
+      this.office,
+      botId,
+      (reason) =>
+        this.logger?.warn(
+          JSON.stringify({ module: "attachments", event: "pdf_preview_unavailable", reason }),
+        ),
+    );
+    // Images draw on their own budget, so only the others split the text budget. Saved ids are
+    // counted since their kind is known only once loaded; that errs toward a smaller share.
+    batch.expect(inputs.filter((input) => input.kind !== "image").length + ids.length);
     try {
       for (const input of inputs) await batch.add({ input: AttachmentInputSchema.parse(input) });
       for (const id of ids) await batch.add(await this.saved(root, botId, id, signal, groupId));

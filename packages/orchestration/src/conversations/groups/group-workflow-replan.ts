@@ -274,6 +274,7 @@ export class GroupWorkflowReplanner {
         cycleId: record.cycleId,
         kind: "wake",
         automatic: true,
+        origin: { origin: "system" },
         budgetRootRunId: record.budgetRootRunId ?? undefined,
         parentRunId: record.budgetRootRunId ?? undefined,
         triggerKey: replanTrigger(record.id, !!wakeRetryOf),

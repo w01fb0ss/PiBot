@@ -1,7 +1,8 @@
 import { lstat } from "node:fs/promises";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import { isChatGPTPlanProvider } from "@pibot/protocol-base/provider-catalog";
 import { AgentError, mapAgentError } from "../../core/errors.ts";
-import type { AgentRuntime } from "../../core/types.ts";
+import type { AgentRuntime, PortableModelDescriptor } from "../../core/types.ts";
 import type { RuntimeContext } from "../runtime.ts";
 import { sessionPaths } from "./runtime-shared.ts";
 
@@ -14,11 +15,34 @@ const isPortableApi = (
 
 const zeroCost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 
+function describePortableModel(model: Model<Api>): PortableModelDescriptor | undefined {
+  if (!isPortableApi(model.api)) return undefined;
+  return {
+    api: model.api,
+    provider: model.provider,
+    id: model.id,
+    name: model.name,
+    baseUrl: model.baseUrl,
+    reasoning: model.reasoning,
+    input: model.input.filter((v): v is "text" | "image" => v === "text" || v === "image"),
+    contextWindow: model.contextWindow,
+    maxTokens: model.maxTokens,
+    // Negative prices mean "unknown" in the catalog; the phone reports cost 0 then.
+    cost: {
+      input: Math.max(0, model.cost.input),
+      output: Math.max(0, model.cost.output),
+      cacheRead: Math.max(0, model.cost.cacheRead),
+      cacheWrite: Math.max(0, model.cost.cacheWrite),
+    },
+    hasHeaders: !!model.headers && Object.keys(model.headers).length > 0,
+  };
+}
+
 /** What a paired phone needs from this runtime; its own key travels separately. */
 export function createPortableOperations({
   buildRuntime,
   dataDir,
-}: RuntimeContext): Pick<AgentRuntime, "portableModel" | "seedSession"> {
+}: RuntimeContext): Pick<AgentRuntime, "portableModel" | "portableModels" | "seedSession"> {
   return {
     async portableModel(providerId, modelId) {
       // Owner rule: a ChatGPT plan never goes to a phone; two copies refreshing one OAuth token
@@ -27,26 +51,27 @@ export function createPortableOperations({
       try {
         const { runtime } = await buildRuntime();
         const model = (await runtime.getAvailable(providerId)).find((m) => m.id === modelId);
-        if (!model || !isPortableApi(model.api)) return undefined;
-        return {
-          api: model.api,
-          provider: model.provider,
-          id: model.id,
-          name: model.name,
-          baseUrl: model.baseUrl,
-          reasoning: model.reasoning,
-          input: model.input.filter((v): v is "text" | "image" => v === "text" || v === "image"),
-          contextWindow: model.contextWindow,
-          maxTokens: model.maxTokens,
-          // Negative prices mean "unknown" in the catalog; the phone reports cost 0 then.
-          cost: {
-            input: Math.max(0, model.cost.input),
-            output: Math.max(0, model.cost.output),
-            cacheRead: Math.max(0, model.cost.cacheRead),
-            cacheWrite: Math.max(0, model.cost.cacheWrite),
-          },
-          hasHeaders: !!model.headers && Object.keys(model.headers).length > 0,
-        };
+        return model && describePortableModel(model);
+      } catch (error) {
+        throw new AgentError(mapAgentError(error));
+      }
+    },
+
+    async portableModels(providerId) {
+      // The single-model lookup and the batch must both refuse subscription models.
+      if (isChatGPTPlanProvider(providerId)) return new Map();
+      try {
+        const { runtime } = await buildRuntime();
+        const models = new Map<string, PortableModelDescriptor>();
+        const seen = new Set<string>();
+        for (const model of await runtime.getAvailable(providerId)) {
+          // Match portableModel's first-match lookup even if the catalog repeats an id.
+          if (seen.has(model.id)) continue;
+          seen.add(model.id);
+          const descriptor = describePortableModel(model);
+          if (descriptor) models.set(model.id, descriptor);
+        }
+        return models;
       } catch (error) {
         throw new AgentError(mapAgentError(error));
       }

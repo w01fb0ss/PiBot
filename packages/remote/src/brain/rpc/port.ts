@@ -9,7 +9,12 @@ export interface RemoteKernelPort {
   dispatch(
     method: keyof typeof Methods,
     params: unknown,
-    context: { deviceId: string; signal: AbortSignal },
+    context: {
+      deviceId: string;
+      signal: AbortSignal;
+      channelPlatform?: string;
+      channelLabel?: string;
+    },
   ): Promise<unknown>;
   /** The kernel owns schema validation and outbound redaction before publishing these events. */
   subscribe(listener: (event: RemoteKernelEvent) => void): () => void;

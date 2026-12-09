@@ -130,7 +130,7 @@ export function createRuntimeContext(deps: AgentRuntimeDeps) {
   const sdk = async () => {
     await waitForSdkAdmission();
     sanitizeBrainEnv(process.env, dataDir);
-    return loadPiSdk();
+    return loadPiSdk(deps.sdkLoad);
   };
   const catalog = listProviderCatalog();
   const customModels = createCustomModelResolver();
@@ -280,7 +280,18 @@ export function createRuntimeContext(deps: AgentRuntimeDeps) {
     const providers = [...runtime.getProviders()].sort(
       (a, b) => Number(b.id === "google-vertex") - Number(a.id === "google-vertex"),
     );
+    // Registering every provider and its catalog is one synchronous block right after the SDK
+    // loads; on a Windows VM the brain stalled 3.7 s and then 1.9 s there with every RPC waiting.
+    // Callers share this build and nobody holds the runtime yet, so letting other work run
+    // between providers changes nothing they see.
+    let slice = performance.now();
+    const breathe = async () => {
+      if (performance.now() - slice < 20) return;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      slice = performance.now();
+    };
     for (const provider of providers) {
+      await breathe();
       if (!builtinIds.has(provider.id)) {
         // unregisterProvider restores the SDK builtin. A tombstone must replace that builtin instead.
         runtime.registerNativeProvider({
@@ -364,6 +375,7 @@ export function createRuntimeContext(deps: AgentRuntimeDeps) {
       },
     });
     for (const config of custom) {
+      await breathe();
       const endpoint = customProviderEndpoints(config);
       const headers =
         config.headers &&
@@ -527,6 +539,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntime {
     refreshAuth: models.refreshAuth,
     transformMessage: auxiliary.transformMessage,
     generatePersona: auxiliary.generatePersona,
+    generateGroupStarters: auxiliary.generateGroupStarters,
     draftCommitMessage: auxiliary.draftCommitMessage,
     draftSkill: auxiliary.draftSkill,
     quoteMemoryDraft: auxiliary.quoteMemoryDraft,
@@ -541,6 +554,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntime {
     estimateContext: compaction.estimateContext,
     openSession: session.openSession,
     portableModel: portable.portableModel,
+    portableModels: portable.portableModels,
     seedSession: portable.seedSession,
   };
 }

@@ -20,6 +20,12 @@ export function groupRequestError(error: unknown): RequestError {
     return "workplace_unavailable";
   if (error instanceof RpcError && error.message === "message_quote_unavailable")
     return "quote_unavailable";
+  if (error instanceof RpcError && error.message === "attachment_context_full")
+    return "attachment_context_full";
+  if (error instanceof RpcError && error.message === "model_override_unavailable")
+    return "no_model";
+  if (error instanceof RpcError && error.message === "model_override_image_input_required")
+    return "image_unsupported";
   // A new topic waits for the group's running tasks, background commands and pending cards; the
   // generic "queue is full" text named none of that (docs guide 2026-11-14).
   if (error instanceof RpcError && error.message === "group_topic_busy") return "topic_busy";

@@ -40,6 +40,7 @@ import {
   browserViewHostCases,
 } from "./fixtures/browser.ts";
 import { builtinMethodCases, roleCatalogMethodCases } from "./fixtures/builtin.ts";
+import { channelEventCases, channelMethodCases } from "./fixtures/channels.ts";
 import {
   computerEventCases,
   computerHostGuardCases,
@@ -79,6 +80,9 @@ const dream = {
   undoable: true,
 };
 const image = { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" } as const;
+const evidenceStep = { groupId: id, workflowRunId: id, stepId: "check" };
+const evidenceSource = { ...evidenceStep, id };
+const evidenceDigest = "a".repeat(64);
 const executionTask = {
   id,
   botId: id,
@@ -772,6 +776,7 @@ const methodCases = {
   ...connectorMethodCases,
   ...connectorAppMethodCases,
   ...knowledgeMethodCases,
+  ...channelMethodCases,
   "execution.budget.get": {
     params: { botId: id, conversationId: id },
     result: executionBudget,
@@ -1184,11 +1189,104 @@ const methodCases = {
     badResult: {},
   },
   "routines.preauth.list": { params: {}, result: [], badParams: { limit: 201 }, badResult: [{}] },
+  "routines.preauth.add": {
+    params: {
+      routineId: id,
+      operation: { category: "computer", scope: { kind: "apps", apps: ["com.apple.iCal"] } },
+    },
+    result: [],
+    badParams: { routineId: id },
+    badResult: [{}],
+  },
   "routines.preauth.revoke": {
     params: { id },
     result: { ok: true },
     badParams: {},
     badResult: { ok: false },
+  },
+  "routines.permissions.get": {
+    params: { id },
+    result: {
+      routineId: id,
+      autoApprove: {
+        routineId: id,
+        enabled: false,
+        enabledAt: null,
+        windowsAcknowledged: false,
+        platform: "darwin",
+        isolation: { available: true, reason: "ok" },
+        requiresWindowsWarning: false,
+        confirmation: {
+          scope: { zh: "说明", en: "Scope" },
+          hardLimits: [],
+          windowsWarning: null,
+        },
+      },
+      preauth: [],
+      nonRememberable: [],
+    },
+    badParams: {},
+    badResult: {},
+  },
+  "routines.autoApprove.get": {
+    params: { id },
+    result: {
+      routineId: id,
+      enabled: false,
+      enabledAt: null,
+      windowsAcknowledged: false,
+      platform: "darwin",
+      isolation: { available: true, reason: "ok" },
+      requiresWindowsWarning: false,
+      confirmation: {
+        scope: { zh: "说明", en: "Scope" },
+        hardLimits: [],
+        windowsWarning: null,
+      },
+    },
+    badParams: {},
+    badResult: {},
+  },
+  "routines.autoApprove.set": {
+    params: { id, enabled: true, confirmed: true },
+    result: {
+      routineId: id,
+      enabled: true,
+      enabledAt: date,
+      windowsAcknowledged: false,
+      platform: "darwin",
+      isolation: { available: true, reason: "ok" },
+      requiresWindowsWarning: false,
+      confirmation: {
+        scope: { zh: "说明", en: "Scope" },
+        hardLimits: [],
+        windowsWarning: null,
+      },
+    },
+    badParams: { id },
+    badResult: {},
+  },
+  "routines.rerunBlockedStep": {
+    params: { routineRunId: id, stepId: id, preauthorize: false },
+    result: { runId: id, preauthorized: false },
+    badParams: { routineRunId: id },
+    badResult: {},
+  },
+  "routines.firstRun.summary": {
+    params: { routineId: id },
+    result: null,
+    badParams: {},
+    badResult: {},
+  },
+  "routines.firstRun.promote": {
+    params: { routineRunId: id, dismiss: true },
+    result: {
+      routine: { ...routine, triggers: [...routine.triggers], preauth: [] },
+      promoted: [],
+      filteredOut: [],
+    },
+    badParams: {},
+    badResult: {},
   },
   "routines.pauseAll": {
     params: { until: date },
@@ -1329,6 +1427,12 @@ const methodCases = {
     badParams: { botId: id },
     badResult: { unexpected: true },
   },
+  "topics.delete": {
+    params: { botId: id, topicId: id },
+    result: { ok: true },
+    badParams: { botId: id },
+    badResult: { ok: false },
+  },
   "topics.create": {
     params: { botId: id },
     result: conversation,
@@ -1428,6 +1532,12 @@ const methodCases = {
   "groups.archive": { params: { groupId: id }, result: group, badParams: {}, badResult: {} },
   "groups.restore": { params: { groupId: id }, result: group, badParams: {}, badResult: {} },
   "groups.plan.current": { params: { groupId: id }, result: null, badParams: {}, badResult: {} },
+  "groups.starters.ensure": {
+    params: { groupId: id },
+    result: { status: "ready" },
+    badParams: {},
+    badResult: { status: "unknown" },
+  },
   "groups.list": {
     params: {},
     result: [group],
@@ -1887,6 +1997,136 @@ const methodCases = {
     badParams: {},
     badResult: {},
   },
+  "memory.localModel.status": {
+    params: {},
+    result: {
+      state: "downloading",
+      model: "qwen2.5:1.5b",
+      bytes: 986000000,
+      compact: true,
+      progress: 25,
+    },
+    badParams: { origin: "https://example.com" },
+    badResult: { state: "downloading", bytes: 986000000, compact: true, progress: 101 },
+  },
+  "memory.localModel.configure": {
+    params: {},
+    result: { ok: true },
+    badParams: { model: "cloud" },
+    badResult: { ok: false },
+  },
+  "memory.localModel.open": {
+    params: {},
+    result: { ok: true },
+    badParams: { path: "/untrusted" },
+    badResult: { ok: false },
+  },
+  "memory.localModel.help": {
+    params: {},
+    result: { ok: true },
+    badParams: { url: "https://example.com" },
+    badResult: { ok: false },
+  },
+  "memory.localModel.download": {
+    params: { confirmed: true, model: "qwen2.5:1.5b" },
+    result: { ok: true },
+    badParams: { confirmed: false, model: "qwen2.5:1.5b" },
+    badResult: { ok: false },
+  },
+  "memory.localModel.cancel": {
+    params: {},
+    result: { ok: true },
+    badParams: { model: "untrusted" },
+    badResult: { ok: false },
+  },
+  "memory.graph.merge": {
+    params: {
+      scope: "user",
+      ownerId: "user",
+      keep: memory,
+      archive: { ...memory, id: "00000000-0000-4000-8000-000000000002" },
+      confirmed: true,
+    },
+    result: { proposalId: id },
+    badParams: { scope: "user", ownerId: "user", keep: memory, archive: memory, confirmed: false },
+    badResult: { proposalId: "missing" },
+  },
+  "memory.graph.keep": {
+    params: {
+      scope: "user",
+      ownerId: "user",
+      id,
+      otherId: "00000000-0000-4000-8000-000000000002",
+      proposalId: "00000000-0000-4000-8000-000000000003",
+    },
+    result: { ok: true },
+    badParams: { scope: "user", ownerId: "user", id, otherId: id },
+    badResult: { ok: false },
+  },
+  "memory.graph.list": {
+    params: { scope: "bot", ownerId: id, nodesLimit: 20 },
+    result: { nodes: [], edges: [], nextNodesAfter: null, nextEdgesAfter: null, semantic: false },
+    badParams: { nodesLimit: 201 },
+    badResult: {
+      nodes: [],
+      edges: [],
+      nextNodesAfter: null,
+      nextEdgesAfter: true,
+      semantic: false,
+    },
+  },
+  "memory.graph.detail": {
+    params: { scope: "bot", ownerId: id, id },
+    result: { memory, related: [], edges: [], revisions: [], community: null },
+    badParams: { scope: "all", ownerId: id, id },
+    badResult: { memory, related: [], edges: [], revisions: [], community: true },
+  },
+  "memory.graph.rename": {
+    params: { scope: "bot", ownerId: id, id: "community", name: "Fixtures" },
+    result: { ok: true },
+    badParams: { scope: "bot", ownerId: id, id: "community", name: "" },
+    badResult: { ok: false },
+  },
+  "memory.semantic.status": {
+    params: {},
+    result: {
+      enabled: false,
+      source: "builtin",
+      offered: false,
+      phase: "off",
+      indexed: 0,
+      pending: 0,
+    },
+    badParams: { detect: "yes" },
+    badResult: {
+      enabled: false,
+      source: "cloud",
+      offered: false,
+      phase: "off",
+      indexed: 0,
+      pending: 0,
+    },
+  },
+  "memory.semantic.configure": {
+    params: { action: "enable", source: "builtin" },
+    result: {
+      enabled: true,
+      source: "builtin",
+      offered: false,
+      phase: "download",
+      indexed: 0,
+      pending: 1,
+    },
+    badParams: { action: "enable" },
+    badResult: {
+      enabled: true,
+      source: "builtin",
+      offered: false,
+      phase: "download",
+      indexed: -1,
+      pending: 1,
+    },
+  },
   "memory.status": {
     params: { botId: id },
     result: { activeCount: 1, archivedCount: 0, unusedCount: 0, needsOrganization: false },
@@ -1928,6 +2168,12 @@ const methodCases = {
     result: { proposal, memory },
     badParams: { unexpected: true },
     badResult: { unexpected: true },
+  },
+  "memory.proposalTarget": {
+    params: { proposalId: id },
+    result: { memory: null },
+    badParams: { proposalId: id, unexpected: true },
+    badResult: {},
   },
   "personalTodos.create": {
     params: { requestId: id, title: "Item", dueAt: null },
@@ -2313,6 +2559,44 @@ const methodCases = {
     badParams: { noticeId: id },
     badResult: { ok: false },
   },
+  "remote.groupEvidence.list": {
+    params: evidenceStep,
+    result: [
+      { id: "check", status: "pass", screenshots: [{ id, available: true, createdAt: date }] },
+    ],
+    badParams: { ...evidenceStep, stepId: "../check" },
+    badResult: [{ id: "check", status: "pass" }],
+  },
+  "remote.groupEvidence.thumbnail": {
+    params: evidenceSource,
+    result: image,
+    badParams: evidenceStep,
+    badResult: { ...image, mimeType: "image/svg+xml" },
+  },
+  "remote.groupEvidence.read": {
+    params: { ...evidenceSource, offset: 0 },
+    result: {
+      mimeType: image.mimeType,
+      digest: evidenceDigest,
+      offset: 0,
+      total: image.data.length,
+      data: image.data,
+    },
+    badParams: { ...evidenceSource, offset: 4 },
+    badResult: { mimeType: image.mimeType, digest: evidenceDigest, offset: 0, total: 3, data: "" },
+  },
+  "remote.groupEvidence.verify": {
+    params: { ...evidenceSource, digest: evidenceDigest },
+    result: { ok: true },
+    badParams: { ...evidenceSource, digest: "bad" },
+    badResult: { ok: false },
+  },
+  "remote.groupEvidence.export": {
+    params: { ...evidenceSource, exportId: id, outcome: "presented" },
+    result: { ok: true },
+    badParams: { ...evidenceSource, exportId: id, outcome: "sent" },
+    badResult: { ok: false },
+  },
   "workplaces.browse": {
     params: { location: `runner:${"a".repeat(64)}`, path: "C:\\Users" },
     result: {
@@ -2375,6 +2659,12 @@ const methodCases = {
     result: { added: true },
     badParams: { id, path: "/tmp/untrusted" },
     badResult: { added: "true" },
+  },
+  "approvals.phoneReview": {
+    params: { id: approval.id },
+    result: { kind: "ready" },
+    badParams: { id: "invalid" },
+    badResult: { kind: "draft" },
   },
   "approvals.pending": {
     params: {},
@@ -3210,6 +3500,17 @@ const methodCases = {
       isolation: { available: true },
     },
   },
+  "conversations.yolo.draftScope": {
+    params: { draftId: id, botId: id },
+    result: { conversationId: id, enabled: false, enabledAt: null, isolation: { available: true } },
+    badParams: { draftId: id },
+    badResult: {
+      conversationId: id,
+      enabled: "yes",
+      enabledAt: null,
+      isolation: { available: true },
+    },
+  },
   "execution.get": {
     params: { botId: id, conversationId: id },
     result: {
@@ -3585,6 +3886,12 @@ const methodCases = {
   },
 } satisfies Cases<MethodParams, MethodResults>;
 const hostCases = {
+  "host.memoryOllama": {
+    params: { action: "detect" },
+    result: "installed",
+    badParams: { action: "open", path: "/untrusted" },
+    badResult: "running",
+  },
   "host.memoryDreamActivity": {
     params: {},
     result: { idleSeconds: 3600, supply: "ac" },
@@ -3859,6 +4166,12 @@ const hostCases = {
     badParams: { ...image, data: "!invalid" },
     badResult: { image, width: 0, height: 1 },
   },
+  "host.attachments.evidencePng": {
+    params: { ...image, mimeType: "image/jpeg" },
+    result: image,
+    badParams: { ...image, data: "!invalid" },
+    badResult: { ...image, mimeType: "image/jpeg" },
+  },
   "host.attachments.pdf": {
     params: { data: "JVBERi0xLjQ=", pages: 1 },
     result: { images: [image], totalPages: 1 },
@@ -4037,6 +4350,12 @@ const hostCases = {
     },
     badParams: { token: computerToken, maxEdge: 10 },
     badResult: { ok: true, screenshotId: "x" },
+  },
+  "host.computer.bringToFront": {
+    params: { token: computerToken, app: "Keynote", reason: "window_minimized" },
+    result: { ok: true, window: "123" },
+    badParams: { token: computerToken, app: "Keynote" },
+    badResult: { ok: true, extra: true },
   },
   "host.computer.uiTree": {
     params: { token: computerToken, app: "Keynote", depth: 8 },
@@ -4227,6 +4546,7 @@ const eventCases = {
   ...executionEventCases,
   ...connectorEventCases,
   ...knowledgeEventCases,
+  ...channelEventCases,
   ...computerEventCases,
   ...browserEventCases,
   ...browserExtensionEventCases,

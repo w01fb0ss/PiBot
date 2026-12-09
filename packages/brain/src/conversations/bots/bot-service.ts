@@ -66,12 +66,16 @@ export class BotService {
     },
   ) {
     this.bots = new BotsRepo(deps.db);
+    this.cleanup = new BotCleanupService(deps.db, deps.dataDir, deps.logger);
     this.topicWorkplace = new TopicWorkplaceService(deps.local, deps.chat, this.shutdown.signal);
-    this.topicArchive = new TopicArchiveService(deps.local, deps.chat, this.shutdown.signal, (id) =>
-      this.active(id),
+    this.topicArchive = new TopicArchiveService(
+      deps.local,
+      deps.chat,
+      this.shutdown.signal,
+      (id) => this.active(id),
+      (topicId) => this.cleanup.sweepTopic(topicId),
     );
     this.conversations = new ConversationsRepo(deps.db);
-    this.cleanup = new BotCleanupService(deps.db, deps.dataDir, deps.logger);
   }
   private language() {
     return resolvePersonaLanguage(

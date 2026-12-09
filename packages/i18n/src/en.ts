@@ -1,5 +1,6 @@
 // Assembles the English strings for the shared interface.
 import { botBrowserEn, browserDebugEn } from "@pibot/browser-contract/i18n";
+import { channelsEn } from "@pibot/channels-contract/i18n";
 import {
   computerGuardEn,
   computerHandoffEn,
@@ -30,6 +31,7 @@ import { videoEn } from "@pibot/videos-contract/i18n";
 import { changesEn, managedResourcesEn } from "@pibot/workspaces-contract/i18n";
 import { mergeTranslations } from "./merge-translations.ts";
 import { activityEn } from "./sections/activity.ts";
+import { activityPlainEn } from "./sections/activity-plain.ts";
 import { agentReviewEn } from "./sections/agent-review.ts";
 import { agentWorkEn } from "./sections/agent-work.ts";
 import { appMenuEn } from "./sections/app-menu.ts";
@@ -50,6 +52,8 @@ import { independentBackgroundEn } from "./sections/independent-background.ts";
 import { keychainEn } from "./sections/keychain.ts";
 import { linuxStartupEn } from "./sections/linux-startup.ts";
 import { liveIslandEn } from "./sections/live-island.ts";
+import { memoryGraphEn } from "./sections/memory-graph.ts";
+import { memoryLocalEn } from "./sections/memory-local-model.ts";
 import { memorySettingsEn } from "./sections/memory-settings.ts";
 import { messageActionsEn } from "./sections/message-actions.ts";
 import { networkEn } from "./sections/network.ts";
@@ -194,6 +198,10 @@ const common = {
   "suggestion.write": "Help me draft an email",
   "suggestion.learn": "Explain a concept in plain language",
   "suggestion.brainstorm": "Brainstorm some ideas with me",
+  "suggestion.image.poster": "Make a clean poster for a weekend market",
+  "suggestion.image.illustration": "Paint a watercolor ginger cat on a windowsill",
+  "suggestion.image.product": "Shoot a clean product photo of a white ceramic mug",
+  "suggestion.image.avatar": "Draw a flat-style cartoon avatar",
   "sidebar.chats": "Chats",
   "sidebar.mainBot": "Main bot",
   "sidebar.piLabel": "Pi · your main bot",
@@ -211,6 +219,9 @@ const common = {
     "Sending, approvals and settings are disabled until connected. Cached messages are not send receipts.",
   "startup.clearFailed":
     "The interface cache could not be cleared; old previews may remain on disk. Retry; run history has not been cleaned.",
+  "startup.installIncomplete":
+    "Pi Bot's installation is incomplete: some program files are missing (usually because an update was interrupted). Download the installer and install over it to fix this. Your chats, Bots and settings stay as they are.",
+  "startup.installDownload": "Download installer",
   "startup.newerData":
     "This data was created by a newer version of Pi Bot and cannot be opened by this version. Update Pi Bot and retry; do not delete the data.",
   "startup.clear": "Clear startup preview cache",
@@ -398,6 +409,8 @@ const common = {
 
 export const enSections = {
   linuxStartup: linuxStartupEn,
+  memoryGraphEn,
+  memoryLocalEn,
   memorySettingsEn,
   toolNamesEn,
   topicFolderAudit: {
@@ -440,6 +453,7 @@ export const enSections = {
   mediaEn,
   videoEn,
   externalAgentsEn,
+  channelsEn,
   routineProposalsEn,
   routinesEn,
   runtimeEn,
@@ -451,6 +465,7 @@ export const enSections = {
   piHealthEn,
   builtinEn,
   activityEn,
+  activityPlainEn,
   providerAuthEn,
   providerImportEn,
   receiptEn,

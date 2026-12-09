@@ -9,6 +9,7 @@ import { useToast } from "../../../ui/toast.tsx";
 import { useRemoteValue } from "../../chat/controls/use-remote-value.ts";
 import { readSkill } from "../calls.ts";
 import { Group, Note, SettingsPage } from "../fields.tsx";
+import { MobileMemoryGraph } from "../MobileMemoryGraph.tsx";
 import type { BotSettingsState } from "../use-bot-settings.ts";
 
 type Props = { state: BotSettingsState };
@@ -64,6 +65,7 @@ export function MemoryPage({ state }: Props) {
               />
             </Group>
           )}
+          <MobileMemoryGraph scope="bot" ownerId={bot.id} />
           <Group title={t("memoryMode")}>
             <View style={{ paddingVertical: 10, paddingHorizontal: 16, gap: 10 }}>
               <Text style={{ fontSize: 12.5, lineHeight: 18, color: colors.text2 }}>
@@ -100,9 +102,14 @@ export function MemoryPage({ state }: Props) {
                       <Text style={{ fontSize: 15, lineHeight: 21, color: colors.text }}>
                         {memory.text}
                       </Text>
-                      {memory.category && (
+                      {(memory.category || memory.layer === "reference") && (
                         <Text style={{ fontSize: 12, color: colors.text2 }}>
-                          {shared(`workspace.category.${memory.category}`)}
+                          {[
+                            memory.category && shared(`workspace.category.${memory.category}`),
+                            memory.layer === "reference" && shared("memorySettings.reference"),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </Text>
                       )}
                     </View>

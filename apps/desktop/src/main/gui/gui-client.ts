@@ -914,7 +914,9 @@ async function runGuiClient(
     if (!window.isDestroyed()) window.destroy();
     finished = true;
   }
-  async function exitWithin(milliseconds: number, failed: string) {
+  /** Resolves true when the owner was proven stopped (or never attached). */
+  async function exitWithin(milliseconds: number, failed: string): Promise<boolean> {
+    let confirmed = false;
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(), milliseconds);
     repairController?.abort();
@@ -930,6 +932,7 @@ async function runGuiClient(
           }),
         ),
       );
+      confirmed = outcome === "stopped" || outcome === "unattached";
       if (outcome === "stopped")
         options.logger.info(
           JSON.stringify({
@@ -961,6 +964,7 @@ async function runGuiClient(
       deadline.abort();
       finishExit();
     }
+    return confirmed;
   }
   registerAppRestart({
     window,
@@ -977,11 +981,26 @@ async function runGuiClient(
     if (!initialized || quitting) return false;
     explicitStop = true;
     beginExit();
-    // An unconfirmed stop still installs; the next launch retires an outdated owner.
-    await exitWithin(
-      20_000,
+    const windows = process.platform === "win32";
+    const confirmed = await exitWithin(
+      windows ? 60_000 : 20_000,
       "Background stop before update unconfirmed; the new version stops the old service",
     );
+    // Issue #47: on Windows a running old service locks its files, and installing anyway left an
+    // install missing resources\wasm and plugins. Come back as this version with the update
+    // still cached instead. Elsewhere files are replaced while open and the next launch retires
+    // an outdated owner, so the install goes ahead.
+    if (windows && !confirmed) {
+      options.logger.warn(
+        JSON.stringify({ module: "updates", event: "install_postponed_owner_running" }),
+      );
+      // After the updater has seen `false` and turned off install-on-quit for this process.
+      setImmediate(() => {
+        app.relaunch();
+        app.exit(0);
+      });
+      return false;
+    }
     return true;
   }
   function requestExit() {

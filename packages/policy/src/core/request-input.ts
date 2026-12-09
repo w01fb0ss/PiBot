@@ -45,7 +45,7 @@ const requestSchema = z.discriminatedUnion("category", [
     targetDigest: z.string().regex(/^[a-f0-9]{64}$/),
     rememberable: z.boolean(),
   }),
-  z.strictObject({ category: z.literal("planning") }),
+  z.strictObject({ category: z.literal("planning"), ownerOnly: z.boolean().optional() }),
   z.discriminatedUnion("operation", [
     z.strictObject({
       category: z.literal("connector"),
@@ -116,12 +116,16 @@ const requestSchema = z.discriminatedUnion("category", [
   }),
   z.strictObject({
     category: z.literal("memory"),
-    operation: z.enum(["add", "update", "remove"]),
+    operation: z.enum(["add", "update", "remove", "move", "project_file"]),
     text: z.string().max(16000).optional(),
     afterUntrusted: z.boolean().optional(),
     scope: z.enum(["user", "bot", "group", "project"]).optional(),
+    origin: z.enum(["explicit", "inferred", "execution", "dream"]).optional(),
+    projectFile: z.boolean().optional(),
+    crossScopeMove: z.boolean().optional(),
+    permanentDelete: z.boolean().optional(),
   }),
-  z.strictObject({ category: z.literal("memory_read") }),
+  z.strictObject({ category: z.literal("memory_read"), groupOnly: z.boolean().optional() }),
   z.strictObject({ category: z.literal("review") }),
   z.strictObject({
     category: z.literal("phone_data"),

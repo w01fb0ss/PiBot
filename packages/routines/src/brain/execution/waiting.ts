@@ -3,9 +3,10 @@ import { basename, join } from "node:path";
 import { readSessionOperation, resolveSessionFile } from "@pibot/agent";
 import type { LocalService, PreparedTool, ToolRunContext } from "@pibot/brain/kit";
 import {
+  predictRoutineCommandConsent,
   prepareTool,
   resolveRunWorkplace,
-  routineOperationHash,
+  routineOperationMatches,
   routineWorkplace,
 } from "@pibot/brain/kit";
 import { RoutineResumeVerificationSchema, RpcError } from "@pibot/protocol";
@@ -146,7 +147,7 @@ export function routineWaitingAdapter(
     signal.throwIfAborted();
     // The checkpoint digest includes the original normalized authorization facts, not just arguments.
     if (
-      (prepared && routineOperationHash(prepared) !== c.operationHash) ||
+      (prepared && !routineOperationMatches(prepared, c.operationHash)) ||
       JSON.stringify(boundary) !== JSON.stringify(c.workspaceSnapshot) ||
       JSON.stringify(permissionSnapshot) !== JSON.stringify(c.permissionSnapshot) ||
       permissionRevision !== c.permissionRevision ||
@@ -159,6 +160,7 @@ export function routineWaitingAdapter(
       a,
       prepared,
       isolation,
+      context,
       verification: RoutineResumeVerificationSchema.strip().parse({
         ...c,
         managedSessionVerified: true,
@@ -178,7 +180,10 @@ export function routineWaitingAdapter(
       const approval = approvals.get(approvalId);
       if (!approval?.routineRunId || approval.status !== "pending")
         throw new RpcError(-32602, "Approval is no longer pending");
-      const { r, a, prepared, isolation } = await inspect(approval.routineRunId, signal);
+      const { r, c, a, prepared, isolation, context } = await inspect(
+        approval.routineRunId,
+        signal,
+      );
       if (a.id !== approvalId || approvals.get(a.id)?.status !== "pending")
         throw new RpcError(-32602, "Approval changed");
       if (a.draft || !prepared) throw new RpcError(-32602, "Send drafts require drafts.resolve");
@@ -195,8 +200,20 @@ export function routineWaitingAdapter(
           !local.unattendedAuthorization.operation(prepared, isolation.available))
       )
         throw new RpcError(-32602, "Routine cannot be preauthorized");
+      const predicted = preauthorize
+        ? predictRoutineCommandConsent(local, context, prepared, isolation.available)
+        : undefined;
       transaction(local.deps.db, () => {
         if (preauthorize) authorization.consent(r, prepared, a, isolation.available);
+        if (predicted?.operationHash) {
+          // inspect verified the original checkpoint before any mutation. Bind only the expected
+          // bounded read after this exact consent, in the same transaction as the grant and answer.
+          if (
+            !predicted.domainsCurrent() ||
+            !runs.rebindApprovedWait(r.id, c, predicted.operationHash)
+          )
+            throw new RpcError(-32602, "Routine consent changed");
+        }
         if (
           !approvals.resolve(a.id, status, false, [
             ...prepared.result.explanation,

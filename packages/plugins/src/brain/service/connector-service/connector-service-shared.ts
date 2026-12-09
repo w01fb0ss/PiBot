@@ -106,6 +106,22 @@ export function registerConnectorRpc(handle: RegisterRpc, service: ConnectorServ
   handle("connectors.setOutsideSandbox", (params, context) =>
     service.setOutsideSandbox(params, context.signal),
   );
+  handle("connectors.signIn.status", (params, context) =>
+    service.pluginSignIn(params.id, { action: "status" }, context.signal),
+  );
+  handle("connectors.signIn.start", (params, context) =>
+    service.pluginSignIn(params.id, { action: "start", force: params.force }, context.signal),
+  );
+  handle("connectors.signIn.poll", (params, context) =>
+    service.pluginSignIn(params.id, { action: "poll" }, context.signal),
+  );
+  handle("connectors.signIn.signOut", (params, context) =>
+    service.pluginSignIn(
+      params.id,
+      { action: "signOut", removeRuntime: params.removeRuntime },
+      context.signal,
+    ),
+  );
 }
 
 export interface ConnectorServiceDeps {

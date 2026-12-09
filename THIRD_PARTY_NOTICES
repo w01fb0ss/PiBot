@@ -30,10 +30,10 @@ Code adapted into this repository
 npm dependencies modified by patches/ (applied at install time)
 -------------------------------------------------------------------------------
 
-3. @earendil-works/pi-ai 1.7.0
-   (patches/@earendil-works__pi-ai@1.7.0.patch)
-4. @earendil-works/pi-coding-agent 1.7.0
-   (patches/@earendil-works__pi-coding-agent@1.7.0.patch)
+3. @earendil-works/pi-ai 1.8.0
+   (patches/@earendil-works__pi-ai@1.8.0.patch)
+4. @earendil-works/pi-coding-agent 1.8.0
+   (patches/@earendil-works__pi-coding-agent@1.8.0.patch)
    Source:  https://github.com/earendil-works/pi
    License: MIT
    Copyright (c) Mario Zechner
@@ -58,11 +58,11 @@ npm dependencies modified by patches/ (applied at install time)
     The patch marks its changes in the generated JavaScript files.
 
 -------------------------------------------------------------------------------
-Additional dependencies bundled with pi 1.7.0
+Additional dependencies bundled with pi 1.8.0
 -------------------------------------------------------------------------------
 
-11. @earendil-works/pi-schema 1.7.0
-    Source:  https://github.com/earendil-works/pi/tree/v1.7.0/packages/schema
+11. @earendil-works/pi-schema 1.8.0
+    Source:  https://github.com/earendil-works/pi/tree/v1.8.0/packages/schema
     License: MIT (see the package's license file)
 
 12. @isaacs/nonrecursive-glob-match 1.1.0
@@ -99,7 +99,19 @@ Bundled binaries and assets
    licensed under the Apache License, Version 2.0.
 
 -------------------------------------------------------------------------------
-MIT License (applies to items 1, 2, 3, 4 and 6 with their copyright notices above)
+Downloaded only with the user's consent (not bundled)
+-------------------------------------------------------------------------------
+
+14. blink-multilingual-64M-int8 (static embedding model for "find memories by
+    meaning"; Pi Bot downloads it from its own mirror at
+    https://pibot.space/downloads/0.1.4/ after the user agrees, unmodified,
+    and checks its SHA-256)
+    Source:  https://huggingface.co/minishlab/blink-multilingual-64M-int8
+    License: MIT
+    Copyright (c) Minish (https://minish.ai)
+
+-------------------------------------------------------------------------------
+MIT License (applies to items 1, 2, 3, 4, 6 and 14 with their copyright notices above)
 -------------------------------------------------------------------------------
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

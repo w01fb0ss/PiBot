@@ -1,6 +1,9 @@
 // The brain kernel uses these wire contracts before product capabilities are composed.
 import { z } from "zod";
 import { ProxyAddressSchema } from "../app/network-proxy.ts";
+import { MemoryGraphMethods } from "../bots/memory-graph.ts";
+import { MemoryLocalModelMethods, MemoryOllamaHostMethods } from "../bots/memory-local-model.ts";
+import { MemorySemanticMethods } from "../bots/memory-semantic.ts";
 import { ImageGenerationOptionsSchema, MAX_GENERATED_IMAGES } from "../chat/media.ts";
 import {
   AcpEvents,
@@ -52,6 +55,7 @@ import {
   DiagnosticsMethods,
   DraftEvents,
   DraftMethods,
+  DraftTopicOptionsSchema,
   ExecutionCollectionEvents,
   ExecutionCollectionMethods,
   ExecutionEvents,
@@ -298,6 +302,9 @@ export const KernelMethods = {
   ...ChatMethods,
   ...ConversationRetryMethods,
   ...MemoryMethods,
+  ...MemoryGraphMethods,
+  ...MemoryLocalModelMethods,
+  ...MemorySemanticMethods,
   ...InboxCountMethods,
   ...SidebarMethods,
   ...SearchMethods,
@@ -393,6 +400,7 @@ export const KernelMethods = {
         attachments: z.array(AttachmentInputSchema).max(MAX_ATTACHMENTS).optional(),
         attachmentIds: z.array(IdSchema).max(MAX_ATTACHMENTS).optional(),
         workplace: FolderSelectionSchema.optional(),
+        draftOptions: DraftTopicOptionsSchema.optional(),
         mentions: z.array(IdSchema).max(6).optional(),
         imageGeneration: ImageGenerationOptionsSchema.optional(),
       })
@@ -403,6 +411,7 @@ export const KernelMethods = {
           (!p.newTopic || (!!p.botId && !p.topicId && !p.groupId && !p.threadId)) &&
           (!p.workplace || !!p.newTopic) &&
           (!p.initialMode || !!p.newTopic) &&
+          (!p.draftOptions || !!p.newTopic) &&
           (!p.mentions || (!!p.groupId && !p.threadId)) &&
           (!p.imageGeneration || (!!p.botId && !p.groupId && !p.threadId)),
         "Invalid chat target",
@@ -509,6 +518,7 @@ export const KernelHostMethods = {
     result: SkillDropPathsSchema.nullable(),
   },
   "host.skills.pickFile": { params: noParams, result: AbsolutePathSchema.nullable() },
+  ...MemoryOllamaHostMethods,
   "host.memoryDreamActivity": {
     params: noParams,
     result: z
@@ -554,6 +564,11 @@ export const KernelHostMethods = {
       width: count.positive(),
       height: count.positive(),
     }),
+  },
+  // Re-encode an already scoped computer screenshot without resizing its pixels.
+  "host.attachments.evidencePng": {
+    params: ImageContentSchema,
+    result: ImageContentSchema.extend({ mimeType: z.literal("image/png") }),
   },
   "host.attachments.pdf": {
     params: z.strictObject({ data: base64Schema(FILE_LIMIT), pages: count.positive().max(10) }),

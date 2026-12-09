@@ -39,11 +39,13 @@ import { ConnectionPanel, needsKey } from "./connections/ConnectionPanel.tsx";
 import styles from "./connections/connections.module.css";
 import { Faces, letterTone, monogram, resolveAccess } from "./connections/Faces.tsx";
 import { localText } from "./connections/local-text.ts";
+import type { PackagedSkillRow } from "./connections/packaged-skills.ts";
 import {
   type ImportedRuntimeSkill,
   RuntimePrepareSuggestions,
   SkillImportDialog,
 } from "./connections/SkillImport.tsx";
+import { PackageActions, SkillPackage } from "./connections/SkillPackage.tsx";
 import { SkillsTab } from "./connections/SkillsTab.tsx";
 import { TokensDialog, type TokensSlot } from "./connections/TokensDialog.tsx";
 import { offeredIn, useDiscovery } from "./connections/use-discovery.ts";
@@ -258,6 +260,19 @@ export function ConnectorsPage({
     ),
   );
   const discovery = useDiscovery(changed);
+  // Bringing a skill over (or deleting one that was) changes what is left to bring over, but a
+  // skills-only bring-over never goes through `connections.bringOver`, which is what re-looks.
+  // The skill count moving is the cheap signal; the look itself reads only names and keys.
+  const skillTotal = skillCountRead.value?.total;
+  const seenSkillTotal = useRef<number | undefined>(undefined);
+  const lookedBefore = discovery.result?.consent === true;
+  const reloadDiscovery = discovery.load;
+  useEffect(() => {
+    if (skillTotal === undefined) return;
+    const before = seenSkillTotal.current;
+    seenSkillTotal.current = skillTotal;
+    if (before !== undefined && before !== skillTotal && lookedBefore) void reloadDiscovery();
+  }, [skillTotal, lookedBefore, reloadDiscovery]);
   // The knowledge tab owns its own list: it has its own codes and its own empty state, and the
   // page only needs the count for the tab label. Paged like every other list, so a person with
   // more than one page of sources still sees all of them instead of a silent cut at 100.
@@ -285,6 +300,7 @@ export function ConnectorsPage({
     knowledgeError,
   );
   const [adding, setAdding] = useState<BuiltinApp>();
+  const [autoSignInId, setAutoSignInId] = useState<string>();
   const [importing, setImporting] = useState<
     | { text: string }
     | { custom?: boolean }
@@ -316,6 +332,7 @@ export function ConnectorsPage({
   const [results, setResults] = useState<BringOverResult[]>();
   const [resultsBatch, setResultsBatch] = useState(0);
   const [importedRuntimes, setImportedRuntimes] = useState<ImportedRuntimeSkill[]>([]);
+  const [broughtSkills, setBroughtSkills] = useState<ImportedRuntimeSkill[]>([]);
   const [manage, setManage] = useState<string | undefined>(
     tokensLink ? undefined : link?.connectorId,
   );
@@ -370,11 +387,55 @@ export function ConnectorsPage({
   const skillPackages = byKind("directory").filter(
     (summary) => !summary.application && !connectorsOf(summary.installationId).length,
   );
+  // Which packages carry only skills is known once both lists are in; until then no package's
+  // skills are asked for, so an MCP package's skills never flash into the skills list.
+  const skillPackageIds =
+    summariesRead.value && connectorsRead.value
+      ? JSON.stringify(skillPackages.map((summary) => summary.installationId))
+      : undefined;
+  const packageSkillsRead = useConnectorRead(
+    // biome-ignore lint/correctness/useExhaustiveDependencies: a changed snapshot still re-reads which skills were given out, even though the call only sends the package ids.
+    useCallback(
+      async (peer: Peer, signal: AbortSignal) => {
+        if (skillPackageIds === undefined) return undefined;
+        const installationIds = JSON.parse(skillPackageIds) as string[];
+        if (!installationIds.length) return { items: [] };
+        return peer.call("plugins.packageSkills", { installationIds }, { signal });
+      },
+      [skillPackageIds, snapshot],
+    ),
+  );
+  const skillPackageById = new Map(
+    skillPackages.map((summary) => [summary.installationId, summary] as const),
+  );
+  const packagedSkills: PackagedSkillRow[] = (packageSkillsRead.value?.items ?? []).flatMap(
+    (item) => {
+      const summary = skillPackageById.get(item.installationId);
+      if (!summary) return [];
+      const packageName = localText(summary.name[language], language);
+      return [
+        {
+          key: `${item.installationId}:${item.skill?.path ?? ""}`,
+          installationId: item.installationId,
+          name: item.skill?.name ?? packageName,
+          description:
+            item.skill?.description ?? localText(summary.description[language], language),
+          ...(item.skill ? { path: item.skill.path } : {}),
+          packageName,
+        },
+      ];
+    },
+  );
+  const summaryById = new Map(summaries.map((summary) => [summary.installationId, summary]));
   const counts: Record<Tab, number | undefined> = {
     apps: apps.value ? appItems.length + pluginAppItems.length : undefined,
     plugins: undefined,
     mcp: summariesRead.value ? mcpItems.length : undefined,
-    skills: skillCountRead.value?.total,
+    // The tab counts what the list shows: the catalog plus the packaged skills nobody has yet.
+    skills:
+      skillCountRead.value && packageSkillsRead.value
+        ? skillCountRead.value.total + packagedSkills.length
+        : undefined,
     // Only a fully loaded list is a truthful count; while pages remain the tab shows no number
     // rather than the size of the first page.
     knowledge: knowledge.value && !knowledge.next ? knowledge.value.items.length : undefined,
@@ -522,14 +583,28 @@ export function ConnectorsPage({
       <Faces bots={resolved.bots} groups={resolved.groups} />
     ) : undefined;
   };
+  const unsupportedText = (reason: string | null) => {
+    const key =
+      reason === "eds_driver_unavailable" ||
+      reason === "douyin_linux_pending" ||
+      reason === "douyin_device_sdk_unsupported" ||
+      reason === "douyin_platform_unsupported"
+        ? (`connectors.unsupportedReason.${reason}` as const)
+        : ("connectors.appUnsupported" as const);
+    return t(key);
+  };
   const appRow = (app: BuiltinApp) => {
     const connector = connectors.find((row) => row.appId === app.id);
     const connected = !!connector && (connector.enabled || connector.status === "stopping");
+    const outside =
+      app.outsideSandbox === "always" ||
+      (!!connector && runsOutsideSandbox(connector, hostPlatform()));
+    const signInStatus = connected && connector ? connector.signInStatus : undefined;
     const right = !app.supported ? (
-      <span className={styles.note}>{t("connectors.appUnsupported")}</span>
+      <span className={styles.note}>{unsupportedText(app.unsupportedReason)}</span>
     ) : connected && connector && needsKey(connector) ? (
       <Button variant="secondary" onClick={() => setManage(connector.id)}>
-        {t("connections.action.check")}
+        {t(connector.signInStatus ? "connectors.signIn.action.start" : "connections.action.check")}
       </Button>
     ) : connected && connector ? (
       (faces(connector.pluginInstallationId) ?? (
@@ -546,18 +621,34 @@ export function ConnectorsPage({
       connected && connector && !needsKey(connector)
         ? faces(connector.pluginInstallationId)
         : undefined;
+    const statusChip = signInStatus ? (
+      <Chip
+        tone={
+          signInStatus === "signed_in"
+            ? "ok"
+            : signInStatus === "reauth_required"
+              ? "warn"
+              : "neutral"
+        }
+      >
+        {t(`connectors.signIn.status.${signInStatus}`)}
+      </Chip>
+    ) : connected && connector ? (
+      <Chip tone={connectorTone(connector)}>{t(`connectors.status.${connector.status}`)}</Chip>
+    ) : undefined;
+    const badges =
+      outside || statusChip ? (
+        <span className={styles.cardBadges}>
+          {outside && <Chip tone="warn">{t("connectors.outsideSandbox.badge")}</Chip>}
+          {statusChip}
+        </span>
+      ) : undefined;
     return (
       <Row
         key={app.id}
         card
         who={!!shownFaces}
-        status={
-          connected && connector ? (
-            <Chip tone={connectorTone(connector)}>
-              {t(`connectors.status.${connector.status}`)}
-            </Chip>
-          ) : undefined
-        }
+        status={badges}
         name={app.name[language]}
         description={app.description[language]}
         open={
@@ -686,7 +777,7 @@ export function ConnectorsPage({
     tab === "apps"
       ? [apps]
       : tab === "skills"
-        ? [skillCountRead, summariesRead, installationsRead, connectorsRead]
+        ? [skillCountRead, summariesRead, installationsRead, connectorsRead, packageSkillsRead]
         : tab === "mcp"
           ? [summariesRead, installationsRead, connectorsRead]
           : [];
@@ -781,6 +872,7 @@ export function ConnectorsPage({
               operations={operations.rows}
               openConnector={(id) => setManage(id)}
               enableAndAssign={enableAndAssignBroughtOver}
+              skills={broughtSkills}
             />
           )}
           <RuntimePrepareSuggestions
@@ -820,13 +912,27 @@ export function ConnectorsPage({
                   addYourself={() => choose("skill")}
                 />
               }
+              packaged={packagedSkills}
+              openPackage={openInstallation}
+              packageActions={(installationId) => {
+                const summary = summaryById.get(installationId);
+                return summary ? (
+                  <PackageActions
+                    summary={summary}
+                    manage={openInstallation}
+                    remove={startUninstall}
+                  />
+                ) : null;
+              }}
+              packageOf={(skillId) => (
+                <SkillPackage
+                  skillId={skillId}
+                  summaryOf={(id) => summaryById.get(id)}
+                  manage={openInstallation}
+                  remove={startUninstall}
+                />
+              )}
             />
-          )}
-          {tab === "skills" && skillPackages.length > 0 && (
-            <div className={styles.rows}>
-              <p className={styles.note}>{t("connections.skillPackages")}</p>
-              {skillPackages.map(installationRow)}
-            </div>
           )}
           {tab === "knowledge" && (
             <KnowledgeTab
@@ -868,7 +974,9 @@ export function ConnectorsPage({
           close={() => setAdding(undefined)}
           changed={changed}
           connected={(connector: Connector) => {
+            const hasPluginSignIn = adding.modes.some((mode) => mode.auth === "plugin");
             setAdding(undefined);
+            setAutoSignInId(hasPluginSignIn ? connector.id : undefined);
             setManage(connector.id);
             changed();
           }}
@@ -932,7 +1040,8 @@ export function ConnectorsPage({
             setSetupError(undefined);
             setBringing(undefined);
           }}
-          done={(value, runtimes) => {
+          done={(value, runtimes, skills) => {
+            setBroughtSkills(skills ?? []);
             setResults(value);
             setResultsBatch((batch) => batch + 1);
             setSetupError(undefined);
@@ -960,6 +1069,7 @@ export function ConnectorsPage({
           id={manage}
           initialSection={link?.section}
           requestedTarget={link?.target}
+          autoSignIn={autoSignInId === manage}
           apps={appItems}
           snapshot={snapshot}
           operations={operations}
@@ -968,6 +1078,7 @@ export function ConnectorsPage({
           changed={changed}
           close={() => {
             setManage(undefined);
+            setAutoSignInId(undefined);
             if (link) navigation.navigate({ name: "connectors" });
           }}
         />

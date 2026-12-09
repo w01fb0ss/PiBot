@@ -41,6 +41,8 @@ export function renderConnectedChat(screen: ChatScreenModel) {
     draftId,
     state,
     setText,
+    draftOptions,
+    setDraftOptions,
     panelOpen,
     workplaces,
     topicPlace,
@@ -102,21 +104,27 @@ export function renderConnectedChat(screen: ChatScreenModel) {
           )
         }
         modelOverride={
-          actualTopicId &&
           state.bot &&
           state.bot.kind !== "agent" &&
-          !isDraft &&
-          !topic.locked &&
-          !topic.readOnly && (
+          ((isDraft && draftId) ||
+            (actualTopicId && !isDraft && !topic.locked && !topic.readOnly)) && (
             <ModelOverrideControl
-              key={actualTopicId}
+              key={actualTopicId ?? draftId}
               peer={peer}
               kind="topic"
               category={state.bot.category ?? "chat"}
               catalog={state.bot.category === "image" ? undefined : state.models}
-              override={topic.modelOverride}
-              disabled={disconnected}
+              override={isDraft ? draftOptions?.modelOverride : topic.modelOverride}
+              disabled={disconnected || (isDraft && state.pending)}
               save={async (override) => {
+                if (isDraft) {
+                  setDraftOptions((current) => ({
+                    ...current,
+                    modelOverride: override ?? undefined,
+                  }));
+                  return;
+                }
+                if (!actualTopicId) return;
                 await peer.call("chat.topicModel.set", { conversationId: actualTopicId, override });
                 topic.retry();
                 void controller.checkContextHint();
@@ -189,6 +197,23 @@ export function renderConnectedChat(screen: ChatScreenModel) {
               peer={peer}
               conversationId={state.conversationId}
               topicBotId={state.bot?.id}
+              draft={
+                isDraft && draftId && state.bot
+                  ? {
+                      draftId,
+                      botId: state.bot.id,
+                      workplace: state.draftWorkplace,
+                      enabled: draftOptions?.yolo === true,
+                      disabled: disconnected || state.pending,
+                      onChange: ({ enabled, windowsAcknowledged }) =>
+                        setDraftOptions((current) => ({
+                          ...current,
+                          yolo: enabled ? true : undefined,
+                          windowsYoloAcknowledged: enabled ? windowsAcknowledged : undefined,
+                        })),
+                    }
+                  : undefined
+              }
             />
           )
         }

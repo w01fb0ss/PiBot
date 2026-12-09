@@ -86,8 +86,6 @@ export function MessageMemoryNotices({
         <div key={proposal.id} className={`${styles.item} ${styles.memoryProposal}`}>
           <MemoryProposalReview
             proposal={proposal}
-            memories={state.profile?.memories}
-            loading={state.loading}
             busy={busy}
             resolve={(accept) => void controller.resolve(proposal.id, accept)}
             mark={<IconTile icon="star" tone="violet" size="sm" className={styles.noticeMark} />}

@@ -1,4 +1,10 @@
-import type { BuiltinApp, CapabilityId, ConnectorServer, DraftBinding } from "@pibot/protocol-base";
+import type {
+  BuiltinApp,
+  CapabilityId,
+  ConnectorServer,
+  DraftBinding,
+  PluginSignInDeclaration,
+} from "@pibot/protocol-base";
 import { BuiltinAppSchema, CapabilityIdSchema, DraftBindingSchema } from "@pibot/protocol-base";
 import { z } from "zod";
 
@@ -16,7 +22,7 @@ const secretTarget = z.strictObject({
   prefix: z.string().max(64).default(""),
 });
 const auth = z.strictObject({
-  kind: z.enum(["none", "bearer", "oauth", "system"]),
+  kind: z.enum(["none", "bearer", "oauth", "system", "plugin"]),
   credential: secretTarget.optional(),
 });
 const commonPreset = {
@@ -37,7 +43,7 @@ export const PiBotServerPresetSchema = z.discriminatedUnion("transport", [
     ...commonPreset,
     transport: z.literal("stdio"),
     /** Resolved only through the host's compiled-in service table. */
-    fixedService: z.enum(["calendar", "contacts", "gmail", "image-inspiration"]),
+    fixedService: z.enum(["calendar", "contacts", "douyin", "gmail", "image-inspiration"]),
     env: z.record(z.string().min(1).max(64), z.string().max(4096)).default({}),
   }),
 ]);
@@ -63,12 +69,20 @@ export const PiBotPluginManifestSchema = z.strictObject({
   schemaVersion: z.literal(1),
   id,
   order: z.number().int().min(0).max(10_000),
-  card: BuiltinAppSchema.omit({ id: true, supported: true, unsupportedReason: true }).extend({
+  card: BuiltinAppSchema.omit({
+    id: true,
+    supported: true,
+    unsupportedReason: true,
+    outsideSandbox: true,
+    networkDomains: true,
+  }).extend({
     platforms: z
       .array(z.enum(["darwin", "win32", "linux"]))
       .max(3)
       .optional(),
     unsupportedReason: plain.optional(),
+    /** Optional per-target (`${platform}-${arch}`) override when one architecture has a distinct reason. */
+    unsupportedReasonByTarget: z.record(plain, plain).optional(),
   }),
   mcp: z
     .strictObject({
@@ -101,6 +115,15 @@ export const PiBotPluginManifestSchema = z.strictObject({
               legacyBuiltinId: id.optional(),
               legacyMode: id.optional(),
               openTimeoutMs: z.number().int().min(1).max(300_000).optional(),
+              /** Per-tool-call timeout budget for long-running built-in flows (downloads, interactive sign-in). */
+              callTimeoutMs: z.number().int().min(1).max(660_000).optional(),
+              /**
+               * `consent`: offers the same "run outside the sandbox (as you)" switch and native
+               * confirmation as an imported MCP.
+               * `always`: built-in, pinned, SHA-256-verified plugins only; runs outside the sandbox
+               * by default with clear user disclosure and audit logging, without a toggle.
+               */
+              outsideSandbox: z.enum(["consent", "always"]).optional(),
             })
             .optional(),
         })
@@ -188,7 +211,7 @@ export interface TrustedStdioBoundary {
 export interface Plugin {
   id: string;
   version: string;
-  card(platform: NodeJS.Platform): BuiltinApp;
+  card(platform: NodeJS.Platform, arch?: string): BuiltinApp;
   mcp?: {
     server(input: { mode: string; credentialName?: string }): ConnectorServer;
     requiresToken?(mode: string): boolean;
@@ -205,6 +228,14 @@ export interface Plugin {
     capability?: McpCapability;
     trustedStdio?: TrustedStdioBoundary;
     openTimeoutMs?: number;
+    /** Optional per-tool-call timeout budget declared by a trusted built-in stdio plugin. */
+    callTimeoutMs?: number;
+    /** Built-in server that may run outside the sandbox after the person's native confirmation. */
+    outsideSandboxConsent?: boolean;
+    /** Built-in pinned, verified server that runs outside the sandbox by default with disclosure. */
+    outsideSandboxAlways?: boolean;
+    /** Declared in-drawer sign-in flow for `auth: "plugin"` modes. */
+    signIn?: PluginSignInDeclaration;
     legacyBuiltinMode?(server: ConnectorServer): string | undefined;
   };
   skills?: readonly PluginSkill[];

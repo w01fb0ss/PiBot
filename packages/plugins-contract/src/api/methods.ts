@@ -24,6 +24,8 @@ import {
   ConnectorUpdateSchema,
   IdSchema,
   PluginInstallationSchema,
+  PluginSignInDeclarationSchema,
+  PluginSignInStatusSchema,
 } from "@pibot/protocol-base";
 import { z } from "zod";
 
@@ -273,6 +275,45 @@ export const ConnectorMethods = {
     }),
     result: skillAssignments,
   },
+  /**
+   * The skills of these packages that were never given to anyone, one row each, so the 技能 tab
+   * can list them beside the skills Bots already have. A package whose skill list cannot be read
+   * comes back as one row with `skill: null`, so it stays visible and removable.
+   */
+  "plugins.packageSkills": {
+    params: z.strictObject({ installationIds: z.array(IdSchema).min(1).max(100) }),
+    result: z.strictObject({
+      items: z
+        .array(
+          z.strictObject({
+            installationId: IdSchema,
+            skill: z
+              .strictObject({
+                path: plain,
+                name: plain,
+                description: z.string().max(4096),
+              })
+              .nullable(),
+          }),
+        )
+        .max(2000),
+    }),
+  },
+  /**
+   * Gives one Bot one skill of a package (「给 Bot 用」 on its row), recorded like the package's
+   * own copies so the package still knows it. Returns the Bot's new skill. Copying a large skill
+   * moves thousands of files, hence the long deadline.
+   */
+  "plugins.assignSkill": {
+    timeoutMs: 30 * 60_000,
+    params: z.strictObject({ installationId: IdSchema, path: plain, botId: IdSchema }),
+    result: z.strictObject({ skillId: IdSchema }),
+  },
+  /** The installed package a skill copy came from, for the skill's details. */
+  "plugins.skillPackage": {
+    params: z.strictObject({ skillId: IdSchema }),
+    result: z.strictObject({ installationId: IdSchema.nullable() }),
+  },
   "plugins.import": {
     params: z.strictObject({
       previewId: IdSchema,
@@ -342,7 +383,9 @@ export const ConnectorMethods = {
     result: z.strictObject({
       connector: ConnectorSchema,
       access: ConnectorAccessSchema,
-      auth: z.enum(["none", "bearer", "oauth", "system"]).optional(),
+      auth: z.enum(["none", "bearer", "oauth", "system", "plugin"]).optional(),
+      signIn: PluginSignInDeclarationSchema.optional(),
+      outsideSandboxNotice: z.strictObject({ zh: plain, en: plain }).optional(),
       canReplaceCredential: z.boolean().optional(),
       canAuthorizeInBrowser: z.boolean().optional(),
       canAddRemoteKey: z.boolean().optional(),
@@ -415,6 +458,25 @@ export const ConnectorMethods = {
       /** The running connection restarts so the new setting takes effect. */
       operationId: IdSchema.nullable(),
     }),
+  },
+  /** Desktop-only plugin sign-in RPCs; never exposed to mobile or messaging apps. */
+  "connectors.signIn.status": {
+    params: z.strictObject({ id: IdSchema }),
+    result: PluginSignInStatusSchema,
+  },
+  "connectors.signIn.start": {
+    params: z.strictObject({ id: IdSchema, force: z.boolean().optional() }),
+    timeoutMs: 210_000,
+    result: PluginSignInStatusSchema,
+  },
+  "connectors.signIn.poll": {
+    params: z.strictObject({ id: IdSchema }),
+    result: PluginSignInStatusSchema,
+  },
+  "connectors.signIn.signOut": {
+    params: z.strictObject({ id: IdSchema, removeRuntime: z.boolean().optional() }),
+    timeoutMs: 30_000,
+    result: PluginSignInStatusSchema,
   },
 } as const;
 const connectorVersion = { connectorId: IdSchema, revision, catalogVersion: count };

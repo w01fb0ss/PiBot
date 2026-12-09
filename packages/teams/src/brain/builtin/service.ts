@@ -274,9 +274,12 @@ export class BuiltinService {
         },
       );
       const auditBot = value.created[0] ?? value.reused[0];
-      if (auditBot)
+      if (auditBot) {
+        const botName =
+          audit.reasonCode === "role" ? new BotsRepo(this.deps.db).get(auditBot)?.name : undefined;
         auditTeam(this.deps.db, this.deps.redactor, {
           botId: auditBot,
+          ...(botName ? { botName } : {}),
           kind: "team.created",
           reasonCode: audit.reasonCode,
           target: audit.target,
@@ -286,6 +289,7 @@ export class BuiltinService {
             ...skillCounts(skills),
           },
         });
+      }
       return value;
     });
     for (const botId of result.created)
@@ -363,7 +367,7 @@ export class BuiltinService {
       const { result, skippedSkills } = await this.build(
         merged,
         models,
-        { reasonCode: "role", target: params.roleId },
+        { reasonCode: "role", target: bot.role?.name || params.roleId },
         undefined,
         params.name ? new Set([bot.ref]) : undefined,
       );

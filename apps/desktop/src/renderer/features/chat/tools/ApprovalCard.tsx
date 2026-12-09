@@ -3,11 +3,13 @@ import {
   approvalDeadline,
   approvalExplanation,
   approvalFactText,
+  approvalRememberHint,
   approvalText,
   connectorToolLabel,
   isDirectRunApproval,
   isolationReasonText,
   isWindowsDirectRunApproval,
+  isWindowsRunDisclosureFact,
   systemServiceLabel,
   yoloNotCoveredText,
 } from "@pibot/client-core";
@@ -30,10 +32,7 @@ import { DraftCard } from "./DraftCard.tsx";
 import lively from "./lively.module.css";
 import { ManagerApprovalCard } from "./ManagerApprovalCard.tsx";
 import { useApprovalFolder } from "./use-approval-folder.ts";
-
-// A custom provider's id is a UUID; the brain sends the name people gave it alongside.
-const paidImageModel = (scope: { provider: string; model: string }, providerName?: string) =>
-  `${providerName || scope.provider} / ${scope.model}`;
+import { WindowsConsentPanel } from "./WindowsConsentPanel.tsx";
 
 const isServiceApproval = (approval: Pick<Approval, "explanation">) =>
   approval.explanation?.some(
@@ -150,10 +149,12 @@ function StandardApprovalCard({
   const [quoteChanged, setQuoteChanged] = useState(false);
   const [secretChanged, setSecretChanged] = useState(false);
   const [connectorChoice, setConnectorChoice] = useState<"once" | "bot" | "all">("once");
+  const [consenting, setConsenting] = useState(false);
   const choiceApproval = useRef(approval.id);
   if (choiceApproval.current !== approval.id) {
     choiceApproval.current = approval.id;
     setConnectorChoice("once");
+    setConsenting(false);
   }
   const secretVersion = JSON.stringify(approval.secretUses ?? []);
   const secretKey = `${approval.id}:${secretVersion}`;
@@ -180,6 +181,11 @@ function StandardApprovalCard({
     };
   }, []);
   const { remaining, pauses, paused, expired } = approvalDeadline(approval, now);
+  // The offer comes with the round answer, so it shows only where "allow this round" does.
+  const windowsConsentOffer =
+    !paused &&
+    approval.windowsConsentOffer === true &&
+    !!approval.explanation?.some((step) => step.code === "run_allowable");
   const modelOption = paused
     ? undefined
     : approval.modelOptions?.find((option) => option.id === modelOptionId);
@@ -213,6 +219,8 @@ function StandardApprovalCard({
     approval.source === "routine" &&
     !!approval.canPreauthorize &&
     approval.risk !== "danger";
+  const preauthorizePrimary = canPreauthorize && approval.preauthorizeDefault === true;
+  const isRoutineCard = approval.source === "routine" || approval.source === "trial";
   useEffect(() => {
     if (approval.status !== "pending") return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -234,6 +242,7 @@ function StandardApprovalCard({
     allowConversation = false,
     rememberSecrets = false,
     allowRound = false,
+    grantWindowsConsent = false,
   ) => {
     if (
       !peer ||
@@ -260,6 +269,9 @@ function StandardApprovalCard({
           decision,
           remember: false,
           allowRun: true,
+          ...(grantWindowsConsent && approval.windowsConsentOffer
+            ? { grantWindowsConsent: true as const }
+            : {}),
           ...((approval.conversationId ?? conversationId)
             ? { conversationId: approval.conversationId ?? conversationId }
             : {}),
@@ -373,6 +385,7 @@ function StandardApprovalCard({
     );
   const connector = approval.connectorConsent;
   const yoloSkip = yoloNotCoveredText(approval, t);
+  const windowsDirectRun = isWindowsDirectRunApproval(approval);
   const directRun = isDirectRunApproval(approval);
   const outsideWrite = approval.facts.some(
     (fact) => fact.kind === "warning" && fact.value === "outside_workplace_write",
@@ -408,6 +421,7 @@ function StandardApprovalCard({
         fact.kind === "warning" &&
         (fact.value === "outside_sandbox" || fact.value === t("facts.value.outside_sandbox"))
       ) &&
+      !(windowsDirectRun && isWindowsRunDisclosureFact(fact, t)) &&
       !(fact.kind === "program" && fact.value.startsWith("script-file:")),
   );
   const sandboxService = isServiceApproval(approval);
@@ -431,56 +445,6 @@ function StandardApprovalCard({
           tool: connectorToolLabel(connectorCall, language, t),
         })
       : text.title;
-  // Command and write grants cover the workplace root, which cannot be inferred from cwd.
-  const rememberText = sandboxService
-    ? t("approval.sandboxRemember")
-    : approval.category === "connector"
-      ? t("approval.rememberConnector")
-      : approval.grantScope?.kind === "submit"
-        ? t("approval.rememberSubmit", { scope: approval.grantScope.domain })
-        : approval.grantScope?.kind === "private_origin"
-          ? t("approval.rememberPrivateOrigin", { origin: approval.grantScope.origin })
-          : approval.grantScope?.kind === "web_read"
-            ? t("approval.rememberWebRead")
-            : approval.grantScope?.kind === "paid_image"
-              ? t("approval.rememberPaidImage", {
-                  model: paidImageModel(approval.grantScope, approval.grantScopeProviderName),
-                })
-              : approval.category === "web"
-                ? t("approval.rememberWeb", { scope: approval.domain ?? "" })
-                : approval.category === "run_command"
-                  ? t("approval.rememberPrograms", {
-                      // Same wording as the program rows: a script is named by its content.
-                      programs: approval.facts
-                        .filter(
-                          (fact) =>
-                            fact.kind === "program" && !fact.value.startsWith("script-file:"),
-                        )
-                        .map((fact) => approvalFactText(fact, t))
-                        .join(", "),
-                    })
-                  : approval.category === "write_file"
-                    ? t("approval.rememberWrite")
-                    : t("approval.rememberFolder");
-  const scope = approval.grantScope;
-  const scopeText =
-    scope?.kind === "workplace" || scope?.kind === "programs"
-      ? scope.root
-      : scope?.kind === "folder"
-        ? scope.path
-        : scope?.kind === "domain"
-          ? scope.domain
-          : scope?.kind === "private_origin"
-            ? t("permissions.privateOriginScope", { origin: scope.origin })
-            : scope?.kind === "submit"
-              ? t("permissions.submitScope", { site: scope.domain })
-              : scope?.kind === "web_read"
-                ? t("permissions.webReadScope")
-                : scope?.kind === "paid_image"
-                  ? t("permissions.paidImageScope", {
-                      model: paidImageModel(scope, approval.grantScopeProviderName),
-                    })
-                  : "";
   const remoteTarget =
     approval.editorSession === true ||
     approval.isolation.reason === "acp_editor_terminal_unisolated" ||
@@ -511,11 +475,11 @@ function StandardApprovalCard({
       )}
       {yoloSkip && <p className={styles.warning}>{yoloSkip}</p>}
       {!approval.isolation.available &&
-        (isWindowsDirectRunApproval(approval) ||
+        (windowsDirectRun ||
           approval.isolation.reason !== "windows_unisolated" ||
           approval.command) && (
           <p className={styles.warning}>
-            {isWindowsDirectRunApproval(approval)
+            {windowsDirectRun
               ? t("facts.value.windows_unisolated")
               : [
                   t(remoteTarget ? "isolation.warning.device" : "isolation.warning"),
@@ -586,7 +550,9 @@ function StandardApprovalCard({
           {t(directRunRemember ? "approval.dangerReview" : "approval.danger")}
         </p>
       )}
-      {directRun && <p className={styles.risk}>{t("facts.value.outside_sandbox")}</p>}
+      {directRun && !windowsDirectRun && (
+        <p className={styles.risk}>{t("facts.value.outside_sandbox")}</p>
+      )}
       {approval.searchDisclosure && (
         <p>
           {t(
@@ -725,6 +691,14 @@ function StandardApprovalCard({
         />
       )}
 
+      {!paused && windowsConsentOffer && consenting && (
+        <WindowsConsentPanel
+          busy={busy}
+          disabled={!peer || busy || expired}
+          cancel={() => setConsenting(false)}
+          agree={() => void resolve("allow", false, false, false, true, true)}
+        />
+      )}
       {!paused && approval.taskWebRead && <p>{t("approval.taskWebsiteHint")}</p>}
       {!paused && approval.conversationWebDomain && (
         <p>{t("approval.conversationWebsiteHint", { domain: approval.conversationWebDomain })}</p>
@@ -734,15 +708,10 @@ function StandardApprovalCard({
           <small>{t("approval.directRunRememberHint", directRunRemember)}</small>
         )}
         {!approval.connectorConsent && (canRemember || canPreauthorize) && (
-          <small>
-            {canPreauthorize
-              ? t("approval.routineRememberHint", {
-                  scope: [t("routines.allowFuture"), scopeText].filter(Boolean).join(" · "),
-                })
-              : t(sandboxService ? "approval.sandboxRememberHint" : "approval.alwaysHint", {
-                  scope: rememberText,
-                })}
-          </small>
+          <small>{approvalRememberHint(approval, canPreauthorize, t)}</small>
+        )}
+        {isRoutineCard && !canPreauthorize && approval.nonPreauthorizableReason && (
+          <small>{t(`routines.nonRememberable.${approval.nonPreauthorizableReason}`)}</small>
         )}
         {remaining > 0 && (
           <small role="timer">
@@ -775,7 +744,8 @@ function StandardApprovalCard({
           </Button>
           <Button
             variant={
-              (!approval.connectorConsent && (canRemember || canPreauthorize)) || canRememberSecrets
+              (!approval.connectorConsent && (canRemember || preauthorizePrimary)) ||
+              canRememberSecrets
                 ? "secondary"
                 : undefined
             }
@@ -788,22 +758,27 @@ function StandardApprovalCard({
                 ? "approval.connectorAllow"
                 : approval.searchDisclosure
                   ? "search.allow"
-                  : "approval.allowOnce",
+                  : isRoutineCard
+                    ? "routines.allowOnce"
+                    : "approval.allowOnce",
             )}
           </Button>
           {!approval.connectorConsent &&
             (canRemember || canPreauthorize) &&
             !approval.searchDisclosure && (
               <Button
+                variant={canPreauthorize && !preauthorizePrimary ? "secondary" : undefined}
                 disabled={!peer || busy || expired}
                 onClick={() => void resolve("allow", true)}
               >
                 {t(
-                  sandboxService
-                    ? "approval.sandboxRemember"
-                    : approval.category === "connector"
-                      ? "approval.allowFuture"
-                      : "approval.allowAlways",
+                  canPreauthorize
+                    ? "routines.allowFuture"
+                    : sandboxService
+                      ? "approval.sandboxRemember"
+                      : approval.category === "connector"
+                        ? "approval.allowFuture"
+                        : "approval.allowAlways",
                 )}
               </Button>
             )}
@@ -836,6 +811,15 @@ function StandardApprovalCard({
               onClick={() => void resolve("allow", false, false, false, true)}
             >
               {t("approval.allowRound")}
+            </Button>
+          )}
+          {windowsConsentOffer && !consenting && (
+            <Button
+              variant="secondary"
+              disabled={!peer || busy || expired}
+              onClick={() => setConsenting(true)}
+            >
+              {t("approval.windowsConsentAgree")}
             </Button>
           )}
           {!paused && (approval.conversationWebDomain || approval.taskWebRead) && (

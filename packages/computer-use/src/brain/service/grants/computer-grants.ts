@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { LocalToolCall } from "@pibot/agent";
 import type { ComputerRunContext } from "@pibot/brain/kit";
 import {
@@ -14,6 +15,7 @@ import {
   type ComputerGrant,
   type ComputerGrantResolve,
   ComputerGrantResolveSchema,
+  type ComputerState,
   RpcError,
   sameAppId,
 } from "@pibot/computer-use-contract/full";
@@ -40,6 +42,7 @@ import {
 import {
   computerPreauthorized,
   evaluateComputerCall,
+  type IdentityUnavailable,
   resolveComputerApps,
 } from "./computer-grants-checks.ts";
 import {
@@ -66,9 +69,13 @@ export interface ComputerGrantGate {
   // Before a foreground step: foreground lock, "Allow / Skip" when asked for, idle / unlocked.
   foreground(
     context: ComputerRunContext,
-    step: { app: string; description: string },
+    step: {
+      app: string;
+      description: string;
+      visibilityReason?: NonNullable<ComputerState["foreground"]>["visibilityReason"];
+    },
     signal: AbortSignal,
-  ): Promise<"allow" | "skip">;
+  ): Promise<"allow" | "skip" | "timeout">;
   // Run end / stop: revokes the run's grant (host registry and `revoked_at`).
   release(runId: string): Promise<void>;
 }
@@ -102,7 +109,25 @@ const PERMISSION_MISSING =
   "这台电脑还没给 Pi Bot 打开「辅助功能」和「屏幕录制」权限，所以不能操作电脑。不要换应用名重试；请告诉用户到「设置 › 操作电脑」按提示在系统设置里打开这两项，打开后再继续 / Pi Bot does not have Accessibility and Screen Recording permission on this computer, so it cannot operate apps. Do not retry with other app names; ask the user to open Settings › Computer use and turn both on in System Settings as prompted, then continue";
 const BLOCKED =
   "该应用在不能操作的应用名单里，请换办法 / This app is on the do-not-operate list; use another approach";
+const IDENTITY_LIST_LOADING =
+  "这台电脑的应用列表还没读出来（开机后第一次读取可能要几十秒），尚未生成审批。不要换名字反复猜：稍等片刻再用同一个名字试一次 / No approval was created because this computer's app list has not been read yet (the first read after start-up can take tens of seconds). Do not keep guessing other names: wait a moment and retry with the same name";
+
+/** The model's next step after a refused app name: pick from real names, or wait for the list. */
+function identityUnavailable(data: unknown): string {
+  const facts = data as Partial<IdentityUnavailable> | undefined;
+  if (facts?.listed === false) return IDENTITY_LIST_LOADING;
+  const names = Array.isArray(facts?.suggestions)
+    ? facts.suggestions.filter((name): name is string => typeof name === "string").slice(0, 5)
+    : [];
+  if (!names.length) return IDENTITY_UNAVAILABLE;
+  // App names are text from the computer's own app list; quoted so they read as data.
+  return `${IDENTITY_UNAVAILABLE}\n这台电脑上名字相近的应用（选一个原样填写；都不对就请用户说明是哪个应用）/ Installed apps with similar names (use one exactly as written; if none fits, ask the user which app they mean): ${names.map((name) => JSON.stringify(name)).join(", ")}`;
+}
 const INSTALLED_TTL_MS = 5 * 60_000;
+// Windows enumerates its installed apps slowly the first time after start-up (over 30 s seen);
+// the host shares that one enumeration, so waiting for it beats refusing with "unknown app".
+const IDENTITY_LIST_WAIT_MS = 45_000;
+const NAME_LOOKUP_WAIT_MS = 15_000;
 /**
  * The overlay's / indicator's 停止 takes computer control away; the task itself goes on (owner
  * 2026-11-14), so the model is told what happened and what it can still do.
@@ -132,6 +157,7 @@ export class ComputerGrantService implements ComputerGrantGate {
   providerName: (botId: string) => string | null = () => null;
   readonly runs: ComputerRuns;
   private readonly cards = new Map<string, PendingCard>();
+  private readonly resolving = new Set<string>();
   private installed?: { at: number; apps: Promise<ComputerApp[]> };
   private blocklistMirrored = false;
   private blocklistSync: Promise<void> = Promise.resolve();
@@ -162,9 +188,13 @@ export class ComputerGrantService implements ComputerGrantGate {
 
   foreground(
     context: ComputerRunContext,
-    step: { app: string; description: string },
+    step: {
+      app: string;
+      description: string;
+      visibilityReason?: NonNullable<ComputerState["foreground"]>["visibilityReason"];
+    },
     signal: AbortSignal,
-  ): Promise<"allow" | "skip"> {
+  ): Promise<"allow" | "skip" | "timeout"> {
     const run = this.runs.map.get(context.runId);
     const grant = this.runs.valid(run);
     // A blocklist edit after the grant wins over it.
@@ -232,7 +262,8 @@ export class ComputerGrantService implements ComputerGrantGate {
             tool: call.tool,
           }),
         );
-        return deny(IDENTITY_UNAVAILABLE);
+        // The code lets the records page name the reason instead of 「未记录原因」.
+        return deny(identityUnavailable(error.data), "computer_app_identity_unavailable");
       }
       throw error;
     }
@@ -243,19 +274,21 @@ export class ComputerGrantService implements ComputerGrantGate {
     context.permissionGroupId = groupId;
     const restriction = this.local.connectionRestriction(context, call.tool, ids);
     if (restriction) return deny(restriction);
-    const always = groupId
-      ? [
-          ...new Set(
-            this.local
-              .grants(context.botId, context)
-              .flatMap((grant) =>
-                grant.category === "computer" && grant.scope.kind === "apps"
-                  ? grant.scope.apps
-                  : [],
-              ),
-          ),
-        ].map((id) => ({ id, name: id }))
-      : (new BotComputerAlwaysRepo(this.local.deps.db).get(context.botId)?.apps ?? []);
+    const always = context.externalRequest
+      ? []
+      : groupId
+        ? [
+            ...new Set(
+              this.local
+                .grants(context.botId, context)
+                .flatMap((grant) =>
+                  grant.category === "computer" && grant.scope.kind === "apps"
+                    ? grant.scope.apps
+                    : [],
+                ),
+            ),
+          ].map((id) => ({ id, name: id }))
+        : (new BotComputerAlwaysRepo(this.local.deps.db).get(context.botId)?.apps ?? []);
     const result = await evaluateComputerCall(
       this.local,
       context,
@@ -339,15 +372,35 @@ export class ComputerGrantService implements ComputerGrantGate {
       raw,
       byName,
       [...this.grantedApps(context.runId)],
-      () => this.installedApps(AbortSignal.any([signal, AbortSignal.timeout(15_000)]), context),
+      () =>
+        this.installedApps(
+          AbortSignal.any([signal, AbortSignal.timeout(IDENTITY_LIST_WAIT_MS)]),
+          context,
+        ),
       async (name) => {
-        const result = await host.call(
-          "host.computer.resolveAppName",
-          { name },
-          AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-        );
-        signal.throwIfAborted();
-        return result.id ?? undefined;
+        try {
+          const result = await host.call(
+            "host.computer.resolveAppName",
+            { name },
+            AbortSignal.any([signal, AbortSignal.timeout(NAME_LOOKUP_WAIT_MS)]),
+          );
+          signal.throwIfAborted();
+          return result.id ?? undefined;
+        } catch (error) {
+          signal.throwIfAborted();
+          // A lookup that timed out or failed proves no identity; the caller refuses the name with
+          // a plain reason (and close names) instead of failing the whole permission check.
+          this.local.deps.logger.warn(
+            JSON.stringify({
+              module: "computer-grants",
+              event: "app_name_lookup_failed",
+              error: error instanceof Error ? error.name : typeof error,
+              botId: context.botId,
+              runId: context.runId,
+            }),
+          );
+          return undefined;
+        }
       },
       true,
     );
@@ -427,7 +480,24 @@ export class ComputerGrantService implements ComputerGrantGate {
   async resolve(
     params: ComputerGrantResolve,
     by: "user" | "yolo" = "user",
+    signal = this.local.shutdown.signal,
   ): Promise<{ ok: true; grant: ComputerGrant | null }> {
+    const id = params.approvalId;
+    if (this.resolving.has(id)) throw new RpcError(-32602, "approval_changed");
+    this.resolving.add(id);
+    try {
+      return await this.resolveCard(params, by, signal);
+    } finally {
+      this.resolving.delete(id);
+    }
+  }
+
+  private async resolveCard(
+    params: ComputerGrantResolve,
+    by: "user" | "yolo",
+    signal: AbortSignal,
+  ): Promise<{ ok: true; grant: ComputerGrant | null }> {
+    signal.throwIfAborted();
     this.local.approvals.pauseExpiredChat(params.approvalId);
     const card = this.cards.get(params.approvalId);
     const pauses = new ApprovalPausesRepo(this.local.deps.db);
@@ -440,6 +510,7 @@ export class ComputerGrantService implements ComputerGrantGate {
       if (params.decision === "allow") {
         if (
           params.always ||
+          params.preauthorize ||
           params.apps.some(
             (id) => !stored.computer?.apps.some((app) => sameAppId(app.id, id) && !app.blocked),
           )
@@ -459,9 +530,12 @@ export class ComputerGrantService implements ComputerGrantGate {
       await this.local.approvals.resolve(params.approvalId, "deny", false, false, by);
       return { ok: true, grant: null };
     }
-    const installed = await this.installedApps(AbortSignal.timeout(15_000));
+    const installed = await this.installedApps(
+      AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    );
+    signal.throwIfAborted();
     this.local.approvals.pauseExpiredChat(params.approvalId);
-    if (pauses.get(params.approvalId)) return this.resolve(params, by);
+    if (pauses.get(params.approvalId)) return this.resolveCard(params, by, signal);
     card.chosen = chooseOnCard(
       this.local,
       card,
@@ -478,7 +552,7 @@ export class ComputerGrantService implements ComputerGrantGate {
         pauses.get(params.approvalId) &&
         new ApprovalsRepo(this.local.deps.db).get(params.approvalId)?.status === "pending"
       )
-        return this.resolve(params, by);
+        return this.resolveCard(params, by, signal);
       throw error;
     }
     return { ok: true, grant: card.row ?? null };
@@ -566,6 +640,7 @@ export class ComputerGrantService implements ComputerGrantGate {
     const run = this.runs.map.get(runId);
     if (!run || this.stoppedRuns.has(runId)) return;
     this.stoppedRuns.add(runId);
+    this.runs.markStopped(runId);
     this.local.approvals.audit.append({
       botId: run.botId,
       runId,
@@ -764,6 +839,12 @@ export class ComputerGrantService implements ComputerGrantGate {
     });
     const card = newCard(context, offered, current);
     const ids = apps.map((app) => app.id);
+    const canPreauthorizeApps =
+      !!context.routineRunId &&
+      context.routineSource === "routine" &&
+      !coordinates &&
+      ids.length > 0;
+    let requestedApproval: Approval | undefined;
     let status: Awaited<ReturnType<ComputerContext["approvals"]["request"]>>;
     try {
       status = await this.local.approvals.request(
@@ -789,6 +870,7 @@ export class ComputerGrantService implements ComputerGrantGate {
         () => commitCard(this.local, card),
         {
           requested: (approval) => {
+            requestedApproval = approval;
             card.approvalId = approval.id;
             this.cards.set(approval.id, card);
           },
@@ -806,20 +888,82 @@ export class ComputerGrantService implements ComputerGrantGate {
             card.approvalId = choice.approvalId;
           },
         },
-        undefined,
+        context.routineRunId
+          ? {
+              available: canPreauthorizeApps,
+              ...(canPreauthorizeApps
+                ? {
+                    scope: {
+                      category: "computer" as const,
+                      scope: { kind: "apps" as const, apps: ids },
+                    },
+                  }
+                : { nonRememberableReason: "unrestricted_computer" as const }),
+              allow: () => {},
+            }
+          : undefined,
         { computer: payload, title: (language) => cardTitle(this.local, context.botId, language) },
       );
     } finally {
       if (card.approvalId) this.cards.delete(card.approvalId);
     }
-    if (status !== "allowed" || !card.row || !card.chosen)
+    if (context.routineRunId && coordinates && requestedApproval) {
+      this.local.recordNonRememberable?.(context, {
+        category: "computer",
+        reason: "unrestricted_computer",
+        summary: {
+          zh: requestedApproval.localized?.zh.title ?? requestedApproval.title,
+          en: requestedApproval.localized?.en.title ?? requestedApproval.title,
+        },
+      });
+    }
+    if (status !== "allowed" || !card.row || !card.chosen) {
+      if (
+        context.routineRunId &&
+        requestedApproval &&
+        (status === "expired" || status === "auto_denied")
+      ) {
+        const appNames = apps.map((app) => app.name).join(", ");
+        this.local.recordBlockedStep?.(context, {
+          approvalId: requestedApproval.id,
+          toolCallId: call.id,
+          tool: call.tool,
+          category: "computer",
+          title: {
+            zh: requestedApproval.localized?.zh.title ?? requestedApproval.title,
+            en: requestedApproval.localized?.en.title ?? requestedApproval.title,
+          },
+          summary: {
+            zh: appNames ? `操作应用：${appNames}` : requestedApproval.title,
+            en: appNames ? `Operate app(s): ${appNames}` : requestedApproval.title,
+          },
+          operationHash: createHash("sha256")
+            .update(JSON.stringify(["computer-step-v1", call.tool, ids, coordinates]))
+            .digest("hex"),
+          canPreauthorize: canPreauthorizeApps,
+          preauthorizeScope: canPreauthorizeApps
+            ? { category: "computer", scope: { kind: "apps", apps: ids } }
+            : null,
+          nonPreauthorizableReason: canPreauthorizeApps ? null : "unrestricted_computer",
+          blockedAt: new Date().toISOString(),
+        });
+      }
       return deny(
         status === "cancelled"
           ? "已停止 / Stopped"
           : status === "expired" || status === "auto_denied"
-            ? "用户未响应，请换办法，不要重复请求 / The user did not respond; use another approach rather than repeating the request"
+            ? context.routineRunId
+              ? "这一步操作电脑因审批超时暂未执行（已记入运行记录，用户稍后可允许并补跑这一步）。请跳过这一步，继续其余互不依赖的工作。 / This computer step was skipped because approval timed out (recorded so the user can allow and rerun it later). Skip only this step and continue remaining independent work."
+              : "用户未响应，请换办法，不要重复请求 / The user did not respond; use another approach rather than repeating the request"
             : "用户拒绝，请换办法，不要重复请求 / The user denied permission; use another approach rather than repeating the request",
       );
+    }
+    if (context.routineRunId && !card.chosen.allowCoordinates)
+      this.local.recordAllowed?.(
+        context,
+        card.chosen.apps.map((app) => app.id),
+      );
+    if (card.chosen.preauthorize) this.local.deps.peer.emit("routines.changed", {});
     const grant = await this.install(run, card.row, card.token, card.chosen.apps, signal);
     if (!context.runWorkplace?.boundary.location?.target.startsWith("runner:"))
       this.prepareAutomation(grant.apps.map((app) => app.id));

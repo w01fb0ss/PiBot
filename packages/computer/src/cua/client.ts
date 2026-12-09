@@ -10,6 +10,7 @@ import {
   ComputerError,
   DEFAULT_CALL_TIMEOUT_MS,
   deliveryUnknown,
+  notDelivered,
   scrubDriverText,
 } from "../core/errors.ts";
 import type { InputInjection } from "../core/types.ts";
@@ -69,6 +70,25 @@ const INPUT_TOOLS: ReadonlySet<string> = new Set([
   "set_value",
   "invoke_menu",
 ]);
+
+/**
+ * Cua's own target check refuses input into a minimized window before sending anything ("refused
+ * (window_minimized): The window is minimized, so input would miss"). Read as "may have been
+ * delivered", that refusal both told the model the step might have gone through and kept the
+ * bring-to-front recovery (which only follows a refusal that is safe to retry) from starting.
+ */
+function refusedBeforeSending(error: ComputerError) {
+  return (
+    (error.code === "window_not_found" && error.detail === "window_minimized") ||
+    // Cua's "this input has no background route" (a key combination into a classic Windows
+    // window) is likewise a refusal, not a half-sent input; reading it as "may have gone through"
+    // appended that warning to a step that never reached the app.
+    (error.code === "needs_foreground" && error.detail === "background_unsupported")
+  );
+}
+
+/** The app list can take far longer than one action when Windows enumerates it for the first time. */
+const LIST_APPS_TIMEOUT_MS = 60_000;
 
 export type CuaArgs = Record<string, unknown>;
 
@@ -142,7 +162,9 @@ export function createCuaClient(
       // injected part of the input. Only a refusal raised before the call (which carries its
       // own disposition) may say nothing was delivered; the rest must be checked on screen.
       if (input && !mapped.disposition)
-        throw deliveryUnknown(mapped.code, mapped.detail, mapped.diagnostic);
+        throw refusedBeforeSending(mapped)
+          ? notDelivered(mapped.code, mapped.detail, mapped.diagnostic)
+          : deliveryUnknown(mapped.code, mapped.detail, mapped.diagnostic);
       throw mapped;
     });
   };
@@ -150,8 +172,19 @@ export function createCuaClient(
     get retired() {
       return lifetime.retired;
     },
-    listApps: (signal) =>
-      call("list_apps", signal, () => driver.listApps(cua.ListAppsInput.new({}))),
+    listApps: (signal) => {
+      allow("list_apps");
+      return lifetime
+        .read(
+          "cua.list_apps",
+          signal,
+          () => driver.listApps(cua.ListAppsInput.new({})),
+          Math.max(timeoutMs, LIST_APPS_TIMEOUT_MS),
+        )
+        .catch((error: unknown) => {
+          throw error instanceof ComputerError ? error : fromThrown(error);
+        });
+    },
     listWindows: (input, signal) =>
       call("list_windows", signal, () => driver.listWindows(cua.ListWindowsInput.new(input))),
     windowState: (input, signal) =>
@@ -222,8 +255,10 @@ export function createCuaClient(
         );
         // An explicit Refused effect proves the driver did not act. A bare error result on an
         // input tool does not: the input may have been partly injected before it failed.
-        if (result.isError && !refused && input)
+        if (result.isError && !refused && input && !refusedBeforeSending(error))
           throw deliveryUnknown(error.code, error.detail, error.diagnostic);
+        if (refusedBeforeSending(error))
+          throw notDelivered(error.code, error.detail, error.diagnostic);
         throw error;
       }
       if (

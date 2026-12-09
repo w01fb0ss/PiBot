@@ -57,6 +57,7 @@ export function registerChatRpc(ctx: StartupContext) {
       attachments,
       attachmentIds,
       workplace,
+      draftOptions,
       mentions,
       imageGeneration,
     } = params;
@@ -66,7 +67,7 @@ export function registerChatRpc(ctx: StartupContext) {
     } as const;
     const help = source === "acp" ? undefined : slashHelpRequest(text);
     if (help) {
-      const reply = ctx.chat.sendSlashHelp(params, help, display, signal);
+      const reply = await ctx.chat.sendSlashHelp(params, help, display, signal);
       if (reply) return reply;
     }
     if (groupId)
@@ -98,6 +99,8 @@ export function registerChatRpc(ctx: StartupContext) {
       replyToMessageId,
       display,
       imageGeneration,
+      undefined,
+      draftOptions,
     );
   });
   ctx.handle("chat.abort", async ({ runId }) => {

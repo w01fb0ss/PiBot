@@ -145,7 +145,7 @@ export class ReadMessagesRepo {
       UNION SELECT message_id,attachment_id FROM message_attachment_links WHERE message_id IN (${slots})
     ) SELECT r.message_id,a.id,a.kind,a.name,
       CASE WHEN length(CAST(a.mime_type AS BLOB))>512 THEN 'application/octet-stream' ELSE a.mime_type END AS mimeType,a.size,a.width,a.height,
-      a.truncated,a.sent_percent AS sentPercent FROM refs r JOIN messages target ON target.id=r.message_id
+      a.truncated,a.sent_percent AS sentPercent,a.extraction_warning AS extractionWarning FROM refs r JOIN messages target ON target.id=r.message_id
       JOIN conversations tc ON tc.id=target.conversation_id JOIN attachments a ON a.id=r.attachment_id
       JOIN messages source ON source.id=a.message_id JOIN conversations sc ON sc.id=source.conversation_id
       WHERE target.conversation_id=? AND target.import_id IS NULL AND (source.id=target.id OR (tc.group_id IS NOT NULL
@@ -171,6 +171,7 @@ export class ReadMessagesRepo {
           ...(row.width == null ? {} : { width: row.width }),
           ...(row.height == null ? {} : { height: row.height }),
           truncated: row.truncated === 1,
+          ...(row.extractionWarning == null ? {} : { extractionWarning: row.extractionWarning }),
           ...(row.sentPercent == null ? {} : { sentPercent: row.sentPercent }),
         }),
       );

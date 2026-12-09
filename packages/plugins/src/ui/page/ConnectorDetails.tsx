@@ -31,6 +31,7 @@ import { ConnectorPanel } from "./ConnectorPanel.tsx";
 import { ConnectorRecentUse } from "./ConnectorRecentUse.tsx";
 import { ConnectorRecovery } from "./ConnectorRecovery.tsx";
 import { ConnectorStartFailureView } from "./ConnectorSandbox.tsx";
+import { ConnectorSignIn } from "./ConnectorSignIn.tsx";
 import {
   connectionFailureCode,
   connectorSwitchChecked,
@@ -77,6 +78,7 @@ export function ConnectorDetails({
   id,
   initialSection,
   requestedTarget,
+  autoSignIn = false,
   apps,
   snapshot,
   operations,
@@ -89,6 +91,8 @@ export function ConnectorDetails({
   id: string;
   initialSection?: "access" | "advanced";
   requestedTarget?: { kind: "bot" | "group"; id: string };
+  /** Auto-start plugin sign-in right after connecting from AppSetup. */
+  autoSignIn?: boolean;
   apps?: BuiltinApp[];
   snapshot: number;
   operations: Operations;
@@ -414,28 +418,45 @@ export function ConnectorDetails({
         ? access.bots.length + access.groups.length
         : undefined;
   const healthy = connector?.status === "ready" || connector?.status === "idle";
+  const pluginSignIn = detail.value?.auth === "plugin" ? detail.value.signIn : undefined;
+  const alwaysOutside =
+    diagnostics.value?.outsideSandbox === "always" || app?.outsideSandbox === "always";
+  const outsideNoticeText =
+    detail.value?.outsideSandboxNotice?.[language] ??
+    app?.outsideSandboxNotice?.[language] ??
+    t("connectors.outsideSandbox.alwaysFallback", { name });
   const statusChip = connector && (
     <Chip
       className={drawerStyles.statusChip}
       tone={
-        healthy
+        connector.signInStatus === "signed_in"
           ? "ok"
-          : connectionFailed
+          : connector.signInStatus === "reauth_required"
             ? "warn"
-            : connector.status === "disabled"
+            : connector.signInStatus === "signed_out"
               ? "neutral"
-              : "blue"
+              : healthy
+                ? "ok"
+                : connectionFailed
+                  ? "warn"
+                  : connector.status === "disabled"
+                    ? "neutral"
+                    : "blue"
       }
     >
-      {healthy && <Icon name="check" size={11} strokeWidth={3} />}
+      {(connector.signInStatus === "signed_in" || (!connector.signInStatus && healthy)) && (
+        <Icon name="check" size={11} strokeWidth={3} />
+      )}
       {t(
-        healthy
-          ? "connections.drawer.status.ok"
-          : connectionFailed
-            ? "connections.drawer.status.attention"
-            : connector.status === "disabled"
-              ? "connections.drawer.status.off"
-              : `connectors.status.${connector.status}`,
+        connector.signInStatus
+          ? `connectors.signIn.status.${connector.signInStatus}`
+          : healthy
+            ? "connections.drawer.status.ok"
+            : connectionFailed
+              ? "connections.drawer.status.attention"
+              : connector.status === "disabled"
+                ? "connections.drawer.status.off"
+                : `connectors.status.${connector.status}`,
       )}
     </Chip>
   );
@@ -499,12 +520,40 @@ export function ConnectorDetails({
               status={statusChip}
               note={heroNote}
               chips={
-                runsOutsideSandbox(connector, hostPlatform()) ? (
+                alwaysOutside || runsOutsideSandbox(connector, hostPlatform()) ? (
                   <Chip tone="warn">{t("connectors.outsideSandbox.badge")}</Chip>
                 ) : undefined
               }
               actions={heroActions}
             />
+            {alwaysOutside && (
+              <div className={`${styles.warn} ${styles.stack}`} role="note">
+                <p>{outsideNoticeText}</p>
+                {!!app?.networkDomains?.length && (
+                  <p className={styles.note}>
+                    {t("connectors.outsideSandbox.endpoints", {
+                      domains: app.networkDomains.join("、"),
+                    })}
+                  </p>
+                )}
+              </div>
+            )}
+            {pluginSignIn && connector.enabled && (
+              <ConnectorSignIn
+                connectorId={connector.id}
+                name={name}
+                signIn={pluginSignIn}
+                autoStart={autoSignIn}
+                disabled={blocked}
+                // "signed_out" is also the fallback for a connection still starting or failing;
+                // only a recorded sign-in answer is shown before the live check.
+                {...(connector.signInStatus === "signed_in" ||
+                (connector.signInStatus && connector.status === "needs_auth")
+                  ? { known: connector.signInStatus }
+                  : {})}
+                changed={refresh}
+              />
+            )}
             {confirmDisconnect && (
               <SettingsSection title={t("connectors.disconnect")}>
                 <SettingsLine dot="warn" role="alert">
@@ -533,6 +582,7 @@ export function ConnectorDetails({
             {(["needs_setup", "needs_auth", "error"] as Connector["status"][]).includes(
               connector.status,
             ) &&
+              !(pluginSignIn && connector.status === "needs_auth") &&
               !(diagnostics.value?.needsReconfirm && !diagnostics.value.lastFailure) &&
               (diagnostics.value?.lastFailure ? (
                 <ConnectorStartFailureView failure={diagnostics.value.lastFailure}>
@@ -591,7 +641,7 @@ export function ConnectorDetails({
                 {t("connectors.recovery.downloading")}
               </p>
             )}
-            {hostPlatform() === "win32" && connector.kind === "mcp_stdio" && (
+            {hostPlatform() === "win32" && connector.kind === "mcp_stdio" && !alwaysOutside && (
               <p className={styles.warn}>{t("connectors.windowsWarning")}</p>
             )}
             {(connector.status === "needs_auth" ||

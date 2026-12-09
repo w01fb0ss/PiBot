@@ -1,6 +1,7 @@
 import {
   type AttachmentInput,
   type ChatAdditionMode,
+  type DraftTopicOptions,
   type ExecutionMode,
   type Message,
   RpcError,
@@ -10,6 +11,20 @@ import {
 import { activeRun } from "./selectors.ts";
 import type { ChatSession } from "./session.ts";
 
+function compactDraftOptions(options?: DraftTopicOptions): DraftTopicOptions | undefined {
+  if (!options) return undefined;
+  const modelOverride = options.modelOverride;
+  const yolo = options.yolo === true ? true : undefined;
+  const windowsYoloAcknowledged =
+    yolo && options.windowsYoloAcknowledged === true ? true : undefined;
+  if (!modelOverride && !yolo) return undefined;
+  return {
+    ...(modelOverride ? { modelOverride } : {}),
+    ...(yolo ? { yolo } : {}),
+    ...(windowsYoloAcknowledged ? { windowsYoloAcknowledged } : {}),
+  };
+}
+
 export async function send(
   this: ChatSession,
   text: string,
@@ -18,6 +33,7 @@ export async function send(
   mode?: ChatAdditionMode | "queue",
   initialMode?: ExecutionMode,
   replyToMessageId?: string,
+  draftOptions?: DraftTopicOptions,
 ): Promise<boolean> {
   const bot = this.state.bot;
   if (
@@ -62,9 +78,12 @@ export async function send(
   this.historyVersion++;
   this.patch({ pending: true, requestError: undefined, retryText: undefined, stopError: false });
   try {
+    const isNewDraft = !!this.target.draftId && !this.state.conversationId;
+    const normalizedDraftOptions = isNewDraft ? compactDraftOptions(draftOptions) : undefined;
     const result = await this.peer.call("chat.send", {
       ...this.route(),
-      ...(this.target.draftId && !this.state.conversationId && initialMode ? { initialMode } : {}),
+      ...(isNewDraft && initialMode ? { initialMode } : {}),
+      ...(normalizedDraftOptions ? { draftOptions: normalizedDraftOptions } : {}),
       text,
       ...(replyToMessageId ? { replyToMessageId } : {}),
       ...(attachments.length ? { attachments } : {}),
@@ -128,11 +147,23 @@ export async function send(
               ? "no_model"
               : undefined
         : undefined;
+    const modelOverrideError =
+      error instanceof RpcError
+        ? error.message === "model_override_unavailable"
+          ? "no_model"
+          : error.message === "model_override_image_input_required"
+            ? "image_unsupported"
+            : undefined
+        : undefined;
     this.patch({
       requestError:
         (error instanceof RpcError && error.message === "message_quote_unavailable"
           ? "quote_unavailable"
           : undefined) ??
+        (error instanceof RpcError && error.message === "attachment_context_full"
+          ? "attachment_context_full"
+          : undefined) ??
+        modelOverrideError ??
         imageError ??
         (code === RpcErrorCodes.noModel
           ? "no_model"
@@ -159,7 +190,8 @@ export async function send(
     )
       this.patch({ historyError: true });
     else await this.refreshHistory(false, true);
-    if (code === RpcErrorCodes.noModel) await this.refreshMetadata();
+    if (code === RpcErrorCodes.noModel || modelOverrideError === "no_model")
+      await this.refreshMetadata();
     const ended = this.earlyEvents.some(
       (event) => event.kind !== "delta" && event.kind !== "attachments",
     );

@@ -54,6 +54,12 @@ async function verifyOpenedDirectory(path: string, handle: FileHandle) {
   await verifyOpenedReadPath(path, handle);
 }
 
+/**
+ * Files the system keeps in folders for itself. Listed, they were counted and named as the person's
+ * own ("29 files on your Desktop" for 27; a routine's newest files led with .DS_Store).
+ */
+const SYSTEM_BOOKKEEPING = new Set([".ds_store", ".localized", "thumbs.db", "desktop.ini"]);
+
 export async function listDir(options: FileContext & { path: string; depth?: number }) {
   const signal = fileSignal(options.signal);
   await verifyWorkspace(options.rootIdentities, signal);
@@ -83,6 +89,7 @@ export async function listDir(options: FileContext & { path: string; depth?: num
           truncated = true;
           break;
         }
+        if (SYSTEM_BOOKKEEPING.has(entry.name.toLowerCase())) continue;
         const full = join(path, entry.name);
         const child = handle ? join(lookup, entry.name) : full;
         const stat = await lstat(child);

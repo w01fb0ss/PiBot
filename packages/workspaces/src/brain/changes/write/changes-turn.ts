@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { statSync } from "node:fs";
 import { lstat, mkdir, open, readdir, readlink, realpath, rm, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -131,6 +132,10 @@ export function turnIgnored(path: string) {
     // acceptance 2026-11-20: twelve files a command wrote into .pibot/out were never seen).
     (path.startsWith(".pibot/") && path !== ".pibot/out" && !path.startsWith(".pibot/out/")) ||
     path.split("/").includes("node_modules") ||
+    // npm's own cache and logs: an agent's MCP servers start through npx with only the
+    // variables the agent passes on, so npm writes .cache/npm/_logs into the Bot home and every
+    // turn showed "changed 2 files" (Mac acceptance 2026-12-06).
+    /(?:^|\/)\.cache\/npm(?:\/|$)/.test(path) ||
     /(?:^|\/)\.pibot-[0-9a-f-]{36}\.tmp$/.test(path) ||
     // Windows acceptance: every PowerShell run rewrites its own startup cache in the Bot home,
     // which then showed up as "changed 1 file" after each approved command.
@@ -138,6 +143,65 @@ export function turnIgnored(path: string) {
       path,
     )
   );
+}
+
+/**
+ * A watch's paths, asked again: a path seen before its folder became a nested repository (its
+ * `.git` is written while the checkout's files already arrive) is left out now.
+ */
+function unignored(watch: Watch) {
+  return watch.ignore ? [...watch.paths].filter((path) => !watch.ignore?.(path)) : [...watch.paths];
+}
+
+/** How long "this folder has no `.git`" is believed: a checkout being created gets one soon. */
+const NO_REPOSITORY_MS = 1_500;
+const MAX_REMEMBERED_FOLDERS = 20_000;
+/** Clock and file-system timestamps differ slightly; a `.git` this close to the start is new. */
+const BIRTH_SLACK_MS = 2_000;
+
+/**
+ * Another repository checked out inside a watched folder while the run goes: a subfolder whose own
+ * `.git` (a file for Git worktrees and submodules, a folder for clones) appeared during the run,
+ * such as `.claude/worktrees/<name>` another program creates. Its files are that checkout's, not
+ * this turn's changes (owner screenshot 2026-12-05: a worktree checkout made a turn "change 500
+ * files"). Repositories that already existed stay watched: a work folder is often a parent of
+ * several projects, each its own repository, and their edits are the turn's changes. The watched
+ * folder's own `.git` is `turnIgnored`. A folder's answer is kept once its `.git` is seen; "no
+ * `.git`" is re-checked after a moment, because a checkout writes it while files already arrive.
+ * Without a birth time (some Linux file systems) nothing is left out. Synchronous because the
+ * watch and the listing ask synchronously; folders are cached, so each costs one stat at a time.
+ */
+function newNestedRepositories(root: string, since: number) {
+  const known = new Map<string, boolean>();
+  const absentUntil = new Map<string, number>();
+  return (path: string) => {
+    const parts = path.split("/");
+    for (let end = 1; end <= parts.length; end++) {
+      const folder = parts.slice(0, end).join("/");
+      const answer = known.get(folder);
+      if (answer !== undefined) {
+        if (answer) return true;
+        continue;
+      }
+      if ((absentUntil.get(folder) ?? 0) > Date.now()) continue;
+      let born: number | undefined;
+      try {
+        born = statSync(join(root, ...parts.slice(0, end), ".git")).birthtimeMs;
+      } catch {
+        // No `.git` here (yet): asked again after NO_REPOSITORY_MS.
+      }
+      if (born !== undefined) {
+        if (known.size >= MAX_REMEMBERED_FOLDERS) known.clear();
+        const fresh = born > 0 && born >= since - BIRTH_SLACK_MS;
+        known.set(folder, fresh);
+        if (fresh) return true;
+        continue;
+      }
+      if (absentUntil.size >= MAX_REMEMBERED_FOLDERS) absentUntil.clear();
+      absentUntil.set(folder, Date.now() + NO_REPOSITORY_MS);
+    }
+    return false;
+  };
 }
 
 /**
@@ -400,8 +464,11 @@ export class RunChanges {
     const data = containsPath(root, this.deps.dataDir, this.deps.platform)
       ? relative(root, this.deps.dataDir).split(/[\\/]/).join("/")
       : undefined;
+    const nested = newNestedRepositories(root, Date.now());
     const ignore = (path: string) =>
-      turnIgnored(path) || (!!data && (path === data || path.startsWith(`${data}/`)));
+      turnIgnored(path) ||
+      (!!data && (path === data || path.startsWith(`${data}/`))) ||
+      nested(path);
     const paths = new Set<string>();
     let entry: Watch | undefined;
     try {
@@ -469,7 +536,7 @@ export class RunChanges {
     const paths = new Set(this.repo.paths(runId));
     for (const [root, watch] of this.active.get(runId)?.watches ?? []) {
       await addUnseenNewFiles(root, watch);
-      for (const { path } of await observedPaths(root, [...watch.paths], watch.presence))
+      for (const { path } of await observedPaths(root, unignored(watch), watch.presence))
         if (!(await sandboxNoise(root, path, this.deps.platform, watch.presence))) paths.add(path);
     }
     return [...paths];
@@ -516,7 +583,7 @@ export class RunChanges {
         for (const rel of watch.presence.files.keys())
           if (after.before(rel) === "absent") watch.paths.add(rel);
       } else await addUnseenNewFiles(root, watch);
-      for (const item of (await observedPaths(root, [...watch.paths], watch.presence)).slice(
+      for (const item of (await observedPaths(root, unignored(watch), watch.presence)).slice(
         0,
         COMMAND_PATHS,
       ))

@@ -441,6 +441,7 @@ export class TaskContinuations {
       conversationId: source.conversationId,
       text: this.local.deps.redactor.redact(resultPrompt(parent ? tree : items, !!parent)),
       automatic: true,
+      origin: { origin: "system" },
       parentRunId: task.rootRunId,
       afterRunId: parent?.afterRunId ?? task.rootRunId,
       budgetRootRunId: task.rootRunId,

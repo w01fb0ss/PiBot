@@ -82,7 +82,7 @@ try {
       break;
     }
     if (host.some((row) => /brain exited|brain restart limit/.test(row.message)) ||
-        brain.some((row) => row.message === "brain startup failed")) {
+        startupEvent(brain, "brain_startup_failed")) {
       failure = "brain_startup_failed";
       break;
     }

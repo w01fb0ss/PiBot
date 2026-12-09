@@ -3,6 +3,7 @@ import type { GroupExecutionPlan, HandoffSpec, WorkflowStep } from "@pibot/proto
 import type { HandoffRecord } from "@pibot/storage";
 import { handoffBrief } from "./group-handoff-text.ts";
 import { type ResumeSummary, resumeSummaryText } from "./group-step-resume-summary.ts";
+import { screenshotEvidenceCriterion, unverifiedAcceptance } from "./group-verdict-evidence.ts";
 import { groupWorkflowBriefPrompts } from "./prompts/group-workflow-brief.ts";
 
 export function stepHandoff(step: WorkflowStep, workflowRunId: string): HandoffSpec {
@@ -58,8 +59,14 @@ export function stepInstructions(
       `交付合同 / Delivery contract:\n${JSON.stringify({ deliverables: step.deliverables, acceptance: step.acceptance })}`,
       dependencyContext ? `依赖上下文 / Dependency context:\n${dependencyContext}` : "",
       failed.length ? deliveryCorrectionText(failed, plan.folder, language) : "",
+      previous && unverifiedAcceptance(previous)
+        ? "上轮没有本次复核的运行凭证，请实际运行检查并记录结果。 / The previous verdict had no recorded observation from its verifier run. Exercise the deliverable and record the result."
+        : "",
       step.acceptance.some((item) => item.check === "verdict")
         ? groupWorkflowBriefPrompts.verification
+        : "",
+      step.acceptance.some((item) => item.check === "verdict")
+        ? "结论须有本轮执行命令的真实退出码或程序记录的截图。调用 delivery_evidence({}) 可查这些凭证；多个结论项时，在报告给每项单独写一行 Evidence <验收项ID>: <凭证ID>。 / Support the verdict with a real check command exit code or an observed screenshot from this run. Read these with delivery_evidence({}). If the step has multiple verdict criteria, add a separate Evidence <criterion ID>: <evidence ID> line for each."
         : "",
       review ?? "",
       continued?.interruption === "wake"
@@ -71,6 +78,18 @@ export function stepInstructions(
             : "",
       continued?.lost ? groupWorkflowBriefPrompts.resumedLost : "",
       narrower ? groupWorkflowBriefPrompts.contextFull : "",
+      step.dependsOn.length && dependencyContext
+        ? "上游产物路径已列在依赖上下文中；按这些路径直接读取（独立工作区内相对于当前工作目录），不要仅列出群文件夹根目录，.pibot 是隐藏目录。 / Upstream output paths are listed in the dependency context; read those paths directly (relative to the current working directory in an isolated workspace). Do not look only at the group folder root: .pibot is hidden."
+        : "",
+      plan.source.kind === "dynamic"
+        ? "电脑操作截图由 Pi Bot 自动保存为本轮凭证，不在产物目录。通过 delivery_evidence({}) 查看截图凭证，不要搜索 Pi Bot 数据目录或自行复制其截图。 / Pi Bot stores computer-use screenshots as this run's evidence, not in the artifact folder. Use delivery_evidence({}) to find screenshot evidence; never search Pi Bot's data directory or copy its stored screenshots."
+        : "",
+      step.acceptance.some((item) => item.check === "exists" && screenshotEvidenceCriterion(item))
+        ? "只把用户要求的说明写入 Markdown 交付路径；程序会独立检查本轮确有截图凭证。 / Write the requested description at the Markdown delivery path; the program independently checks that this run recorded an available screenshot."
+        : "",
+      step.acceptance.some((item) => item.check === "verdict" && screenshotEvidenceCriterion(item))
+        ? "在 Markdown 说明文件中写结论：通过（或不通过），以及 Evidence <验收项ID>: <截图凭证ID>。 / In the Markdown description write Verdict: PASS (or FAIL) and Evidence <criterion ID>: <screenshot evidence ID>."
+        : "",
     ]
       .filter(Boolean)
       .join("\n\n"),

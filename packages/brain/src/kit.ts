@@ -43,7 +43,7 @@ export { siteOf } from "./conversations/chat/chat-notices.ts";
 export { ChatReplies } from "./conversations/chat/chat-replies.ts";
 export { abortable } from "./core/abort.ts";
 export { ApprovalChangedError } from "./core/approvals.ts";
-export { auditProviderName, auditText } from "./core/audit-fields.ts";
+export { auditProviderName, auditText, auditToolFields } from "./core/audit-fields.ts";
 export { auditAutoAllow } from "./core/auto-allow.ts";
 export type { RegisterRpc, RpcRequestContext } from "./core/business-rpc.ts";
 export type {
@@ -153,7 +153,11 @@ export {
   askForUnmappedAction,
   authorizeDelegatedAction,
   type DelegatedDecision,
-  delegatedOutsideWrites,
+  type DelegatedReach,
+  type DelegatedRerun,
+  delegatedCommandReach,
+  delegatedWriteOutside,
+  recordDelegatedSandboxBlock,
 } from "./runtime/external-agents/delegated-authorization.ts";
 export {
   type AgentReplayCapabilities,
@@ -172,13 +176,16 @@ export type { ImageDispatchModel, ImageRunHost, ImagesPort } from "./runtime/med
 export type { BinaryToolRun, ExtractedOffice, OfficePort } from "./runtime/media/office-port.ts";
 export type {
   GroupMemoryPort,
+  MemoryExecutionEvent,
   MemoryPort,
+  MemoryPromptParts,
   MemoryPromptRequest,
   MemoryRecallObservation,
   MemoryRecallRequest,
   PersonalMemoryPort,
 } from "./runtime/memory/port.ts";
 export { memoryProjectPath } from "./runtime/memory/project.ts";
+export { restrictRunMemory } from "./runtime/memory/run-privacy.ts";
 export {
   type DispatchRecoveryCard,
   dispatchModelProblem,
@@ -213,6 +220,7 @@ export {
   createProtectedReadPathCheck,
   createReadPathBoundary,
 } from "./runtime/tools/local-read-boundary.ts";
+export { predictRoutineCommandConsent } from "./runtime/tools/routine-consent-recheck.ts";
 export type {
   BuiltinMethodsPort,
   PluginSkillInput,
@@ -225,7 +233,12 @@ export type {
 export { blockedReason } from "./runtime/tools/tools.ts";
 export { RoutineClock } from "./runtime/unattended/clock.ts";
 export { connectorPreauthIssue } from "./runtime/unattended/connector-preauth.ts";
-export { preauthOperation, routineOperationHash } from "./runtime/unattended/operation.ts";
+export {
+  preauthOperation,
+  preauthOperations,
+  routineOperationHash,
+  routineOperationMatches,
+} from "./runtime/unattended/operation.ts";
 export {
   explicitWorkplace,
   routineSelectionFor,

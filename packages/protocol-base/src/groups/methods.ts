@@ -12,7 +12,7 @@ import { z } from "zod";
 import { MessageSchema } from "../chat/entities.ts";
 import { IdSchema } from "../core/ids.ts";
 import { PageSchema } from "../core/page.ts";
-import { GroupCycleSchema } from "../execution/runs.ts";
+import { GroupCycleSchema, RunStopCauseSchema } from "../execution/runs.ts";
 import {
   ExecutionCheckpointSchema,
   TaskPageSchema,
@@ -20,7 +20,7 @@ import {
 } from "../execution/tasks.ts";
 import { ModelOverrideSchema } from "../providers/providers.ts";
 import { GroupPlanCardSchema } from "./dynamic-plan.ts";
-import { GroupFolderSelectionSchema } from "./files.ts";
+import { GroupFolderSelectionSchema, GroupRelativePathSchema } from "./files.ts";
 import {
   DEFAULT_GROUP_AUTO_ROUNDS,
   GroupPatchSchema,
@@ -69,8 +69,15 @@ export const GroupMethods = {
     result: z.array(GroupSchema).max(200),
   },
   "groups.get": { params: groupId, result: GroupSchema },
+  "groups.starters.ensure": {
+    params: groupId,
+    result: z.strictObject({ status: z.enum(["ready", "generating", "skipped"]) }),
+  },
   "groups.folders.reveal": {
-    params: groupId.extend({ folderId: GroupFolderSelectionSchema.optional() }),
+    params: groupId.extend({
+      folderId: GroupFolderSelectionSchema.optional(),
+      path: GroupRelativePathSchema.optional(),
+    }),
     result: ok,
   },
   "groups.folders.used": {
@@ -113,6 +120,8 @@ export const GroupMethods = {
       origin: z.enum(["user", "coordinator"]).optional(),
       section: z.enum(["open", "closed"]).optional(),
       includeBackgroundStatus: z.literal(true).optional(),
+      // Older remote clients validate the reply shape strictly.
+      includeQueueStop: z.literal(true).optional(),
     }),
     result: z.array(GroupTaskSchema).max(200),
   },
@@ -167,6 +176,7 @@ export const GroupMethods = {
     params: groupId.extend({
       origin: z.enum(["user", "coordinator"]).optional(),
       messageIds: z.array(IdSchema).max(200).optional(),
+      includeQueueStop: z.literal(true).optional(),
     }),
     result: z.strictObject({
       openCount: z.number().int().nonnegative(),
@@ -188,6 +198,7 @@ export const GroupMethods = {
             runId: IdSchema,
             threadId: IdSchema.nullable(),
             status: z.enum(["queued", "running", "done", "error", "aborted"]),
+            queueStop: RunStopCauseSchema.shape.code.optional(),
           }),
         )
         .max(200),

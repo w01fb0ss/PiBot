@@ -49,6 +49,7 @@ export const TopicMethods = {
   },
   "topics.archive": { params: botId.extend({ topicId: IdSchema }), result: ok },
   "topics.restore": { params: botId.extend({ topicId: IdSchema }), result: ConversationSchema },
+  "topics.delete": { params: botId.extend({ topicId: IdSchema }), result: ok },
   "topics.create": { params: botId, result: ConversationSchema },
   "topics.switch": { params: botId.extend({ topicId: IdSchema }), result: ConversationSchema },
 } as const;

@@ -106,15 +106,27 @@ export function createBackgroundProcesses(deps: BackgroundDependencies) {
       return job.members;
     };
     if (platform === "win32") {
+      const fresh = async () => {
+        // Never pass stale PID identities to taskkill when a fresh read failed.
+        job.update(
+          job.tree.update(
+            await snapshot(env, platform, undefined, deps.snapshotReporter?.(job.id)),
+          ),
+        );
+        return job.members;
+      };
       try {
-        await windowsTree({ members: refresh }, env, AbortSignal.timeout(STOP_GRACE_MS * 2));
-        if (verified) return;
+        await windowsTree({ members: fresh }, env, AbortSignal.timeout(20_000));
+        return;
       } catch {
         // taskkill could not confirm; the final refresh below decides what is still running.
       }
-      await refresh();
-      if (!verified || job.members.length)
-        throw new BackgroundCleanupError(verified ? "unconfirmed" : "unverified");
+      try {
+        await fresh();
+      } catch {
+        throw new BackgroundCleanupError("unverified");
+      }
+      if (job.members.length) throw new BackgroundCleanupError("unconfirmed");
       return;
     }
     signalPid(-job.root, "SIGTERM");
@@ -149,7 +161,12 @@ export function createBackgroundProcesses(deps: BackgroundDependencies) {
     if (!wanted.size) return 0;
     const env = deps.env();
     const targets = async () => {
-      const rows = await snapshot(env, platform, snapshotTimeoutMs);
+      const rows = await snapshot(
+        env,
+        platform,
+        snapshotTimeoutMs,
+        deps.snapshotReporter?.("background-cleanup"),
+      );
       const matched = rows.filter((row) => wanted.has(`${row.pid}:${row.started}`));
       const groups = new Set(
         platform === "win32"
@@ -234,7 +251,12 @@ export function createBackgroundProcesses(deps: BackgroundDependencies) {
   async function treeRemains(records: readonly BackgroundProcessRecord[], timeoutMs: number) {
     const dated = records.filter((record) => record.spawnedAt !== undefined);
     if (platform !== "win32" || !dated.length) return 0;
-    const rows = await snapshot(deps.env(), platform, timeoutMs);
+    const rows = await snapshot(
+      deps.env(),
+      platform,
+      timeoutMs,
+      deps.snapshotReporter?.("background-cleanup"),
+    );
     const children = new Map<number, ProcessRow[]>();
     for (const row of rows) {
       const list = children.get(row.parent) ?? [];

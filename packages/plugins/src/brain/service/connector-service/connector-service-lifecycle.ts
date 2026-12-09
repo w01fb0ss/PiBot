@@ -64,6 +64,30 @@ export async function runStartStep(
         });
         this.applyBuiltinDefaults(connectorId, tools);
         this.subscribeToolChanges(connectorId, connection);
+        if (connection.pluginSignIn) {
+          const signInStatus = await connection
+            .pluginSignIn(
+              { action: "status" },
+              AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+            )
+            .catch(() => undefined);
+          if (signInStatus) {
+            if (signInStatus.state === "signed_in")
+              this.deps.connectors.setPluginSignInStatus(connectorId, "ready", null);
+            else if (signInStatus.state === "reauth_required")
+              this.deps.connectors.setPluginSignInStatus(
+                connectorId,
+                "needs_auth",
+                "reauth_required",
+              );
+            else if (signInStatus.state === "not_installed" || signInStatus.state === "signed_out")
+              this.deps.connectors.setPluginSignInStatus(
+                connectorId,
+                "needs_auth",
+                "sign_in_required",
+              );
+          }
+        }
       },
       controller.signal,
     );
@@ -331,6 +355,19 @@ export function recordStartFailureStep(
 export async function markNeedsAuthStep(this: ConnectorServiceOperations, connectorId: string) {
   const connector = this.deps.connectors.get(connectorId);
   if (!connector?.enabled) return;
+  const installation = this.deps.plugins.get(connector.pluginInstallationId);
+  const stored = this.deps.connectors.configuration(connectorId);
+  const effective = stored ? this.registry.effectiveServer(installation, stored) : undefined;
+  if (installation?.sourceKind === "builtin" && effective?.auth.kind === "plugin") {
+    const code =
+      connector.status === "ready" || connector.status === "idle"
+        ? "reauth_required"
+        : "sign_in_required";
+    this.deps.connectors.setPluginSignInStatus(connectorId, "needs_auth", code);
+    this.emitConnectorChanged(connectorId);
+    this.deps.onNeedsAuth?.(connectorId);
+    return;
+  }
   const operation = this.deps.operations.request(
     { id: connectorId, expectedRevision: connector.revision, kind: "restart" },
     this.deps.actorBotId,

@@ -4,6 +4,7 @@ import {
   type ComputerStep,
   ComputerStepActionSchema,
   ComputerStepPageSchema,
+  ComputerStepReasonSchema,
   ComputerStepSchema,
   IdSchema,
   type Page,
@@ -30,13 +31,19 @@ function json(value: unknown): unknown {
 function parseStep(row: Record<string, unknown>): ComputerStep {
   const { app, appName, screenshotPath, action, pageUrl, pageTitle, handoff, ...fields } = row;
   // Optional details: a row this build cannot read still shows with its plain `target`.
-  const parsedAction = ComputerStepActionSchema.safeParse(json(action)).data;
+  const raw = json(action);
+  // The existing optional action JSON column also holds the step reason; no schema migration.
+  const { reason: rawReason, ...rawAction } =
+    raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const reason = ComputerStepReasonSchema.safeParse(rawReason).data;
+  const parsedAction = ComputerStepActionSchema.safeParse(rawAction).data;
   const page = ComputerStepPageSchema.safeParse({ url: pageUrl, title: pageTitle }).data;
   return ComputerStepSchema.parse({
     ...fields,
     app: { id: app, name: appName },
     hasScreenshot: screenshotPath != null,
     ...(parsedAction ? { action: parsedAction } : {}),
+    ...(reason ? { reason } : {}),
     ...(page ? { page } : {}),
     ...(handoff == null ? {} : { handoff }),
   });
@@ -76,7 +83,7 @@ export class ComputerStepsRepo {
         step.result,
         screenshotPath,
         step.createdAt,
-        step.action ? JSON.stringify(step.action) : null,
+        step.action || step.reason ? JSON.stringify({ ...step.action, reason: step.reason }) : null,
         step.page?.url ?? null,
         step.page?.title ?? null,
         step.handoff ?? null,
@@ -90,7 +97,7 @@ export class ComputerStepsRepo {
    */
   finishHandoff(
     id: string,
-    change: Pick<ComputerStep, "handoff" | "result" | "stage" | "target" | "action"> & {
+    change: Pick<ComputerStep, "handoff" | "result" | "stage" | "target" | "action" | "reason"> & {
       screenshotPath: string | null;
     },
   ): ComputerStep | undefined {
@@ -114,7 +121,7 @@ export class ComputerStepsRepo {
         next.result,
         next.stage,
         next.target,
-        action ? JSON.stringify(action) : null,
+        next.action || next.reason ? JSON.stringify({ ...next.action, reason: next.reason }) : null,
         screenshotPath,
         next.id,
       );

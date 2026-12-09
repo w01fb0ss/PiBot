@@ -25,6 +25,8 @@ import { ZodError } from "zod";
 import type { LocalService } from "../local-service.ts";
 import { abortable } from "./abort.ts";
 import { auditText, auditToolFields } from "./audit-fields.ts";
+import { externalRequest } from "./external-request.ts";
+import { isolationView } from "./isolation-view.ts";
 import type { ToolRunContext } from "./local-types.ts";
 
 /**
@@ -33,6 +35,7 @@ import type { ToolRunContext } from "./local-types.ts";
  * Read at every decision, so turning it off returns to asking at the next one.
  */
 export function runYolo(local: LocalService, context: ToolRunContext): boolean {
+  if (externalRequest(local, context)) return false;
   if (context.executionTaskId) return local.taskAuthority.yolo(context);
   if (context.routineRunId || context.routineSource || !context.conversationId) return false;
   return new ConversationYoloRepo(local.deps.db).active(context.conversationId, context.groupId);
@@ -155,12 +158,32 @@ export class YoloService {
     return value;
   }
 
+  /**
+   * "Agree and run directly" on a Windows command card (desktop, or the phone after its own
+   * verification): the same device consent and audit kind the auto-approve dialog records, with
+   * the card it came from. Already given: nothing to write.
+   */
+  grantWindowsConsentFromCard(approvalId: string, actor: "user" | "phone") {
+    this.requireWindows();
+    const { db, peer } = this.local.deps;
+    const settings = new SettingsRepo(db);
+    if (settings.get().yoloUnisolatedCommands === true) return;
+    const value = transaction(db, () =>
+      this.writeWindowsConsent(settings, true, { actor, approvalId }),
+    );
+    peer.emit("settings.changed", value);
+  }
+
   private requireWindows() {
     if (this.local.deps.platform !== "win32")
       throw new RpcError(RpcErrorCodes.unsupported, "windows_yolo_unavailable");
   }
 
-  private writeWindowsConsent(settings: SettingsRepo, consented: boolean) {
+  private writeWindowsConsent(
+    settings: SettingsRepo,
+    consented: boolean,
+    from: { actor: "user" | "phone"; approvalId?: string } = { actor: "user" },
+  ) {
     const botId = new BotsRepo(this.local.deps.db).getMain()?.id;
     if (!botId) throw new RpcError(RpcErrorCodes.internal, "main_bot_unavailable");
     const audit = this.local.approvals.audit.append({
@@ -168,7 +191,8 @@ export class YoloService {
       kind: "yolo.changed",
       summary: consented ? "YOLO unisolated commands on" : "YOLO unisolated commands off",
       detail: {
-        actor: "user",
+        actor: from.actor,
+        ...(from.approvalId ? { approvalId: from.approvalId } : {}),
         reasonCode: consented ? "yolo_unisolated_commands_on" : "yolo_unisolated_commands_off",
       },
     });
@@ -295,7 +319,7 @@ export class YoloService {
     const signal = AbortSignal.any([this.local.shutdown.signal, AbortSignal.timeout(20_000)]);
     try {
       const target = this.local.targetFor(this.executionLocation(conversationId));
-      const isolation = await abortable(target.isolationStatus(signal), signal);
+      const isolation = isolationView(await abortable(target.isolationStatus(signal), signal));
       return isolation.reason === "windows_unisolated"
         ? {
             ...isolation,

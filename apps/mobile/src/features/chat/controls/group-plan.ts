@@ -1,6 +1,7 @@
 import type { GroupPlanCard, GroupPlanProgress, GroupTask } from "@pibot/protocol";
-import { visibleTaskText } from "@pibot/protocol-base";
+import { RpcError, RpcErrorCodes, visibleTaskText } from "@pibot/protocol-base";
 import type { MobileKey } from "../../../i18n/messages.ts";
+import { reportLinkEvent } from "../../../transport/diagnostics.ts";
 import type { Caller } from "./scope.ts";
 
 // The group chat's task progress: the same durable plan card and live program facts the desktop
@@ -27,14 +28,32 @@ export async function readGroupPlan(
   const paused = group.paused === true;
   const progress =
     current.card.status === "started"
-      ? await c.call(
-          "groups.plan.progress",
-          { groupId, workflowRunId: current.card.id },
-          signal,
-          15_000,
-        )
+      ? await readGroupPlanProgress(c, groupId, current.card.id, signal)
       : undefined;
   return { messageId: current.messageId, card: current.card, progress, paused };
+}
+async function readGroupPlanProgress(
+  c: Caller,
+  groupId: string,
+  workflowRunId: string,
+  signal?: AbortSignal,
+) {
+  const params = { groupId, workflowRunId };
+  try {
+    return await c.call(
+      "groups.plan.progress",
+      { ...params, includeCollaborationFacts: true },
+      signal,
+      15_000,
+    );
+  } catch (error) {
+    if (!(error instanceof RpcError) || error.code !== RpcErrorCodes.invalidParams) throw error;
+    // Earlier paired hosts reject unknown fields in the progress request. Keep their ordinary
+    // progress readable, but record the fallback; the section shows a retry when the computer
+    // negotiated evidence and the reply no longer carries collaboration facts.
+    reportLinkEvent("group_plan_collaboration_fallback");
+    return await c.call("groups.plan.progress", params, signal, 15_000);
+  }
 }
 /** Maintainers 2026-11-20: the sheet's pause / continue is the desktop's group pause (only `paused`). */
 export function setGroupPaused(c: Caller, groupId: string, paused: boolean, signal?: AbortSignal) {

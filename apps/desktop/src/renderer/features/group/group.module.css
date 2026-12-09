@@ -204,6 +204,11 @@
   color: var(--text2);
   background: var(--tert);
 }
+.taskStatus[data-queue-stop],
+.assignmentLine .assignmentQueueStop {
+  max-width: 50%;
+  white-space: normal;
+}
 .taskStatus[data-status="running"],
 .taskStatus[data-status="open"] {
   color: var(--ink-blue);
@@ -1355,7 +1360,7 @@ button.taskSource:focus-visible,
 }
 .stack > .field input:focus-visible,
 .stack > .field textarea:focus-visible {
-  border-color: color-mix(in srgb, var(--avatar-teal) 55%, transparent);
+  border-color: color-mix(in srgb, var(--chat-c, var(--avatar-teal)) 55%, transparent);
 }
 .panelAvatar {
   display: grid;
@@ -1432,7 +1437,7 @@ button.taskSource:focus-visible,
 }
 
 /* A member's overview is a centred card over a facts card;
-   adding a member is a soft card holding the picker and a teal 加入. */
+   adding a member is a soft card holding the picker and a 加入 in the group's colour. */
 .memberCard {
   display: flex;
   flex-direction: column;
@@ -1486,8 +1491,8 @@ button.taskSource:focus-visible,
 }
 .memberAdd > .memberJoin {
   flex: none;
-  background: color-mix(in srgb, var(--avatar-teal) 18%, transparent);
-  color: var(--ink-teal);
+  background: color-mix(in srgb, var(--chat-c, var(--avatar-teal)) 18%, transparent);
+  color: var(--chat-ink, var(--ink-teal));
   font-weight: 600;
 }
 .memberAdd > .memberJoin:disabled {
@@ -1518,7 +1523,7 @@ button.taskSource:focus-visible,
 .settingsInput:focus-visible,
 .announcementInput:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--avatar-teal) 55%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--chat-c, var(--avatar-teal)) 55%, transparent);
 }
 .announcementCard {
   display: flex;

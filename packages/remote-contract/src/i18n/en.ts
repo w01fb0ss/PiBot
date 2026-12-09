@@ -159,10 +159,10 @@ export const remoteEn = {
   "remote.removeAnywayConfirm.phone":
     "Relay credential revocation is incomplete. This stops revocation retries, retires the local room, and deletes local pairing credentials. Audit records are kept. The phone may still keep this pairing; unpair on the phone to clear it. Desktop trust is already revoked, so it can no longer connect to this computer. Remove anyway?",
   "audit.actor.phone": "Phone",
-  "settings.remote": "Devices",
+  "settings.remote": "Remote access",
   "remote.title": "Devices",
   "remote.lead":
-    "Chat, view tasks and handle approvals on a paired phone. This computer must be online.",
+    "Chat, follow tasks and approve on a paired phone; a runner is another computer your Bots work on. This computer must be online.",
   "remote.enabled": "Allow paired devices to connect",
   "remote.disclosure":
     "When enabled, Pi Bot can link paired devices over the internet. Your devices encrypt what they send so the connection service cannot read the contents.",

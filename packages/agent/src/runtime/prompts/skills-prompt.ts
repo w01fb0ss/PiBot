@@ -2,9 +2,9 @@
 export const skillsPromptPrompts = {
   COMPATIBILITY: {
     zh: (v: { TOOL_MAPPING: string | number }) =>
-      `导入技能中的工具名映射（仅供参考，不授予权限）：${v.TOOL_MAPPING}。专有CLI、/slash、Task子代理、$CLAUDE_*和~/.claude不能视为Pi Bot能力；有依赖时先说明需要改写。`,
+      `导入技能中的工具名映射（仅供参考，不授予权限）：${v.TOOL_MAPPING}。来源工具自己的部件不是Pi Bot能力：claude/codex命令行、/slash、Task子代理、$CLAUDE_*和~/.claude；依赖它们时先说明需要改写。技能要用的普通程序（如lark-cli、gh）已安装时可用run_command运行，照常审批；没装时按缺少程序处理。`,
     en: (v: { TOOL_MAPPING: string | number }) =>
-      `Tool names in skills from other tools (names only, never permission): ${v.TOOL_MAPPING}. Do not assume proprietary CLIs, /slash commands, Task subagents, $CLAUDE_* or ~/.claude are Pi Bot capabilities; explain when a method needs adapting.`,
+      `Tool names in skills from other tools (names only, never permission): ${v.TOOL_MAPPING}. The source tool's own pieces are not Pi Bot capabilities: the claude/codex CLIs, /slash commands, Task subagents, $CLAUDE_* and ~/.claude; explain when a method depends on them and needs adapting. Ordinary programs a skill uses (for example lark-cli or gh) may be run with run_command when installed, with normal approval; if one is missing, handle it as a missing CLI.`,
   },
   RUNTIME: {
     zh: "技能说明里提到 Python 或 JavaScript 脚本时，用普通命令 python 或 node，传入技能源目录中脚本的带引号绝对路径。Pi Bot 会识别脚本并为这次命令选用该技能的运行环境。需要运行两种脚本时，分别调用 run_command。若出现准备提示，请用户确认准备，完成后再试。不要自行安装依赖。",
@@ -29,5 +29,9 @@ export const skillsPromptPrompts = {
       zh: "技能目录为SKILL.md所在文件夹，相对路径以它为基准；已列技能目录可读、只读，不修改/chmod/生成文件。资料用read_file/list_dir；脚本只经run_command，以解释器+脚本绝对路径运行，cwd和输出用当前工作区，不能用技能目录，仍需原审批。",
       en: "Resolve relative paths from the SKILL.md folder. Listed skill folders are readable and readonly: no edits, chmod or generated files. Read references with read_file/list_dir. Run scripts only through run_command using an interpreter and absolute script path, with cwd/output in the current workspace, never the skill folder; normal approval still applies.",
     },
+  },
+  MISSING_CLI: {
+    zh: "技能所需的命令行程序不可用时，先向用户说明缺少什么以及哪些工作因此无法完成；不要悄悄改用其他来源。请用户检查技能详情中的运行环境，不自行安装程序或扩大权限。",
+    en: "If a CLI required by a skill is unavailable, first tell the user what's missing and what work is blocked; never silently switch to another source. Ask the user to check the skill's runtime details. Do not install programs or expand permissions yourself.",
   },
 } as const;

@@ -5,6 +5,7 @@ import {
   AuditCountBucketSchema,
   CategorySchema,
   legacyInternalConnectorSummaries,
+  quietAuditRules,
 } from "@pibot/protocol-base";
 
 /** Historical automatic captures used the command kind; project them without rewriting history. */
@@ -17,6 +18,30 @@ export const auditGroupSql = `CASE WHEN run_id IS NOT NULL THEN
   (SELECT r.group_id FROM runs r WHERE r.id=audit_log.run_id) ELSE COALESCE(
   (SELECT t.group_id FROM group_tasks t WHERE t.id=json_extract(audit_log.detail,'$.taskId')),
   json_extract(audit_log.detail,'$.groupId')) END`;
+
+/**
+ * The activity page's quiet records (protocol-base table) as one parameterised condition, so a
+ * category's count leaves out exactly what its default list leaves out. Missing fields read as ''.
+ */
+function quietAuditSql(): { sql: string; args: string[] } {
+  const args: string[] = [];
+  const clauses = quietAuditRules.map((rule) => {
+    const parts = ["kind=?"];
+    args.push(rule.kind);
+    for (const [negate, fields] of [
+      [false, rule.is],
+      [true, rule.not],
+    ] as const)
+      for (const [path, values] of Object.entries(fields ?? {})) {
+        parts.push(
+          `COALESCE(json_extract(detail,?),'') ${negate ? "NOT IN" : "IN"} (${values.map(() => "?").join(",")})`,
+        );
+        args.push(`$.${path}`, ...values);
+      }
+    return `(${parts.join(" AND ")})`;
+  });
+  return { sql: clauses.join(" OR "), args };
+}
 
 /** One grouped statement, independent of the selected category and of loaded history pages. */
 export function auditCounts(db: DatabaseSync, input: ActivityCountQuery) {
@@ -45,6 +70,7 @@ export function auditCounts(db: DatabaseSync, input: ActivityCountQuery) {
   // These are protocol constants, bound as parameters rather than interpolated into SQL.
   const categories = CategorySchema.options;
   const markers = legacyInternalConnectorSummaries;
+  const quiet = quietAuditSql();
   return db
     .prepare(`WITH records AS (
     SELECT 'audit' AS source, ${auditKindSql} AS kind,
@@ -55,6 +81,7 @@ export function auditCounts(db: DatabaseSync, input: ActivityCountQuery) {
         OR (kind='exec.finished' AND json_extract(detail,'$.toolName')='delivery_evidence')
         OR kind IN ('tool.journal.started','tool.journal.finished')
         OR (kind IN ('connector.changed','plugin.changed') AND summary IN (${markers.map(() => "?").join(",")}))
+        OR ${quiet.sql}
         OR json_extract(detail,'$.collaborationAction')='completion_wake'
         OR (kind='collaboration.queued' AND json_extract(detail,'$.collaborationAction') IS NULL
           AND json_extract(detail,'$.taskId') IS NOT NULL AND json_extract(detail,'$.childRunId') IS NOT NULL
@@ -65,6 +92,6 @@ export function auditCounts(db: DatabaseSync, input: ActivityCountQuery) {
     UNION ALL SELECT 'background',NULL,NULL,0 FROM background_commands ${backgroundScope}
   ) SELECT source,kind,category,internal,COUNT(*) AS count FROM records
     GROUP BY source,kind,category,internal`)
-    .all(...categories, ...markers, ...args)
+    .all(...categories, ...markers, ...quiet.args, ...args)
     .map((row) => AuditCountBucketSchema.parse({ ...row, internal: row.internal === 1 }));
 }

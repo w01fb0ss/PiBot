@@ -39,6 +39,42 @@ const done = (text: string, summary: string): LocalToolResult => ({
   summary: summary.slice(0, 200),
 });
 
+type ModelRef = { provider: string; id: string };
+
+/**
+ * Which kind of model Pi named. bot_manage takes one `model` field; an image model makes an image
+ * Bot and a video model becomes the video model of a chat Bot, so a model from settings_read's
+ * image or video list never fails as an unknown chat model.
+ */
+async function modelKind(
+  ctx: CapabilityContext,
+  model: ModelRef,
+  signal: AbortSignal | undefined,
+): Promise<"chat" | "image" | "video" | undefined> {
+  const same = (m: ModelRef) => m.provider === model.provider && m.id === model.id;
+  const chat = await ctx.agent.listModels({ availableOnly: true });
+  if (chat.some(same)) return "chat";
+  const images =
+    (await ctx.agent.listImageModels?.({
+      availableOnly: true,
+      signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]),
+    })) ?? [];
+  if (images.some((m) => m.configured && m.modes.length > 0 && same(m))) return "image";
+  const videos = ctx.local.models?.videoProviders() ?? [];
+  if (videos.some((p) => p.id === model.provider && p.videoModels.some((v) => v.id === model.id)))
+    return "video";
+  return undefined;
+}
+
+const unknownModel = (language: ToolRunContext["language"]) =>
+  refusal(
+    say(
+      language,
+      "这个模型不在可用的对话、图片或视频模型里；先用 settings_read 查看可用模型",
+      "That model is not among the available chat, image or video models; check settings_read first",
+    ),
+  );
+
 type ManagedCode =
   | "bot_created"
   | "bot_updated"
@@ -233,18 +269,31 @@ export async function botManage(
           ),
           say(language, `${existing.name} 已存在`, `${existing.name} already exists`),
         );
+      const kind = model ? await modelKind(ctx, model, signal) : "chat";
+      if (!kind) return unknownModel(language);
       let bot: Bot;
       signal?.throwIfAborted();
       try {
         bot = await ctx.bots.create(
-          {
-            name: a.name,
-            description: a.role,
-            category: "chat",
-            ...(a.persona ? { systemPrompt: a.persona } : {}),
-            ...(model ? { model } : {}),
-            ...(a.color ? { avatarColor: a.color } : {}),
-          },
+          kind === "image" && model
+            ? // An image Bot draws with its image model and has no text persona.
+              {
+                name: a.name,
+                description: a.role,
+                category: "image",
+                model,
+                ...(a.color ? { avatarColor: a.color } : {}),
+              }
+            : {
+                name: a.name,
+                description: a.role,
+                category: "chat",
+                ...(a.persona ? { systemPrompt: a.persona } : {}),
+                // A video model is the chat Bot's video model; it chats with the default model.
+                ...(model && kind === "chat" ? { model } : {}),
+                ...(model && kind === "video" ? { defaultVideoModel: model } : {}),
+                ...(a.color ? { avatarColor: a.color } : {}),
+              },
           signal,
         );
       } catch (error) {
@@ -255,11 +304,25 @@ export async function botManage(
         bot = created;
       }
       auditManaged(ctx, context, "bot_created", bot.name);
+      const note =
+        kind === "image"
+          ? say(
+              language,
+              `；这是图片 Bot，用 ${a.model} 生图${a.persona ? "，图片 Bot 不用人设，没有保存 persona" : ""}`,
+              `; it is an image Bot drawing with ${a.model}${a.persona ? "; image Bots have no persona, so the persona was not saved" : ""}`,
+            )
+          : kind === "video"
+            ? say(
+                language,
+                `；它用默认对话模型聊天，生成视频用 ${a.model}`,
+                `; it chats with the default model and makes videos with ${a.model}`,
+              )
+            : "";
       return done(
         say(
           language,
-          `已新建 Bot「${bot.name}」（id ${bot.id}）`,
-          `Created the Bot "${bot.name}" (id ${bot.id})`,
+          `已新建 Bot「${bot.name}」（id ${bot.id}）${note}`,
+          `Created the Bot "${bot.name}" (id ${bot.id})${note}`,
         ),
         say(language, `新建了 ${bot.name}`, `Created ${bot.name}`),
       );
@@ -319,11 +382,37 @@ export async function botManage(
           "External agents use their own program and model; only name and role can change",
         ),
       );
+    let videoModel: ModelRef | undefined;
     if (model) {
-      const available = await ctx.agent.listModels({ availableOnly: true });
-      if (!available.some((m) => m.provider === model.provider && m.id === model.id))
-        return refusal(say(language, "这个模型现在不可用", "That model is not available"));
-    }
+      const kind = await modelKind(ctx, model, signal);
+      if (!kind) return unknownModel(language);
+      const image = bot.category === "image";
+      if (kind === "video") {
+        if (image)
+          return refusal(
+            say(
+              language,
+              "图片 Bot 不能生成视频；视频模型要设在对话 Bot 上",
+              "Image Bots cannot make videos; set a video model on a chat Bot",
+            ),
+          );
+        videoModel = model;
+      } else if (image !== (kind === "image"))
+        return refusal(
+          image
+            ? say(
+                language,
+                "这是图片 Bot，模型只能换成图片模型",
+                "This is an image Bot; its model can only be another image model",
+              )
+            : say(
+                language,
+                "对话 Bot 不能换成图片模型；要生图就新建一个 Bot，model 填图片模型（同名的先归档）",
+                "A chat Bot cannot switch to an image model; create a new Bot with the image model as model (archive the one with the same name first)",
+              ),
+        );
+    } else if (model === null && bot.category === "image")
+      return refusal(say(language, "图片 Bot 必须有图片模型", "An image Bot needs an image model"));
     const rolePersona =
       a.role !== undefined && personaFollowsRole(bot, a.role, a.persona)
         ? await personaForRole(ctx, bot, a.role, language, signal)
@@ -334,9 +423,11 @@ export async function botManage(
       ...(a.role !== undefined ? { description: a.role } : {}),
       ...(a.persona !== undefined ? { systemPrompt: a.persona } : {}),
       ...(rolePersona !== undefined ? { systemPrompt: rolePersona } : {}),
-      ...(model !== undefined
-        ? { modelProvider: model?.provider ?? null, modelId: model?.id ?? null }
-        : {}),
+      ...(videoModel
+        ? { defaultVideoModel: videoModel }
+        : model !== undefined
+          ? { modelProvider: model?.provider ?? null, modelId: model?.id ?? null }
+          : {}),
       ...(a.color !== undefined ? { avatarColor: a.color } : {}),
     };
     const fields = Object.keys(patch);

@@ -47,6 +47,15 @@ export const agentReviewZh = {
   "agentReview.unknown": "未知",
   "agentReview.screenshot": "查看实际截图",
   "agentReview.screenshotAlt": "执行时捕获的截图",
+  "agentReview.redactScreenshot": "遮挡后导出",
+  "agentReview.redactInstructions":
+    "在截图上拖动以遮挡敏感内容。请检查整张截图，应用无法自动识别所有敏感内容。",
+  "agentReview.redactConfirm": "我已检查整张截图并遮挡了需要隐藏的内容。",
+  "agentReview.redactUndo": "撤销上次遮挡",
+  "agentReview.redactActualSize": "按原尺寸查看",
+  "agentReview.redactFit": "适应窗口",
+  "agentReview.redactSave": "保存已遮挡的 PNG",
+  "agentReview.redactUnavailable": "无法导出。截图可能已变更、过期或无法处理。",
   "agentReview.unavailable": "来源已不可用或已过期",
   "agentReview.unverified": "尚未验证：{label}",
   "agentReview.more": "加载更早证据",
@@ -114,6 +123,17 @@ export const agentReviewEn = {
   "agentReview.unknown": "unknown",
   "agentReview.screenshot": "View actual screenshot",
   "agentReview.screenshotAlt": "Screenshot captured during execution",
+  "agentReview.redactScreenshot": "Redact and export",
+  "agentReview.redactInstructions":
+    "Drag over sensitive areas to cover them. Review the entire screenshot. Pi Bot cannot identify all sensitive content automatically.",
+  "agentReview.redactConfirm":
+    "I reviewed the entire screenshot and covered the content I want to hide.",
+  "agentReview.redactUndo": "Undo last mask",
+  "agentReview.redactActualSize": "View at actual size",
+  "agentReview.redactFit": "Fit to viewer",
+  "agentReview.redactSave": "Save redacted PNG",
+  "agentReview.redactUnavailable":
+    "Export failed. The screenshot may have changed, expired, or be unreadable.",
   "agentReview.unavailable": "Source is unavailable or expired",
   "agentReview.unverified": "Not verified: {label}",
   "agentReview.more": "Load earlier evidence",

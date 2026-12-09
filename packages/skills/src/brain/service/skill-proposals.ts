@@ -5,6 +5,7 @@ import {
   type MethodParams,
   type MethodResults,
   RpcError,
+  type SkillDocumentInput,
   type SkillProposal,
   SkillProposeInputSchema,
 } from "@pibot/skills-contract/full";
@@ -130,6 +131,39 @@ export class SkillProposals {
         ? `提议存成技能「${input.data.name}」`
         : `Proposed saving skill "${input.data.name}"`,
     };
+  }
+  proposeFromMemory(botId: string, messageId: string, draft: SkillDocumentInput) {
+    const { db, redactor } = this.skills.deps;
+    const input = SkillProposeInputSchema.safeParse(redactValue(draft, redactor));
+    if (!input.success) return false;
+    this.skills.activeBot(botId);
+    const message = new MessagesRepo(db).get(messageId);
+    if (
+      message?.botId !== botId ||
+      !message.runId ||
+      message.role !== "assistant" ||
+      message.status !== "done"
+    )
+      return false;
+    if (this.skills.repo.findByName(botId, input.data.name)) return false;
+    const existing = db
+      .prepare(`SELECT 1 FROM skill_proposals WHERE bot_id=?
+      AND (message_id=? OR (status='open' AND lower(json_extract(payload,'$.name'))=lower(?)))`)
+      .get(botId, messageId, input.data.name);
+    if (existing) return false;
+    let proposal: SkillProposal;
+    try {
+      proposal = transaction(db, () => {
+        const created = this.repo.create({ botId, messageId, payload: input.data });
+        this.skills.audit(botId, input.data.name, "proposed", message.runId ?? undefined);
+        return created;
+      });
+    } catch (error) {
+      if (!(error instanceof TypeError) || error.message !== "Too many open proposals") throw error;
+      return false;
+    }
+    this.changed(proposal);
+    return true;
   }
   async resolve(
     params: MethodParams["skills.propose.resolve"],

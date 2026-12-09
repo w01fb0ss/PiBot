@@ -31,11 +31,17 @@ export function runPermissionScope(
   return group.id;
 }
 
+/** Guest topics use their own run/audit scope but inherit the host group's permission settings. */
+function groupSettingsOwner(local: LocalService, scopedGroupId: string | undefined) {
+  if (!scopedGroupId) return undefined;
+  return new GroupsRepo(local.deps.db).channelSourceGroup(scopedGroupId) ?? scopedGroupId;
+}
+
 export function runPermissions(
   local: LocalService,
   context: Partial<ToolRunContext> & { botId: string },
 ): PermissionsSettings {
-  const groupId = runPermissionScope(local, context);
+  const groupId = groupSettingsOwner(local, runPermissionScope(local, context));
   return groupId
     ? local.permissions.effectiveGroup(groupId)
     : local.permissions.effective(context.botId);
@@ -43,7 +49,7 @@ export function runPermissions(
 
 /** Provenance is read from trusted settings owners, never inferred from matching values. */
 export function runPermissionSources(local: LocalService, context: ToolRunContext) {
-  const groupId = runPermissionScope(local, context);
+  const groupId = groupSettingsOwner(local, runPermissionScope(local, context));
   return local.permissions.sources(context.botId, groupId);
 }
 

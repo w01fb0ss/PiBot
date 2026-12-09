@@ -11,6 +11,7 @@ import {
   type RoutineProposal,
   RoutineProposeInputSchema,
   RpcError,
+  type RunOriginRecord,
   TimezoneSchema,
 } from "@pibot/protocol";
 import { resolveOnceTime } from "@pibot/scheduler";
@@ -67,7 +68,12 @@ export class RoutineProposalService {
     });
     this.s.deps.peer.emit("inbox.changed", {});
   }
-  audit(p: RoutineProposal, context?: ToolRunContext) {
+  /**
+   * `by` is the paired phone that confirmed or declined, from the request's transport origin
+   * (never from params): the receipt must say the decision was made there, with its name.
+   */
+  audit(p: RoutineProposal, context?: ToolRunContext, by?: RunOriginRecord) {
+    const phone = !context && p.status !== "expired" && by?.origin === "phone" ? by : undefined;
     new AuditRepo(this.s.deps.db, this.s.deps.redactor).append({
       botId: p.botId,
       ...(context ? { runId: context.runId } : {}),
@@ -78,8 +84,15 @@ export class RoutineProposalService {
       detail: {
         source: "chat",
         reason: context ? "proposed" : p.status,
-        actor: context ? "automatic" : p.status === "expired" ? "system" : "user",
+        actor: context ? "automatic" : p.status === "expired" ? "system" : phone ? "phone" : "user",
         ...(p.payload.routineId ? { routineId: p.payload.routineId } : {}),
+        ...(phone
+          ? {
+              origin: "phone" as const,
+              ...(phone.originDeviceId ? { originDeviceId: phone.originDeviceId } : {}),
+              ...(phone.originLabel ? { originLabel: phone.originLabel } : {}),
+            }
+          : {}),
       },
     });
   }
@@ -258,7 +271,7 @@ export class RoutineProposalService {
           : "Routine proposal: awaiting user confirmation",
     };
   }
-  async resolve(params: MethodParams["routines.proposal.resolve"]) {
+  async resolve(params: MethodParams["routines.proposal.resolve"], by?: RunOriginRecord) {
     this.refresh();
     const p = this.repo.require(params.proposalId);
     if (p.status !== "open") {
@@ -269,7 +282,7 @@ export class RoutineProposalService {
     if (!params.accept) {
       const result = transaction(this.s.deps.db, () => {
         const r = this.repo.resolve(p.id, false);
-        this.audit(r.proposal);
+        this.audit(r.proposal, undefined, by);
         return r;
       });
       this.changed(result.proposal);
@@ -331,6 +344,6 @@ export class RoutineProposalService {
       draft.instructions += `\n用户补充 / User details: ${JSON.stringify(answers)}`;
     if (!RoutineDraftSchema.safeParse(draft).success)
       throw new RpcError(-32602, "routine_proposal_missing");
-    return acceptRoutineProposal(this, this.chat, p, old, draft);
+    return acceptRoutineProposal(this, this.chat, p, old, draft, by);
   }
 }

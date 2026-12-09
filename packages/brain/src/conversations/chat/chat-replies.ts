@@ -316,6 +316,7 @@ export class ChatReplies {
     /** What the run was reading when it stopped; already redacted and capped by the caller. */
     reads?: string;
     question?: import("@pibot/protocol-base").UserQuestion;
+    groupDecision?: import("@pibot/protocol-base").GroupDecisionCategory;
   }) {
     const message = this.messages.get(this.current);
     if (!message) return;
@@ -324,6 +325,7 @@ export class ChatReplies {
         ...(message.usage && typeof message.usage === "object" && !Array.isArray(message.usage)
           ? message.usage
           : {}),
+        ...(pause.groupDecision ? { groupDecision: pause.groupDecision } : {}),
         executionPause: {
           reason: pause.reason,
           ...(pause.groupPlanId ? { groupPlanId: pause.groupPlanId } : {}),

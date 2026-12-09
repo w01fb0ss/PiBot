@@ -1,6 +1,9 @@
+import { lstat } from "node:fs/promises";
+import { isAbsolute, relative, sep } from "node:path";
 import {
   type GroupPlanProgress,
   GroupPlanProgressSchema,
+  GroupRelativePathSchema,
   type KernelMethodParams,
   type KernelMethodResults,
   RpcError,
@@ -10,6 +13,7 @@ import {
   type GroupWorkflowStepRecord,
   MessagesRepo,
 } from "@pibot/storage";
+import { planCollaborationFacts } from "./group-plan-collaboration-facts.ts";
 import { stepTaskId, workspaceSteps } from "./group-plan-step-workspaces.ts";
 import type { GroupService } from "./group-service.ts";
 import { stepQueued, stepWaitingForBackground } from "./group-workflow-execution.ts";
@@ -68,6 +72,8 @@ function facts(
   service: GroupService,
   record: GroupWorkflowRunRecord,
   includeBackgroundStatus?: true,
+  includeCollaborationFacts?: true,
+  outputFolder?: GroupPlanProgress["outputFolder"],
 ): GroupPlanProgress {
   const states = service.workflows.repo.steps(record.id);
   const own = workspaceSteps(record, workflowOf(record), states);
@@ -108,6 +114,9 @@ function facts(
   const uncovered = review?.coverage?.filter((item) => item === null).length ?? 0;
   return GroupPlanProgressSchema.parse({
     workflowRunId: record.id,
+    ...(includeCollaborationFacts
+      ? { collaboration: planCollaborationFacts(service, record, states) }
+      : {}),
     status: record.status,
     stoppedReason: progress.stoppedReason ?? null,
     ...(review
@@ -138,7 +147,53 @@ function facts(
     costUsd: ledger && ledger.unknownCostRequests === pending ? ledger.knownCostUsd : null,
     pendingCostRequests: pending,
     budgetUsd: ledger?.limits.costUsd ?? null,
+    ...(outputFolder ? { outputFolder } : {}),
   });
+}
+
+function insideFolder(root: string, target: string) {
+  const rel = relative(root, target);
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined;
+  return rel.split(sep).join("/").replaceAll("\\", "/");
+}
+
+/**
+ * Resolves a plan's output folder back to a group folder + relative path and checks whether it
+ * already exists on disk (never creates directories; missing is normal before step 1 delivers).
+ */
+async function planOutputFolder(
+  service: GroupService,
+  record: GroupWorkflowRunRecord,
+  signal: AbortSignal,
+): Promise<GroupPlanProgress["outputFolder"]> {
+  const folder = workflowOf(record).folder;
+  const group = service.groups.get(record.groupId);
+  if (!group) return undefined;
+  let match: { folderId: string; path: string; remote?: boolean } | undefined;
+  for (const item of group.folders ?? []) {
+    const rel = insideFolder(item.path, folder);
+    if (rel !== undefined) {
+      match = { folderId: item.id, path: rel, remote: !!item.location };
+      break;
+    }
+  }
+  if (!match) {
+    const home = await service.deps.local.workplaces.groupHome(group.id, signal);
+    const rel = insideFolder(home, folder);
+    if (rel !== undefined) match = { folderId: "home", path: rel };
+  }
+  if (!match || match.remote || !GroupRelativePathSchema.safeParse(match.path).success)
+    return undefined;
+  let exists = false;
+  try {
+    const info = await lstat(folder);
+    exists = info.isDirectory() && !info.isSymbolicLink();
+  } catch (error) {
+    if (signal.aborted) throw error;
+    // Missing or unreadable folder is expected before the first step creates it.
+    exists = false;
+  }
+  return { folderId: match.folderId, path: match.path, exists };
 }
 
 /** Program facts only (states, attempts, ledger totals); no step text or file content. */
@@ -150,6 +205,26 @@ export function planProgress(
     service,
     current(service, params.groupId, params.workflowRunId),
     params.includeBackgroundStatus,
+    params.includeCollaborationFacts,
+  );
+}
+
+/** RPC entry point that also resolves local output-folder revealability when requested. */
+export async function planProgressForRpc(
+  service: GroupService,
+  params: KernelMethodParams["groups.plan.progress"],
+  signal: AbortSignal,
+): Promise<GroupPlanProgress> {
+  const record = current(service, params.groupId, params.workflowRunId);
+  const outputFolder = params.includeOutputFolder
+    ? await planOutputFolder(service, record, signal)
+    : undefined;
+  return facts(
+    service,
+    record,
+    params.includeBackgroundStatus,
+    params.includeCollaborationFacts,
+    outputFolder,
   );
 }
 

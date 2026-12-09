@@ -6,7 +6,11 @@ import { DatabaseSync } from "node:sqlite";
 import type { GroupPlan } from "../../../packages/protocol/src/index.ts";
 import type { Reply, Scenario } from "../../../tools/fake-llm/scenario.ts";
 import { fixture, until } from "../chat/harness.ts";
+import { fixtureArtifactCheck } from "./delivery-correction.ts";
 
+const check = (file: string, marker: string): Reply => ({
+  toolCalls: [{ name: "run_command", arguments: { command: "__CHECK__", file, marker } }],
+});
 const done = (): Reply => ({ text: "合成步骤完成" });
 const write = (verdict = "PASS"): Reply => ({ toolCalls: [{ name: "write_file", arguments: {
   path: "__REPORT__", content: `# 来源\n合成证据 [1]\n[1] Fixture\nVerdict: ${verdict}\n${verdict === "FAIL" ? "- 原成果需要修订" : ""}`,
@@ -17,7 +21,8 @@ export async function verdictRepairScenario(root: string) {
   let proposals = 0;
   const source: Scenario = { replies: [done()], routes: {
     coordinator: [{ toolCalls: [{ name: "group_plan", arguments: { plan: {} } }] }, done(), write(), done(), write(), done()],
-    researcher: [write(), done()], writer: [write("FAIL"), done(), write(), done()],
+    researcher: [check("implementation.md", "合成证据"), write(), done()],
+    writer: [check("test.md", "修订完成"), write("FAIL"), done(), check("__REPAIR__", "合成证据"), write(), done()],
   } };
   const f = await fixture(source, root, {}, {}, { onRequest(body, route, index) {
     const strings: string[] = [];
@@ -31,6 +36,18 @@ export async function verdictRepairScenario(root: string) {
     const last = (pattern: RegExp) => [...text.matchAll(pattern)].at(-1)?.[1];
     for (const call of source.routes?.[route]?.[index]?.toolCalls ?? []) {
       if (call.name === "group_plan") { proposals++; call.arguments.plan = plan; }
+      if (call.name === "run_command" && call.arguments.command === "__CHECK__") {
+        const folder = last(/产物目录 \/ Output folder:\n([^\n]+)/g);
+        assert(folder);
+        const raw = read((db) => db.prepare("SELECT workflow_json FROM group_workflow_runs WHERE json_extract(workflow_json,'$.dynamicPlan.name')=? ORDER BY rowid DESC LIMIT 1").get(plan.name));
+        const file = call.arguments.file === "__REPAIR__"
+          ? (JSON.parse(String(raw?.workflow_json)) as { dynamicPlan: GroupPlan }).dynamicPlan.steps.find((step) =>
+              step.dependsOn.includes("review") && !step.acceptance.some((item) => item.check === "verdict")
+            )?.deliverables[0]?.path
+          : call.arguments.file;
+        assert(typeof file === "string" && typeof call.arguments.marker === "string");
+        call.arguments = { command: fixtureArtifactCheck(folder, file, call.arguments.marker) };
+      }
       if (call.name === "write_file" && call.arguments.path === "__REPORT__") {
         const folder = last(/产物目录 \/ Output folder:\n([^\n]+)/g);
         const raw = last(/交付合同 \/ Delivery contract:\n([^\n]+)/g);

@@ -356,18 +356,22 @@ export async function runtime(root: string, o: Options, ledger: Ledger, signal: 
           },
           { signal },
         );
-        const history = await until(
-          () => client.call("chat.history", { botId, limit: 50 }, { signal }),
-          (rows) =>
-            rows.some(
-              (r) =>
-                r.id === sent.assistantMessageId && ["done", "error", "aborted"].includes(r.status),
-            ),
+        // Tool or reply splits can finish the initial bubble while the run still has a live
+        // successor. Score the terminal assistant message after the run has finished.
+        const runDb = db;
+        requireThat(runDb, "database_missing");
+        const terminal = await until(
+          async () =>
+            runDb.prepare("SELECT status,message_id FROM runs WHERE id=?").get(sent.runId),
+          (row) => !!row && !["queued", "running", "waiting"].includes(String(row.status)),
           signal,
         );
-        const message = history.find((r) => r.id === sent.assistantMessageId)!;
+        const messageId = String(terminal?.message_id ?? sent.assistantMessageId);
+        const history = await client.call("chat.history", { botId, limit: 50 }, { signal });
+        const message = history.find((row) => row.id === messageId);
+        requireThat(message, "terminal_message_missing");
         requireThat(message.status === "done", `turn_${script}_failed`);
-        const topic = db!
+        const topic = runDb
           .prepare("SELECT conversation_id AS id FROM messages WHERE id=?")
           .get(message.id);
         requireThat(topic, "topic_missing");

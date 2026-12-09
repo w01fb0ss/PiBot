@@ -71,6 +71,7 @@ export const AgentErrorCodeSchema = z.enum([
   // is not signed in (the user signs in in the agent's own terminal command); Windows needs the
   // per-agent "run unisolated" confirmation first; the agent broke the protocol or exited.
   "agent_unavailable",
+  "agent_external_request",
   "agent_group_task_required",
   // The topic's folder cannot be used by the agent (the Bot's default folder can).
   "agent_folder_required",
@@ -91,6 +92,7 @@ export type AgentErrorCode = z.infer<typeof AgentErrorCodeSchema>;
  */
 export const AGENT_SETUP_ERROR_CODES: ReadonlySet<string> = new Set<AgentErrorCode>([
   "agent_unavailable",
+  "agent_external_request",
   "agent_group_task_required",
   "agent_folder_required",
   "agent_login_required",

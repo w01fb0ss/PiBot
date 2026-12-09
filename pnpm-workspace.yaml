@@ -29,15 +29,23 @@ minimumReleaseAgeExclude:
   - '@trycua/cua-driver-win32-arm64-msvc@0.71.1'
   - '@trycua/cua-driver-win32-x64-msvc@0.71.1'
   - '@trycua/cua-driver@0.71.1'
+  - '@earendil-works/pi-agent-core@1.8.0'
+  - '@earendil-works/pi-ai@1.8.0'
+  - '@earendil-works/pi-codemode@1.8.0'
+  - '@earendil-works/pi-coding-agent@1.8.0'
+  - '@earendil-works/pi-mcp@1.8.0'
+  - '@earendil-works/pi-schema@1.8.0'
+  - '@earendil-works/pi-telemetry@1.8.0'
+  - '@earendil-works/pi-tui@1.8.0'
 
 ignoredOptionalDependencies:
   - '@napi-rs/canvas'
 
 patchedDependencies:
   '@google/genai@3.6.1': patches/@google__genai@3.6.1.patch
-  '@earendil-works/pi-ai@1.7.0': patches/@earendil-works__pi-ai@1.7.0.patch
+  '@earendil-works/pi-ai@1.8.0': patches/@earendil-works__pi-ai@1.8.0.patch
   '@anthropic-ai/sandbox-runtime@0.0.81': patches/@anthropic-ai__sandbox-runtime@0.0.81.patch
-  '@earendil-works/pi-coding-agent@1.7.0': patches/@earendil-works__pi-coding-agent@1.7.0.patch
+  '@earendil-works/pi-coding-agent@1.8.0': patches/@earendil-works__pi-coding-agent@1.8.0.patch
   # Release phone builds printed every peer-connection call (rn-webrtc:pc:DEBUG); dev keeps it.
   'react-native-webrtc@155.0.1': patches/react-native-webrtc@155.0.1.patch
 

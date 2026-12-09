@@ -3,6 +3,7 @@
 // danger rules, the approval card and the audit all apply unchanged. Pi Bot only answers; the
 // agent performs the action itself, inside its outer sandbox (none on Windows).
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { RequestPermissionParams, SessionUpdate, ToolKind } from "@pibot/acp-schemas";
 import type { LocalToolCall } from "@pibot/agent";
 import {
@@ -10,7 +11,9 @@ import {
   auditText,
   authorizeDelegatedAction,
   type DelegatedDecision,
-  delegatedOutsideWrites,
+  type DelegatedReach,
+  delegatedCommandReach,
+  delegatedWriteOutside,
   type LocalService,
   type ToolRunContext,
 } from "@pibot/brain/kit";
@@ -75,18 +78,110 @@ interface InputFacts {
   directories: string[];
   /** OpenCode's web search reports which service answers it. */
   provider?: string;
+  /** What Antigravity's own argument names say the step does, for a request reported as "other". */
+  namedKind?: "edit" | "read" | "search";
+  /** `namedKind` comes only from a file permission URI, which says less than a tool's arguments. */
+  namedFromUri?: boolean;
+  /**
+   * The whole new content of the file a write step creates or replaces (Antigravity
+   * `write_to_file` `CodeContent`; Claude Code and OpenCode `content`), so Pi Bot can write it
+   * for a sandboxed agent. Absent for partial edits (replacements, diffs, appends).
+   */
+  newContent?: string;
+  /** Antigravity's write_to_file without `Overwrite`: it must not replace an existing file. */
+  createOnly?: boolean;
 }
 
-function inputFacts(rawInput: unknown, locations: Requested["locations"], kind?: ToolKind | null) {
+/** Larger contents are not carried: Pi Bot then cannot write that file for the agent. */
+const MAX_CONTENT_CHARS = 16 * 1024 * 1024;
+/** Argument names of partial edits, whose `content` (if any) is not the whole file. */
+const PARTIAL_EDIT = [
+  "old_string",
+  "oldString",
+  "new_string",
+  "newString",
+  "edits",
+  "patch",
+  "diff",
+];
+
+/** The whole new content of a write step, from its structured input only. */
+function wholeContent(raw: Record<string, unknown>) {
+  const value =
+    typeof raw.CodeContent === "string"
+      ? // Antigravity appends instead of replacing with `Append`.
+        raw.Append === true
+        ? undefined
+        : raw.CodeContent
+      : typeof raw.content === "string" && !PARTIAL_EDIT.some((name) => name in raw)
+        ? raw.content
+        : undefined;
+  return value !== undefined && value.length <= MAX_CONTENT_CHARS ? value : undefined;
+}
+
+/**
+ * Antigravity sends its tools' own arguments as rawInput (as it sends `CommandLine` / `Cwd` for
+ * commands): `TargetFile` for write_to_file / replace_file_content / multi_replace_file_content,
+ * `AbsolutePath` for view_file, `DirectoryPath` for list_dir, `SearchPath` for grep_search and
+ * `SearchDirectory` for find_by_name; its file permission interaction names the file as
+ * `absolutePathUri`. Each also says what the step does when the request reports no kind. A file
+ * permission ask does not say whether it reads or writes: without the step's own arguments it is
+ * judged as a write, the stricter check.
+ */
+const NAMED_KINDS = [
+  ["TargetFile", "edit"],
+  ["AbsolutePath", "read"],
+  ["DirectoryPath", "search"],
+  ["SearchPath", "search"],
+  ["SearchDirectory", "search"],
+  ["absolutePathUri", "edit"],
+  ["AbsolutePathUri", "edit"],
+] as const;
+
+/** A `file://` URI as a path; any other scheme names nothing on this computer. */
+function localPath(value: string | undefined) {
+  if (!value || !/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return value;
+  if (!/^file:\/\//i.test(value)) return undefined;
+  try {
+    return fileURLToPath(value);
+  } catch {
+    // A malformed or remote-host file URI names no file here; without a path the card stays.
+    return undefined;
+  }
+}
+
+/** Files an ACP `diff` content block changes (Antigravity attaches one to its edit asks). */
+function diffPaths(content: unknown) {
+  if (!Array.isArray(content)) return [];
+  return content
+    .slice(0, MAX_PATHS)
+    .map((item) =>
+      item && typeof item === "object" && (item as { type?: unknown }).type === "diff"
+        ? string((item as { path?: unknown }).path)
+        : undefined,
+    )
+    .filter((path): path is string => !!path && path.length <= 4096);
+}
+
+function inputFacts(
+  rawInput: unknown,
+  locations: Requested["locations"],
+  kind?: ToolKind | null,
+  content?: unknown,
+) {
   const located = (locations ?? []).map((location) => location.path);
   const named = [
     field(rawInput, "file_path", "filePath", "filepath", "path", "Path", "notebook_path"),
+    ...NAMED_KINDS.map(([name]) => localPath(field(rawInput, name))),
     // A move writes its destination too (security review: judge both ends).
     ...(kind === "move"
       ? [field(rawInput, "new_path", "newPath", "destination", "target", "to")]
       : []),
+    ...diffPaths(content),
   ].filter((path): path is string => !!path);
+  const [namedBy, namedKind] = NAMED_KINDS.find(([name]) => field(rawInput, name)) ?? [];
   const raw = rawInput && typeof rawInput === "object" ? (rawInput as Record<string, unknown>) : {};
+  const newContent = wholeContent(raw);
   const directories = [
     field(rawInput, "parentDir"),
     ...(Array.isArray(raw.directories) ? raw.directories : []),
@@ -106,6 +201,10 @@ function inputFacts(rawInput: unknown, locations: Requested["locations"], kind?:
   const query = field(rawInput, "query", "searchTerm");
   const provider = field(rawInput, "provider");
   if (cwd) facts.cwd = cwd;
+  if (namedKind) facts.namedKind = namedKind;
+  if (namedBy?.endsWith("Uri")) facts.namedFromUri = true;
+  if (newContent !== undefined) facts.newContent = newContent;
+  if (typeof raw.TargetFile === "string" && raw.Overwrite !== true) facts.createOnly = true;
   if (url) facts.url = url.slice(0, 32_768);
   if (query) facts.query = query.slice(0, 2000);
   if (provider) facts.provider = provider;
@@ -114,7 +213,8 @@ function inputFacts(rawInput: unknown, locations: Requested["locations"], kind?:
 
 /**
  * Audit reason of an agent's command Pi Bot ran itself because it writes outside the agent's
- * folders; the run, its card and its audit are Pi Bot's own, so it is not counted again here.
+ * folders or reaches websites its sandbox blocks; the run, its card and its audit are Pi Bot's
+ * own, so it is not counted again here.
  */
 export const PIBOT_RAN_FOR_AGENT = "pibot_ran_for_agent";
 /** The same, when the person or policy refused Pi Bot's run: its card already counted it. */
@@ -216,6 +316,10 @@ function mergeFacts(previous: InputFacts | undefined, next: InputFacts): InputFa
     paths: next.paths.length ? next.paths : previous.paths,
     directories: next.directories.length ? next.directories : previous.directories,
     searchScope: next.searchScope || previous.searchScope,
+    // A file permission URI ("File <path>") says less than the step's own tool arguments.
+    ...(next.namedFromUri && previous.namedKind && !previous.namedFromUri
+      ? { namedKind: previous.namedKind, namedFromUri: false }
+      : {}),
   };
 }
 
@@ -234,7 +338,7 @@ export class TurnPermissionCalls {
       return false;
     }
     const kind = update.kind ?? previous?.kind;
-    const own = inputFacts(update.rawInput, update.locations, kind);
+    const own = inputFacts(update.rawInput, update.locations, kind, update.content);
     const facts = mergeFacts(previous?.facts, own);
     const commandReported = previous?.commandReported === true || own.commandReported;
     const executes = previous?.executes === true || kind === "execute" || commandReported;
@@ -245,12 +349,15 @@ export class TurnPermissionCalls {
       pibotTool({ ...update, kind: executes ? "execute" : kind })
     )
       this.bridgeCalls.add(toolCallId);
+    const status = update.status ?? previous?.status;
+    // A finished step is not asked about any more; its file content is not kept for the turn.
+    if (status === "completed" || status === "failed") delete facts.newContent;
     this.calls.delete(toolCallId);
     this.calls.set(toolCallId, {
       executes,
       commandReported,
       ...(kind ? { kind } : {}),
-      ...((update.status ?? previous?.status) ? { status: update.status ?? previous?.status } : {}),
+      ...(status ? { status } : {}),
       title: update.title ?? previous?.title,
       facts,
     });
@@ -259,6 +366,28 @@ export class TurnPermissionCalls {
 
   get(toolCallId: string) {
     return this.calls.get(toolCallId);
+  }
+
+  /**
+   * Files the agent reported writing this turn: the structured paths of its edit and move steps
+   * (never a title, never a command), absolute against the session folder. Steps that failed or
+   * whose request Pi Bot refused (`skip`) wrote nothing of their own.
+   */
+  written(cwd: string, skip: ReadonlySet<string>) {
+    const paths = new Set<string>();
+    for (const [id, call] of this.calls) {
+      if (call.executes || call.status === "failed" || skip.has(id)) continue;
+      // A file permission URI alone does not say the step writes (it may only read).
+      const kind =
+        !call.kind || call.kind === "other"
+          ? call.facts.namedFromUri
+            ? undefined
+            : call.facts.namedKind
+          : call.kind;
+      if (kind !== "edit" && kind !== "move") continue;
+      for (const path of call.facts.paths) paths.add(resolve(cwd, path));
+    }
+    return [...paths];
   }
 
   /**
@@ -300,7 +429,8 @@ function mappedCalls(
   commandFolder: string | undefined,
   webSearch: boolean,
 ): Omit<LocalToolCall, "id">[] {
-  const paths = facts.paths.map((path) => resolve(root, path));
+  // The same file can arrive as a location, an argument and a diff, relative or absolute.
+  const paths = [...new Set(facts.paths.map((path) => resolve(root, path)))];
   if (kind === "execute") {
     return facts.command && commandFolder
       ? [{ tool: "run_command", input: { command: facts.command, cwd: commandFolder } }]
@@ -322,22 +452,89 @@ function mappedCalls(
   return [];
 }
 
+/** A command Pi Bot runs for a sandboxed agent, and why its own terminal could not. */
+export interface AgentCommand {
+  command: string;
+  cwd: string;
+  /** It changes files outside the agent's folders. */
+  outsideWrites: boolean;
+  /** Websites it names that the agent's sandbox blocks; the run reaches only its card's websites. */
+  domains: readonly string[];
+}
+
 export interface PermissionScope {
   local: LocalService;
   context: ToolRunContext;
   agentName: string;
   cwd: string;
   unisolated: boolean;
+  confirmReadOnlyCommand?: boolean;
   /** The run that handed this work over; its topic shows the cards. */
   cardContext?: ToolRunContext;
   announcedCalls?: TurnPermissionCalls;
   beforeWrite?: (path: string) => Promise<void>;
   /**
-   * Sandboxed agents: runs a command that writes outside the agent's folders as Pi Bot's own
-   * command (card, executor, audit) and hands the result to the agent; false when it did not run.
+   * Sandboxed agents: the network allowlist the agent's sandbox was launched with. A command that
+   * names a website outside it is run by Pi Bot (`runForAgent`), never by widening the list.
    */
-  runForAgent?: (input: { command: string; cwd: string }) => Promise<boolean>;
+  agentNetwork?: readonly string[];
+  /**
+   * Sandboxed agents: runs a command that writes outside the agent's folders or reaches websites
+   * outside `agentNetwork` as Pi Bot's own command (card, executor, audit), limited to the
+   * websites its card names, and hands the result to the agent; false when it did not run.
+   */
+  runForAgent?: (input: AgentCommand) => Promise<boolean>;
+  /**
+   * Sandboxed agents: writes a whole file the agent asked to create or replace outside its
+   * folders as Pi Bot's own write (card, checked write path, audit) and tells the agent; false
+   * when it was not written.
+   */
+  writeForAgent?: (input: AgentFileWrite) => Promise<boolean>;
+  /** Sandboxed agents: a partial change outside its folders, which nobody can make for it. */
+  cannotChangeForAgent?: (paths: readonly string[]) => void;
   audit(decision: DelegatedDecision, kind: ToolKind, mapped: boolean): void;
+}
+
+/** A whole file Pi Bot writes for a sandboxed agent outside the agent's folders. */
+export interface AgentFileWrite {
+  path: string;
+  content: string;
+  /** The agent did not ask to replace an existing file. */
+  createOnly: boolean;
+}
+
+/** Audit reason of a file Pi Bot wrote for an agent; its own card and audit count it. */
+export const PIBOT_WROTE_FOR_AGENT = "pibot_wrote_for_agent";
+/** The same, when Pi Bot's write was refused or did not happen. */
+export const PIBOT_WRITE_REFUSED = "pibot_write_refused";
+/** A partial change outside the agent's folders, refused with a note to the agent. */
+export const AGENT_OUTSIDE_CHANGE_REFUSED = "agent_outside_change_refused";
+
+/** The files of these writes that land outside the agent's folders, as policy resolves them. */
+async function outsideWrites(
+  scope: PermissionScope,
+  calls: readonly Omit<LocalToolCall, "id">[],
+  id: string,
+  signal: AbortSignal,
+) {
+  const outside: string[] = [];
+  for (const [index, call] of calls.entries()) {
+    try {
+      if (
+        typeof call.input.path === "string" &&
+        (await delegatedWriteOutside(
+          scope.local,
+          scope.context,
+          { ...call, id: `${id}-w${index}` },
+          signal,
+        ))
+      )
+        outside.push(call.input.path);
+    } catch {
+      // Not judged here: the ordinary gate below judges the same write and fails closed.
+    }
+  }
+  return outside;
 }
 
 function chooseOption(
@@ -349,6 +546,19 @@ function chooseOption(
     if (option) return { outcome: { outcome: "selected", optionId: option.optionId } };
   }
   return { outcome: { outcome: "cancelled" } };
+}
+
+/** An error's name and code for the log (SQLite, RPC and exec errors carry fixed codes). */
+function errorKind(error: unknown) {
+  if (!(error instanceof Error)) return { errorName: typeof error };
+  const { code, errcode } = error as { code?: unknown; errcode?: unknown };
+  return {
+    errorName: error.name.slice(0, 64),
+    ...(typeof code === "string" || typeof code === "number"
+      ? { code: String(code).slice(0, 64) }
+      : {}),
+    ...(typeof errcode === "number" ? { errcode } : {}),
+  };
 }
 
 export async function answerPermission(
@@ -363,7 +573,12 @@ export async function answerPermission(
   const announced =
     announcedCalls?.get(requested.toolCallId) ??
     (webId ? announcedCalls?.inFlight(webId) : undefined);
-  const own = inputFacts(requested.rawInput, requested.locations, requested.kind);
+  const own = inputFacts(
+    requested.rawInput,
+    requested.locations,
+    requested.kind,
+    (requested as { content?: unknown }).content,
+  );
   // The request's own fields win; what it omits comes from the step the agent announced.
   const facts = mergeFacts(announced?.facts, own);
   const command = facts.command;
@@ -375,8 +590,12 @@ export async function answerPermission(
     outside && !command && announced?.kind && LOCAL_KINDS.has(announced.kind)
       ? announced.kind
       : undefined;
+  // Antigravity asks about a file outside its workspace as "other" (titled `File <path>`); the
+  // argument names of its tool say what the step does with that file.
+  const namedKind = reportedKind === "other" && !outside ? facts.namedKind : undefined;
   // Some adapters label commands by what they do, such as reading a file or searching a folder.
-  const kind: ToolKind = announced?.executes || command ? "execute" : (outsideKind ?? reportedKind);
+  const kind: ToolKind =
+    announced?.executes || command ? "execute" : (outsideKind ?? namedKind ?? reportedKind);
   // A command runs where the request says, else where the announced same command said, else in
   // the session folder. OpenCode's outside-folder ask names the folder; with several, the card.
   const announcedCwd = announced?.facts.command === command ? announced?.facts.cwd : undefined;
@@ -455,9 +674,10 @@ export async function answerPermission(
     scope.audit({ allowed: false, reason: "authorization_failed" }, kind, false);
     return chooseOption(params, ["reject_once", "reject_always"]);
   }
-  // A sandboxed agent's terminal is fixed to its folders at launch, so a card allowing it to write
-  // elsewhere could only let it fail (owner 2026-12-02): Pi Bot runs that command itself, after
-  // its own card, and the agent's own attempt is refused so the command never runs twice.
+  // A sandboxed agent's terminal is fixed at launch to its folders and its network allowlist, so a
+  // card allowing it to write elsewhere or reach another website could only let it fail (owner
+  // 2026-12-02): Pi Bot runs that command itself, after its own card, and the agent's own attempt
+  // is refused so the command never runs twice. The agent's allowlist itself never widens.
   const single = calls.length === 1 ? calls[0] : undefined;
   if (
     !scope.unisolated &&
@@ -467,16 +687,27 @@ export async function answerPermission(
     typeof single.input.command === "string" &&
     typeof single.input.cwd === "string"
   ) {
-    let writes: readonly string[] = [];
+    let reach: DelegatedReach = { outsideWrites: [], domains: [] };
     try {
-      writes = await delegatedOutsideWrites(local, context, { ...single, id }, signal);
+      reach = await delegatedCommandReach(
+        local,
+        context,
+        { ...single, id },
+        scope.agentNetwork,
+        signal,
+      );
     } catch {
       // Not judged here: the ordinary gate below judges the same call and fails closed.
     }
-    if (writes.length) {
+    if (reach.outsideWrites.length || reach.domains.length) {
       let ran = false;
       try {
-        ran = await scope.runForAgent({ command: single.input.command, cwd: single.input.cwd });
+        ran = await scope.runForAgent({
+          command: single.input.command,
+          cwd: single.input.cwd,
+          outsideWrites: reach.outsideWrites.length > 0,
+          domains: reach.domains,
+        });
       } catch {
         // Pi Bot's own run recorded its failure; the agent's request is refused either way.
       }
@@ -487,6 +718,34 @@ export async function answerPermission(
       );
       return chooseOption(params, ["reject_once", "reject_always"]);
     }
+  }
+  // The same for files (owner 2026-12-05): a card allowing the agent to change a file outside
+  // its folders could only let its own attempt fail. A whole new file Pi Bot writes itself, after
+  // its own card; a partial edit nobody can make for it, so the agent is told to ask for the
+  // folder. Either way the agent's own attempt is refused, so the file is never written twice.
+  const outsideFiles =
+    !scope.unisolated &&
+    scope.writeForAgent &&
+    (kind === "edit" || kind === "delete" || kind === "move") &&
+    calls.length > 0 &&
+    calls.every((call) => call.tool === "write_file")
+      ? await outsideWrites(scope, calls, id, signal)
+      : [];
+  if (outsideFiles.length && scope.writeForAgent) {
+    const content = facts.newContent;
+    const path = typeof single?.input.path === "string" ? single.input.path : undefined;
+    let reason = AGENT_OUTSIDE_CHANGE_REFUSED;
+    if (kind === "edit" && path && content !== undefined) {
+      let wrote = false;
+      try {
+        wrote = await scope.writeForAgent({ path, content, createOnly: facts.createOnly === true });
+      } catch {
+        // Pi Bot's own write recorded its failure; the agent's request is refused either way.
+      }
+      reason = wrote ? PIBOT_WROTE_FOR_AGENT : PIBOT_WRITE_REFUSED;
+    } else scope.cannotChangeForAgent?.(outsideFiles);
+    scope.audit({ allowed: false, reason }, kind, true);
+    return chooseOption(params, ["reject_once", "reject_always"]);
   }
   // An unclassified action may also run a command outside the Windows sandbox.
   const unisolatedCommand = scope.unisolated && (kind === "execute" || kind === "other");
@@ -515,6 +774,7 @@ export async function answerPermission(
           { ...call, id: calls.length > 1 ? `${id}-${index}` : id },
           {
             unisolated: scope.unisolated,
+            ...(scope.confirmReadOnlyCommand ? { confirmReadOnlyCommand: true } : {}),
             signal,
             title: cardTitle,
             ...(scope.cardContext ? { cardContext: scope.cardContext } : {}),
@@ -522,9 +782,21 @@ export async function answerPermission(
         );
         if (!decision.allowed) break;
       }
-  } catch {
+  } catch (error) {
     // Fail closed: nothing below may leave an earlier "allowed" standing.
     decision = { allowed: false, reason: "authorization_failed" };
+    // Only the error's kind: its message may carry the command or a path.
+    if (!signal.aborted)
+      local.deps.logger.warn(
+        JSON.stringify({
+          module: "external-agent",
+          event: "permission_authorization_failed",
+          botId: context.botId,
+          runId: context.runId,
+          actionKind: kind,
+          ...errorKind(error),
+        }),
+      );
     try {
       // Command preparation must succeed before command policy can allow the request.
       if (!signal.aborted && kind !== "execute" && !unisolatedCommand) decision = await ask();
@@ -544,6 +816,9 @@ export async function answerPermission(
           // Bookkeeping cannot grant or revoke the already decided permission.
           local.deps.logger.warn("External agent before-image unavailable");
         });
+  // An allow reaching here was decided by Pi Bot's gate, which wrote its own approval record
+  // (automatic or a card); the records page therefore keeps this row behind 「显示内部事件」
+  // (protocol-base audit-quiet.ts).
   scope.audit(decision, kind, calls.length > 0);
   return chooseOption(params, decision.allowed ? ["allow_once"] : ["reject_once", "reject_always"]);
 }

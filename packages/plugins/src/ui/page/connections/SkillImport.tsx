@@ -19,6 +19,7 @@ import type {
 import { Button, Combobox, TextField } from "@pibot/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ImportPlugin } from "../../setup/ImportPlugin.tsx";
+import { useConnectorsPorts } from "../../shell/ports.tsx";
 import { useConnectorRead } from "../../shell/remote.ts";
 import styles from "./connections.module.css";
 
@@ -32,6 +33,7 @@ type Candidate = SkillLinkListing["skills"][number];
  */
 const CODES = new Set([
   "skill_import_invalid",
+  "skill_installation_template",
   "skill_secret_invalid",
   "skill_secret_windows",
   "skill_import_unsupported",
@@ -79,6 +81,7 @@ function errorKey(error: unknown): TranslationKey {
  */
 const NOTHING_WRITTEN = new Set([
   "skill_import_invalid",
+  "skill_installation_template",
   "skill_secret_invalid",
   "skill_import_unsupported",
   "skill_import_too_large",
@@ -94,7 +97,7 @@ function writtenState(error: unknown): "none" | "unknown" {
 }
 
 /** People read sizes; bytes stay internal and exact. */
-function size(bytes: number): string {
+export function size(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];
   let value = bytes / 1024;
@@ -170,6 +173,85 @@ function Compatibility({ report }: { report: Compat | undefined }) {
   );
 }
 
+function CliProgram({
+  program,
+  template,
+  botId,
+  skillName,
+}: {
+  program: NonNullable<SkillImportDetails["cliPrograms"]>[number];
+  template: boolean;
+  botId: string;
+  skillName: string;
+}) {
+  const { t } = useSettings();
+  const { SkillProgramSetup } = useConnectorsPorts();
+  const [copied, setCopied] = useState(false);
+  // This preview is not read again after an install; the card's own line then says it is here.
+  const [resolved, setResolved] = useState(false);
+  // An installation template is not imported at all, so nothing is offered for it.
+  if (SkillProgramSetup && !template)
+    return (
+      <div className={styles.summaryCard}>
+        {!program.managed && !resolved && !(program.status === "missing" && program.offer) && (
+          <p className={styles.note}>
+            {t(`skills.preview.cli.${program.status}`, { name: program.name })}
+          </p>
+        )}
+        {(program.status !== "found" || program.managed) && (
+          <SkillProgramSetup
+            botId={botId}
+            skillName={skillName}
+            program={program}
+            onResolved={() => setResolved(true)}
+          />
+        )}
+        {program.configFolder && (
+          <p className={styles.note}>
+            {t("skills.preview.cli.configFolder", { path: program.configFolder })}
+          </p>
+        )}
+      </div>
+    );
+  return (
+    <div className={styles.summaryCard}>
+      <p className={styles.note}>
+        {t(`skills.preview.cli.${program.status}`, { name: program.name })}
+      </p>
+      {(template || program.status !== "found") && program.install && (
+        <>
+          <p className={styles.note}>{t("skills.preview.cli.install")}</p>
+          <p className={`${styles.note} ${styles.cliCommand}`}>
+            <code>{program.install}</code>
+          </p>
+          <Button
+            variant="secondary"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(program.install ?? "");
+                setCopied(true);
+              } catch {
+                // The displayed command remains selectable when clipboard access is unavailable.
+                setCopied(false);
+              }
+            }}
+          >
+            {t(copied ? "skills.preview.cli.copied" : "skills.preview.cli.copy")}
+          </Button>
+        </>
+      )}
+      {(template || program.status !== "found") && !program.install && (
+        <p className={styles.note}>{t("skills.preview.cli.instructions")}</p>
+      )}
+      {program.configFolder && (
+        <p className={styles.note}>
+          {t("skills.preview.cli.configFolder", { path: program.configFolder })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * One preview for every source — folder, zip and link all read the same details.
  * 带过来 (another AI tool's skill) reuses it too, so every way in shows the same facts.
@@ -178,10 +260,19 @@ export function PreviewBody({
   details,
   source,
   botName,
+  hidePrograms = false,
+  startsOff = false,
 }: {
   details: SkillImportDetails;
   source: string;
   botName: string;
+  /**
+   * 带过来 saves skills turned off and unassigned (the result card then offers 「给 Bot 用」), so
+   * naming the owning Bot here contradicted what happened next.
+   */
+  startsOff?: boolean;
+  /** The batch preview handles programs once per program above its list. */
+  hidePrograms?: boolean;
 }) {
   const { t } = useSettings();
   const summary = details.summary;
@@ -204,18 +295,19 @@ export function PreviewBody({
                 count: summary.fileCount,
               })}
             </p>
-            {largest && (
-              <p className={styles.note}>
-                <strong>{t("skills.preview.largest")}</strong> ·{" "}
-                {t("skills.preview.largestValue", {
-                  name: largest.name,
-                  size: size(largest.bytes),
-                })}
-              </p>
-            )}
           </>
         )}
-        <p className={styles.note}>{t("skills.preview.storage")}</p>
+        {details.installationTemplate ? (
+          <p role="alert" className={styles.error}>
+            {details.cliPrograms?.length
+              ? t("skills.preview.cli.template", {
+                  names: details.cliPrograms.map((program) => program.name).join(", "),
+                })
+              : t("skills.preview.cli.templateUnknown")}
+          </p>
+        ) : startsOff ? null : (
+          <p className={styles.note}>{t("skills.preview.storage")}</p>
+        )}
       </section>
       <section className={styles.card}>
         <h3>{t("skills.preview.runtime")}</h3>
@@ -231,17 +323,41 @@ export function PreviewBody({
                 : ""}
             </p>
           ))
-        ) : (
+        ) : !details.cliPrograms?.length ? (
           <p className={styles.note}>{t("skills.preview.noRuntime")}</p>
-        )}
-        {environment.length > 0 && (
-          <p className={styles.note}>
-            {t("skills.preview.environment", {
-              names: environment.map((item) => item.name).join(", "),
-            })}
-          </p>
-        )}
+        ) : null}
+        {!hidePrograms &&
+          details.cliPrograms?.map((program) => (
+            <CliProgram
+              key={program.name}
+              program={program}
+              template={!!details.installationTemplate}
+              botId={details.botId}
+              skillName={details.document.name}
+            />
+          ))}
       </section>
+      {(largest || environment.length > 0) && (
+        <details className={styles.previewDetails}>
+          <summary>{t("skills.preview.moreDetails")}</summary>
+          {largest && (
+            <p className={styles.note}>
+              <strong>{t("skills.preview.largest")}</strong> ·{" "}
+              {t("skills.preview.largestValue", {
+                name: largest.name,
+                size: size(largest.bytes),
+              })}
+            </p>
+          )}
+          {environment.length > 0 && (
+            <p className={styles.note}>
+              {t("skills.preview.environment", {
+                names: environment.map((item) => item.name).join(", "),
+              })}
+            </p>
+          )}
+        </details>
+      )}
       {licenses.length > 0 && (
         <section className={styles.card}>
           <p className={styles.note}>{t("skills.preview.licenseImpact")}</p>
@@ -256,9 +372,13 @@ export function PreviewBody({
         </section>
       )}
       <Compatibility report={details.compatibility} />
-      <p className={styles.note}>
-        <strong>{t("skills.preview.assign")}</strong> · {botName}
-      </p>
+      {startsOff ? (
+        <p className={styles.note}>{t("skills.preview.startsOff")}</p>
+      ) : (
+        <p className={styles.note}>
+          <strong>{t("skills.preview.assign")}</strong> · {botName}
+        </p>
+      )}
       {details.skipped > 0 && (
         <p className={styles.note}>{t("skills.import.skipped", { count: details.skipped })}</p>
       )}
@@ -700,7 +820,7 @@ export function SkillImportDialog({
   };
 
   const runImport = async () => {
-    if (!peer || phase.at !== "preview") return;
+    if (!peer || phase.at !== "preview" || phase.details.installationTemplate) return;
     const { details, source, rest } = phase;
     const controller = beginCall();
     setBusy("import");
@@ -937,6 +1057,9 @@ export function SkillImportDialog({
                 <span>
                   {skill.name}
                   <small>{skill.description}</small>
+                  {skill.installationTemplate && (
+                    <small>{t("skills.preview.cli.templateShort")}</small>
+                  )}
                 </span>
                 <span className={styles.tag}>
                   {[size(skill.bytes), ...skill.runtimes].join(" · ")}
@@ -1020,9 +1143,44 @@ export function SkillImportDialog({
                 : t("skills.preview.only")}
             </span>
             <Button variant="secondary" disabled={cancelling} onClick={requestClose}>
-              {t("common.cancel")}
+              {t(
+                phase.details.installationTemplate && !phase.rest.length
+                  ? "skills.preview.close"
+                  : "common.cancel",
+              )}
             </Button>
-            {uncertain ? (
+            {phase.details.installationTemplate ? (
+              phase.rest.length > 0 && (
+                <Button
+                  variant="secondary"
+                  disabled={!!busy || cancelling}
+                  onClick={async () => {
+                    const [next, ...rest] = phase.rest;
+                    const sourceId = live.current.sourceId;
+                    if (!peer || !next || !sourceId || call.current || stopping.current) return;
+                    const controller = beginCall();
+                    setBusy("preview");
+                    try {
+                      await peer.call(
+                        "skills.cancelPreview",
+                        { previewId: phase.details.previewId },
+                        { timeoutMs: 30_000, signal: controller.signal },
+                      );
+                      if (!alive.current || controller.signal.aborted) return;
+                      live.current.previewId = undefined;
+                      await previewOf(sourceId, next, rest, phase.source);
+                    } catch (failure) {
+                      if (alive.current && !controller.signal.aborted) setError(errorKey(failure));
+                    } finally {
+                      if (call.current === controller) call.current = undefined;
+                      settle();
+                    }
+                  }}
+                >
+                  {t("common.skip")}
+                </Button>
+              )
+            ) : uncertain ? (
               <Button variant="secondary" onClick={() => requestClose()}>
                 {t("skills.preview.close")}
               </Button>

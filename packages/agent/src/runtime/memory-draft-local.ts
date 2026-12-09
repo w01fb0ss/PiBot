@@ -1,4 +1,4 @@
-// Use Ollama's native loopback server only when it attests that cloud features are disabled.
+// Only send text to a model verified as installed locally on the fixed loopback server.
 import { request as httpRequest } from "node:http";
 import { z } from "zod";
 import { AgentError } from "../core/errors.ts";
@@ -7,12 +7,11 @@ import { memoryDraftInstruction, parseMemoryDraft } from "./memory-draft.ts";
 import { memoryRequestError } from "./memory-draft-recovery.ts";
 import { retryAfterMillis } from "./request-recovery.ts";
 
-const statusSchema = z.object({ cloud: z.object({ disabled: z.literal(true) }) });
 const tagsSchema = z.object({ models: z.array(z.object({ name: z.string() })).max(1000) });
 const modelSchema = z.object({
   capabilities: z.array(z.string()),
-  remote_host: z.string().optional(),
-  remote_model: z.string().optional(),
+  remote_host: z.string().nullable().optional(),
+  remote_model: z.string().nullable().optional(),
 });
 const localContext = 8192;
 const localOutput = 1024;
@@ -35,7 +34,7 @@ const resultSchema = z.object({
 });
 
 function requestJson(
-  path: "/api/status" | "/api/tags" | "/api/show" | "/api/chat",
+  path: "/api/tags" | "/api/show" | "/api/chat",
   signal: AbortSignal,
   body?: string,
 ) {
@@ -93,8 +92,6 @@ export async function quoteLocalMemoryDraft({
 > {
   const probe = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
   try {
-    const status = await requestJson("/api/status", probe);
-    if (!statusSchema.safeParse(status).success) return undefined;
     const tags = tagsSchema.safeParse(await requestJson("/api/tags", probe));
     if (!tags.success) return undefined;
     const installed = tags.data.models.map(({ name }) => name).filter(isLocalModel);
@@ -146,8 +143,22 @@ export async function draftLocalMemories(request: MemoryDraftRequest, signal: Ab
     Buffer.byteLength(instruction) + Buffer.byteLength(text) + localOverhead + localOutput;
   if (!budget || tokens > budget.tokens || tokens > localContext)
     throw new AgentError("budget_exhausted");
-  const status = await requestJson("/api/status", signal);
-  if (!statusSchema.safeParse(status).success) throw new AgentError("no_model");
+  const installed = tagsSchema.safeParse(await requestJson("/api/tags", signal));
+  if (
+    !installed.success ||
+    !installed.data.models.some(({ name }) => name === model.id || name === `${model.id}:latest`)
+  )
+    throw new AgentError("no_model");
+  const verified = modelSchema.safeParse(
+    await requestJson("/api/show", signal, JSON.stringify({ model: model.id })),
+  );
+  if (
+    !verified.success ||
+    !verified.data.capabilities.includes("completion") ||
+    verified.data.remote_host ||
+    verified.data.remote_model
+  )
+    throw new AgentError("no_model");
   const usage = { tokens, costUsd: 0, modelProvider: model.provider, modelId: model.id };
   const result = resultSchema.parse(
     await requestJson(

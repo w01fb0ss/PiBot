@@ -1,4 +1,9 @@
-import { type AttachmentInput, RpcError, RpcErrorCodes } from "@pibot/protocol-base";
+import {
+  type AttachmentInput,
+  legacyOfficeFormat,
+  RpcError,
+  RpcErrorCodes,
+} from "@pibot/protocol-base";
 import { z } from "zod";
 import type { OfficePort } from "../../runtime/media/office-port.ts";
 import { invalidAttachment } from "./attachment-files.ts";
@@ -24,7 +29,8 @@ export async function convertFile(
   cache: string | undefined,
   signal: AbortSignal,
   officePort?: () => OfficePort,
-): Promise<ExtractedAttachment> {
+  botId?: string,
+): Promise<ExtractedAttachment | undefined> {
   const pdf = input.mimeType === "application/pdf";
   const docx = input.name.toLowerCase().endsWith(".docx");
   const office = input.name.toLowerCase().endsWith(".xlsx")
@@ -32,12 +38,39 @@ export async function convertFile(
     : input.name.toLowerCase().endsWith(".pptx")
       ? "pptx"
       : undefined;
-  if (pdf && bytes.subarray(0, 5).toString("ascii") !== "%PDF-") invalidAttachment();
+  // PDF readers accept a header in the first 1024 bytes, including files with a leading BOM.
+  if (pdf && !bytes.subarray(0, 1024).includes(Buffer.from("%PDF-"))) invalidAttachment();
   if (docx && !bytes.subarray(0, 4).equals(Buffer.from([80, 75, 3, 4]))) invalidAttachment();
   if (cache !== undefined) {
     const line = cache.indexOf("\n");
-    if (line < 0) invalidAttachment();
-    return { ...cacheSchema.parse(JSON.parse(cache.slice(0, line))), text: cache.slice(line + 1) };
+    try {
+      if (line < 0) invalidAttachment();
+      return {
+        ...cacheSchema.parse(JSON.parse(cache.slice(0, line))),
+        text: cache.slice(line + 1),
+      };
+    } catch (error) {
+      // A corrupt preview cache is not a corrupt original PDF; try the original again.
+      if (!pdf) throw error;
+    }
+  }
+  const legacy = legacyOfficeFormat(input.name);
+  if (legacy) {
+    try {
+      const port = officePort?.();
+      const converted =
+        botId && (await port?.convertAttachment?.(bytes, legacy.source, botId, signal));
+      if (!converted || !port) return undefined;
+      const data = Buffer.from(converted.bytes);
+      if (converted.format === "docx") return await extractAttachment(data, false, signal);
+      if (converted.format !== "txt") return await port.extract(data, converted.format, signal);
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
+      return { text: text.slice(0, 1_000_000), totalChars: text.length, scanned: false, pages: 0 };
+    } catch {
+      // A failed decoder must not lose the original file. Cancellation still cancels the send.
+      signal.throwIfAborted();
+      return undefined;
+    }
   }
   if (pdf || docx) return extractAttachment(bytes, pdf, signal);
   if (office) {

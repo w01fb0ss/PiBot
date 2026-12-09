@@ -9,7 +9,11 @@ import { useRuntimeHealth } from "../../../app/runtime-health.ts";
 import { useDisplayConversation } from "../../../app/startup-display.tsx";
 import { useChatFolders } from "../../folders/use-chat-folders.ts";
 import { useCatalog } from "../../workspace/profile/catalog.ts";
-import { useComposerDraft, useRetryDraft } from "../composer/composer-drafts.tsx";
+import {
+  useComposerDraft,
+  useDraftTopicOptions,
+  useRetryDraft,
+} from "../composer/composer-drafts.tsx";
 import { useAttachmentDrop } from "../composer/useAttachmentDrop.ts";
 import { useAttachments } from "../composer/useAttachments.ts";
 import { useInputHistory } from "../composer/useInputHistory.ts";
@@ -85,14 +89,15 @@ export function useChatState({ peer, target, visible, disconnected }: ConnectedC
     view.focus,
     navigate,
   ]);
-  const [text, setText] = useComposerDraft(
+  const draftKey = JSON.stringify([
+    "dm",
+    targetBotId ?? state.bot?.id,
+    draftId ?? state.conversationId ?? topicId,
+  ]);
+  const [text, setText] = useComposerDraft(peer, draftKey, controller.pendingAddition()?.text);
+  const [draftOptions, setDraftOptions, clearDraftOptions] = useDraftTopicOptions(
     peer,
-    JSON.stringify([
-      "dm",
-      targetBotId ?? state.bot?.id,
-      draftId ?? state.conversationId ?? topicId,
-    ]),
-    controller.pendingAddition()?.text,
+    draftId ? JSON.stringify(["dm", targetBotId ?? state.bot?.id, draftId]) : undefined,
   );
   const retryDraft = useRetryDraft(
     peer,
@@ -229,27 +234,32 @@ export function useChatState({ peer, target, visible, disconnected }: ConnectedC
     state.historyError ||
     state.metadataLoading ||
     state.metadataError;
+  const activeModelOverride = isDraft ? draftOptions?.modelOverride : topic.modelOverride;
   const overrideImages = useOverrideModels(
     peer,
-    state.bot?.category === "image" && topic.modelOverride ? "image" : undefined,
+    state.bot?.category === "image" && activeModelOverride ? "image" : undefined,
   );
-  const model = topic.modelOverride
-    ? findOverrideModel([...state.models, ...overrideImages.models], topic.modelOverride)
+  const model = activeModelOverride
+    ? findOverrideModel([...state.models, ...overrideImages.models], activeModelOverride)
     : state.bot?.category === "image"
       ? currentImageModel(state)
       : state.models.find(
           (item) => item.provider === state.bot?.modelProvider && item.id === state.bot?.modelId,
         );
-  const attachments = useAttachments(
-    state.bot?.category === "image" ||
-      (model && "input" in model ? model.input.includes("image") : false),
-    draftLocked,
-    controller.pendingAddition()?.attachments,
-  );
-  const attachmentDrop = useAttachmentDrop(attachments.add, visible && !topic.locked);
   const agentBot = state.bot?.kind === "agent";
   // A draft topic has no session yet: the Bot's last known commands stand in.
   const agentOptions = useAgentOptions(state.bot?.id ?? "", state.conversationId, agentBot);
+  const attachments = useAttachments(
+    // Unknown ACP capability must reach the run, which checks the actual initialize result.
+    agentBot
+      ? agentOptions.acceptsImages !== false
+      : state.bot?.category === "image" ||
+          (model && "input" in model ? model.input.includes("image") : false),
+    draftLocked,
+    controller.pendingAddition()?.attachments,
+    agentBot ? state.bot?.name : undefined,
+  );
+  const attachmentDrop = useAttachmentDrop(attachments.add, visible && !topic.locked);
   const modelsSettings = useCallback(() => {
     if (state.bot) openWorkspace({ name: "profile", botId: state.bot.id });
     else openSettings("models", "pi-model");
@@ -279,6 +289,9 @@ export function useChatState({ peer, target, visible, disconnected }: ConnectedC
     state,
     text,
     setText,
+    draftOptions,
+    setDraftOptions,
+    clearDraftOptions,
     retryDraft,
     reply,
     mediaError,

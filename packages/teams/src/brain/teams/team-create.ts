@@ -139,13 +139,17 @@ export function createTeam(context: CreateTeamContext, input: CreateTeamInput) {
       name = `${g.name.slice(0, 200 - suffix.length)}${suffix}`;
     }
     names.add(name);
-    const group = groups.create({
-      name: r(name),
-      botIds: g.members.map((ref) => refs.get(ref) as string),
-      coordinatorBotId: refs.get(g.coordinator),
-      announcement: r(g.announcement),
-      autoRoundLimit: g.autoRoundLimit,
-    });
+    const starts = (input.quickStarts?.(index) ?? g.quickStarts ?? []).map(r);
+    const group = groups.create(
+      {
+        name: r(name),
+        botIds: g.members.map((ref) => refs.get(ref) as string),
+        coordinatorBotId: refs.get(g.coordinator),
+        announcement: r(g.announcement),
+        autoRoundLimit: g.autoRoundLimit,
+      },
+      starts.length ? { quickStarts: starts, quickStartsSource: "template" } : undefined,
+    );
     if (g.verification) new GroupVerificationRulesRepo(context.db).set(group.id, g.verification);
     if (section) sidebar.update(`group:${group.id}`, { groupId: section.id });
     if (g.welcome) {
@@ -159,13 +163,12 @@ export function createTeam(context: CreateTeamContext, input: CreateTeamInput) {
             ? `暂未加入：${skipped.join("、")}（还没有能生图的模型，之后可以在「新建 Bot」里补上）。`
             : `Not added yet: ${skipped.join(", ")} (no image generation model yet; add it later from New Bot).`,
         );
-      const starts = input.quickStarts?.(index) ?? g.quickStarts ?? [];
       new MessagesRepo(context.db).create({
         conversationId: group.conversationId,
         botId: group.coordinatorBotId,
         role: "assistant",
         content: r(lines.join("\n\n")),
-        ...(starts.length ? { usage: { groupQuickStarts: starts.map(r) } } : {}),
+        ...(starts.length ? { usage: { groupQuickStarts: starts } } : {}),
         status: "done",
       });
     }

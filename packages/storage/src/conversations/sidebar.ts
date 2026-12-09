@@ -23,7 +23,8 @@ export class SidebarRepo {
     const row = this.db
       .prepare(`SELECT
         (SELECT COUNT(*) FROM bots WHERE archived_at IS NOT NULL) +
-        (SELECT COUNT(*) FROM groups WHERE archived_at IS NOT NULL) AS count`)
+        (SELECT COUNT(*) FROM groups g WHERE archived_at IS NOT NULL
+          AND NOT EXISTS(SELECT 1 FROM channel_group_scopes s WHERE s.group_id=g.id)) AS count`)
       .get();
     return Number(row?.count ?? 0);
   }
@@ -47,7 +48,8 @@ export class SidebarRepo {
       kind === "dm"
         ? this.db.prepare("SELECT 1 FROM bots WHERE id=? AND archived_at IS NULL").get(id as string)
         : this.db
-            .prepare("SELECT 1 FROM groups WHERE id=? AND archived_at IS NULL")
+            .prepare(`SELECT 1 FROM groups g WHERE id=? AND archived_at IS NULL
+              AND NOT EXISTS(SELECT 1 FROM channel_group_scopes s WHERE s.group_id=g.id)`)
             .get(id as string);
     if (!active) throw new TypeError("Unknown active sidebar target");
     this.db
@@ -73,6 +75,7 @@ export class SidebarRepo {
       const groups = this.db
         .prepare(`INSERT INTO sidebar_entries(conversation_key,bot_id,chat_group_id)
           SELECT 'group:' || g.id, NULL, g.id FROM groups g WHERE g.archived_at IS NULL
+          AND NOT EXISTS(SELECT 1 FROM channel_group_scopes s WHERE s.group_id=g.id)
           AND NOT EXISTS (SELECT 1 FROM sidebar_entries e WHERE e.conversation_key='group:' || g.id)
           ON CONFLICT DO NOTHING`)
         .run().changes;
@@ -119,7 +122,16 @@ export class SidebarRepo {
       return this.get(key) as SidebarEntry;
     });
   }
-  activity(key: string, unread: boolean): SidebarEntry {
+  activity(key: string, unread: boolean): SidebarEntry | undefined {
+    const [kind, id] = SidebarKeySchema.parse(key).split(":");
+    // Activity for an IM-only group remains in its transcript and approval card. It must
+    // neither create a desktop entry nor fail a run because there is no sidebar row.
+    if (
+      kind === "group" &&
+      id &&
+      this.db.prepare("SELECT 1 FROM channel_group_scopes WHERE group_id=?").get(id)
+    )
+      return undefined;
     return this.update(key, { hiddenAt: null, unread });
   }
   list(page: Page = {}, includeHidden = false): SidebarEntry[] {

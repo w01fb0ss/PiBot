@@ -6,6 +6,13 @@ import {
 } from "./settings-allowlist.ts";
 import { todoPhoneMethods, todoPhoneReads } from "./todos-allowlist.ts";
 
+export const phoneGroupEvidenceReads = [
+  "remote.groupEvidence.list",
+  "remote.groupEvidence.thumbnail",
+  "remote.groupEvidence.read",
+  "remote.groupEvidence.verify",
+] as const;
+
 export const phoneMethods = [
   "bots.list",
   "groups.list",
@@ -34,6 +41,8 @@ export const phoneMethods = [
   // desktop task panel's reads), and the two actions that panel offers. Narrowed below.
   "groups.plan.current",
   "groups.plan.progress",
+  ...phoneGroupEvidenceReads,
+  "remote.groupEvidence.export",
   "groups.workflow.resolve",
   "groups.plan.resolve",
   // A plan waiting for the user's choice shows in the phone's inbox with the desktop card's
@@ -49,6 +58,17 @@ export const phoneMethods = [
   "routines.pauseAll",
   "routines.resumeAll",
   "routines.runNow",
+  "routines.preauth.list",
+  "routines.preauth.revoke",
+  "routines.permissions.get",
+  "routines.autoApprove.get",
+  "routines.rerunBlockedStep",
+  "routines.firstRun.summary",
+  "routines.firstRun.promote",
+  // Owner 2026-12-05: a Bot's routine proposal card can be confirmed or declined on the phone,
+  // exactly as proposed (edits and answers are refused below and stay on the computer).
+  "routines.proposals",
+  "routines.proposal.resolve",
   "runs.retry",
   // The work receipt under a reply and in task detail (counts and labels, no content).
   "runs.receipt",
@@ -62,6 +82,12 @@ export const phoneMethods = [
   "approvals.groupTimeline",
   "approvals.groupFocus",
   "approvals.resolve",
+  "approvals.phoneReview",
+  "computer.grant.resolve",
+  "computer.status",
+  "computer.foreground.resolve",
+  "credentials.login.resolve",
+  "drafts.resolve",
   "inbox.list",
   "inbox.counts",
   "devices.self",
@@ -160,10 +186,16 @@ const phoneReads = new Set<string>([
   "groups.tasks.summary",
   "groups.plan.current",
   "groups.plan.progress",
+  ...phoneGroupEvidenceReads,
   "continuations.list",
   "routines.runs",
   "routines.history",
   "routines.summary",
+  "routines.preauth.list",
+  "routines.permissions.get",
+  "routines.autoApprove.get",
+  "routines.firstRun.summary",
+  "routines.proposals",
   "runs.receipt",
   "teams.dispatches",
   // The default Pi's health-check list card under its reply (ids, names, states, reason codes).
@@ -171,6 +203,8 @@ const phoneReads = new Set<string>([
   "approvals.pending",
   "approvals.groupTimeline",
   "approvals.groupFocus",
+  "approvals.phoneReview",
+  "computer.status",
   "inbox.list",
   "inbox.counts",
   "devices.self",
@@ -195,6 +229,8 @@ const phoneReads = new Set<string>([
   "bots.profile",
   "models.list",
   "memory.list",
+  "memory.graph.list",
+  "memory.graph.detail",
   "skills.list",
   "skills.get",
   "routines.list",
@@ -281,15 +317,22 @@ export function restrictPhoneParams(method: string, params: unknown) {
   // Attachments arrive only as `attachmentIds` of this session's uploads (gateway.ts
   // checks each); inline data would bypass the frame-sized upload and its accounting.
   if (method === "chat.send")
-    denied(["attachments", "workplace", "initialMode", "replyToMessageId"]);
+    denied(["attachments", "workplace", "initialMode", "replyToMessageId", "draftOptions"]);
   if (method === "runs.retry") {
     denied(["model", "thinkingLevel"]);
     // A phone cannot attest that local side effects have been inspected on this computer.
     if (input.verifiedSideEffects)
       throw new RpcError(RpcErrorCodes.invalidParams, "remote_side_effect_verification_required");
   }
-  if (method === "approvals.resolve")
-    denied(["rememberSecrets", "preauthorize", "connectorConsent"]);
+  // Paired phones may answer routine approvals with "Always allow for this routine" (`preauthorize: true`);
+  // older phones omit `preauthorize` and remain one-time decisions. `grantWindowsConsent` stays
+  // open: the phone sends it only after the same native unlock it asks before a dangerous allow,
+  // and the brain accepts it only on the card that offered it.
+  if (method === "approvals.resolve") denied(["rememberSecrets", "connectorConsent"]);
+  if (method === "drafts.resolve") denied(["content", "rememberTarget", "rememberTool"]);
+  // The phone shows a read-only summary: changing any detail or filling a missing one needs
+  // the computer's editor, so a phone answer is always the card exactly as the Bot proposed it.
+  if (method === "routines.proposal.resolve") denied(["edits", "answers"]);
   // The phone retries a step that waits for the user, as the desktop decision card does; skip,
   // reassign and the final acceptance change what the plan delivers and stay on the computer.
   if (method === "groups.workflow.resolve" && (input.action !== "retry" || input.ownerBotId))
@@ -302,7 +345,8 @@ export function restrictPhoneParams(method: string, params: unknown) {
   if (method === "execution.set") denied(["limits"]);
   if (method === "chat.append") denied(["attachments", "attachmentIds"]);
   // Choosing folders opens a dialog on the computer; a phone topic inherits the current folders.
-  if (method === "groups.topics.create") denied(["selectFolder", "folderChoiceId", "selection"]);
+  if (method === "groups.topics.create")
+    denied(["selectFolder", "folderChoiceId", "selection", "draftOptions"]);
   // A phone sees a diff only through a run's own recorded snapshots (the same authority as the
   // { runId, path } preview source), never the working tree or arbitrary commits of a folder.
   if ((method === "changes.diff" || method === "changes.lines") && input.scope !== "turn")

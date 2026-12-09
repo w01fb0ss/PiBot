@@ -5,6 +5,7 @@ import { PI_MANAGER_CATEGORIES, RpcError } from "@pibot/protocol-base";
 import { BotsRepo, transaction } from "@pibot/storage";
 import { registerDraftRpc } from "../../conversations/drafts/drafts.ts";
 import type { KernelRegisterRpc } from "../../core/business-rpc.ts";
+import { draftYoloScope } from "../../core/draft-yolo.ts";
 import type { LocalService } from "../../local-service.ts";
 import { grantList } from "../../resources/workplaces/grant-list.ts";
 import { revealWorkingFolder } from "../../resources/workplaces/reveal-folder.ts";
@@ -94,6 +95,9 @@ export function registerLocalRpc(handle: KernelRegisterRpc, local: LocalService)
     local.openLog(runId, toolCallId, signal),
   );
   handle("conversations.yolo.get", ({ conversationId }) => local.yolo.get(conversationId));
+  handle("conversations.yolo.draftScope", (params, { signal }) =>
+    draftYoloScope(local, params, signal),
+  );
   handle("conversations.yolo.enableOnWindows", ({ conversationId, acknowledged }, { signal }) =>
     local.yolo.enableOnWindows(conversationId, acknowledged === true, signal),
   );
@@ -185,6 +189,16 @@ export function registerLocalRpc(handle: KernelRegisterRpc, local: LocalService)
       throw new RpcError(-32602, "pi_manager_no_acp");
     return savePermissions(params);
   });
+  handle("approvals.phoneReview", async ({ id }, { phone, signal }) => {
+    if (!phone) throw new RpcError(-32602, "remote_parameter_unavailable");
+    const approval = approvals.repo.get(id);
+    if (approval?.status !== "pending") throw new RpcError(-32602, "approval_changed");
+    if (approval.draft)
+      return (await local.drafts.phoneReview(id, signal)) ?? { kind: "desktop" as const };
+    return {
+      kind: approval.computer || approval.login ? ("ready" as const) : ("desktop" as const),
+    };
+  });
   handle("approvals.pending", async (params) => approvals.repo.pending(params));
   handle("approvals.groupTimeline", async (params) => approvals.repo.groupTimeline(params));
   handle("approvals.groupFocus", async ({ groupId }) => approvals.repo.groupFocus(groupId));
@@ -193,7 +207,7 @@ export function registerLocalRpc(handle: KernelRegisterRpc, local: LocalService)
   );
   handle(
     "approvals.resolve",
-    (
+    async (
       {
         id,
         decision,
@@ -207,12 +221,23 @@ export function registerLocalRpc(handle: KernelRegisterRpc, local: LocalService)
         allowTaskWeb,
         allowSession,
         allowRun,
+        grantWindowsConsent,
         autoApproveTask,
         conversationId,
       },
       { source, phone },
     ) => {
       const approval = approvals.repo.get(id);
+      // The device consent rides only on the round answer of the card that offered it, from the
+      // person on this computer or the paired phone; an editor (ACP) never gives it.
+      if (
+        grantWindowsConsent &&
+        (decision !== "allow" ||
+          allowRun !== true ||
+          source === "acp" ||
+          approval?.windowsConsentOffer !== true)
+      )
+        throw new RpcError(-32602, "approval_changed");
       if (modelOptionId && phone) throw new RpcError(-32602, "video_approval_changed");
       if (conversationId && approval?.conversationId !== conversationId)
         throw new RpcError(-32602, "Approval conversation changed");
@@ -225,8 +250,10 @@ export function registerLocalRpc(handle: KernelRegisterRpc, local: LocalService)
         PI_MANAGER_CATEGORIES.some((category) => category === approval.category)
       )
         throw new RpcError(-32602, "pi_manager_no_acp");
+      if (phone && (approval?.computer || approval?.login))
+        throw new RpcError(-32602, "approval_changed");
       if (approval?.draft) throw new RpcError(-32602, "Use drafts.resolve for send drafts");
-      return approvals.resolve(
+      const answered = await approvals.resolve(
         id,
         decision,
         remember,
@@ -242,6 +269,11 @@ export function registerLocalRpc(handle: KernelRegisterRpc, local: LocalService)
         allowRun === true,
         autoApproveTask === true,
       );
+      // Recorded only once the round answer was accepted for a live card; a superseded card ran
+      // nothing, so the person agreed to nothing that happened.
+      if (grantWindowsConsent && !answered.superseded)
+        local.yolo.grantWindowsConsentFromCard(id, phone ? "phone" : "user");
+      return answered;
     },
   );
   handle("grants.list", (params, { signal }) => grantList(local, params, signal));

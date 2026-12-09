@@ -1,4 +1,7 @@
 export const toolNamesZh = {
+  "tool.skillCliUnavailable": "技能「{name}」需要的命令行程序可能无法运行。",
+  "tool.skillProgramMissing": "「{name}」要用的 {program} 还没装。",
+  "tool.checkSkillRuntime": "检查技能运行环境",
   "tool.syntaxApproximate": "语法级近似",
   "tool.syntaxApproximateNote": "按名字匹配，可能有误报或漏报；不是类型检查。",
   "tool.inputTranslation": "已翻译为英文：{text}",
@@ -13,6 +16,7 @@ export const toolNamesZh = {
   "tool.memory_update": "更新记忆",
   "tool.memory_remove": "删除记忆",
   "tool.memory_search": "搜索记忆",
+  "tool.memory_get": "读取记忆",
   "tool.memory_read": "读取记忆",
   "tool.code_navigate": "浏览代码",
   "tool.code_outline": "查看文件大纲",
@@ -36,6 +40,10 @@ export const toolNamesZh = {
 } as const;
 
 export const toolNamesEn = {
+  "tool.skillCliUnavailable":
+    "A command-line program required by the skill “{name}” may be unavailable.",
+  "tool.skillProgramMissing": "{program}, which “{name}” uses, isn’t installed yet.",
+  "tool.checkSkillRuntime": "Check skill runtime",
   "tool.syntaxApproximate": "Syntax-level approximation",
   "tool.inputTranslation": "Translated to English: {text}",
   "tool.syntaxApproximateNote":
@@ -51,6 +59,7 @@ export const toolNamesEn = {
   "tool.memory_update": "Update memory",
   "tool.memory_remove": "Remove memory",
   "tool.memory_search": "Search memory",
+  "tool.memory_get": "Read memory",
   "tool.memory_read": "Read memory",
   "tool.code_navigate": "Navigate code",
   "tool.code_outline": "Outline a file",

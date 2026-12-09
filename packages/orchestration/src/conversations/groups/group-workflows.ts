@@ -21,6 +21,8 @@ import { persistPlanOutputs, preparePlanOutputs } from "./group-plan-output-atta
 import { stepMerged } from "./group-plan-step-workspaces.ts";
 import { planStepNames, planSummaryText } from "./group-plan-summary.ts";
 import type { GroupService } from "./group-service.ts";
+import { stepAcceptanceUnverified } from "./group-verdict-evidence.ts";
+import { markStaleVerdicts } from "./group-verdict-freshness.ts";
 import { settlePlanWebConsent } from "./group-web-consent.ts";
 import { GroupWorkflowDecisions } from "./group-workflow-decisions.ts";
 import {
@@ -32,6 +34,7 @@ import {
 } from "./group-workflow-delivery-review.ts";
 import { GroupWorkflowDispatcher } from "./group-workflow-dispatch.ts";
 import { type DispositionKind, stuckSteps } from "./group-workflow-disposition.ts";
+import { heldSteps, planWideDecision } from "./group-workflow-hold.ts";
 import { GroupWorkflowManualReview } from "./group-workflow-manual.ts";
 import { GroupWorkflowPause } from "./group-workflow-pause.ts";
 import { GroupWorkflowProgress, progressOf } from "./group-workflow-progress.ts";
@@ -314,8 +317,11 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
       if (definition) this.createDecision(record, definition, state.attempt);
     }
     const verdictProgress = progressOf(record);
-    // The plan waits for the user's answer on its card: nothing is dispatched or replanned.
-    if (verdictProgress.hold) return;
+    // Owner 2026-12-04 (A109 §5): while the plan waits for the user's answer on its card,
+    // nothing is replanned and the plan does not finish, but only the held steps and their
+    // downstream wait; independent waiting steps are still released and dispatched.
+    const hold = verdictProgress.hold;
+    const heldIds = heldSteps(workflow.contract.steps, hold);
     // A recheck the program skipped with its repair is fine once the user accepted its review.
     const accepted = new Set(
       Object.entries(verdictProgress.verdictRepairs)
@@ -323,6 +329,7 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
         .map(([, recheck]) => recheck),
     );
     if (
+      !hold &&
       this.repo
         .steps(id)
         .some(
@@ -345,7 +352,7 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
         this.progress.stop(record, limit);
         return;
       }
-      if (progressOf(record).requested) {
+      if (!hold && progressOf(record).requested) {
         await this.progress.replan(
           record,
           AbortSignal.any([
@@ -357,15 +364,38 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
         return;
       }
     }
-    if (workflow.source.kind !== "dynamic" && unresolvedVerdicts(progressOf(record)).length) {
+    if (
+      !hold &&
+      workflow.source.kind !== "dynamic" &&
+      unresolvedVerdicts(progressOf(record)).length
+    ) {
       this.progress.stop(record, "verdict_failed");
       return;
     }
+    if (workflow.source.kind === "dynamic") {
+      // A PASS whose checked files changed since it was given must not let a dependent start or
+      // the plan end; marking it stale sends it down the repair path below as a recheck.
+      // Under a hold it still runs, so an independent step never starts on a stale PASS; the
+      // recheck is planned after the hold is answered.
+      await markStaleVerdicts(
+        this.service,
+        this.repo.get(id) ?? record,
+        AbortSignal.any([this.service.signal, this.shutdown.signal]),
+      );
+      const fresh = this.repo.get(id);
+      if (!fresh || !["running", "waiting"].includes(fresh.status)) return;
+      // A hold that appeared meanwhile is read on the next pass; this one only releases
+      // what was outside the hold it started with.
+      if (!hold && progressOf(fresh).hold) return;
+    }
+    // A scope or safety question stops new dispatch everywhere; running steps keep going.
+    if (planWideDecision(this.service, record, this.repo.steps(id))) return;
     const definitions = new Map(workflow.contract.steps?.map((step) => [step.id, step]));
     transaction(this.service.deps.db, () => {
+      const ledger = progressOf(this.repo.get(id) ?? record);
       const current = new Map(this.repo.steps(id).map((item) => [item.stepId, item]));
       for (const item of current.values()) {
-        if (item.status !== "waiting") continue;
+        if (item.status !== "waiting" || heldIds.has(item.stepId)) continue;
         const definition = definitions.get(item.stepId);
         // Maintainers 2026-11-14: a dependent starts from a base that holds its inputs' merged work.
         if (
@@ -375,12 +405,7 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
               !!upstream &&
               ["passed", "skipped"].includes(upstream.status) &&
               stepMerged(this.service, upstream) &&
-              verdictDependencyReady(
-                progressOf(record),
-                dependency,
-                definition,
-                workflow.contract.steps ?? [],
-              )
+              verdictDependencyReady(ledger, dependency, definition, workflow.contract.steps ?? [])
             );
           })
         )
@@ -388,6 +413,7 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
       }
     });
     if (
+      !hold &&
       workflow.source.kind === "dynamic" &&
       verdictRepairReady(this.repo.steps(id), progressOf(this.repo.get(id) ?? record))
     ) {
@@ -400,10 +426,14 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
     }
     for (const item of this.repo.steps(id).filter((step) => step.status === "ready")) {
       if (!this.service.interactive || this.service.pausedFor(record.groupId)) return;
+      if (heldIds.has(item.stepId)) continue;
       const definition = definitions.get(item.stepId);
       if (definition) await this.dispatcher.dispatch(record, workflow, definition, item);
     }
     if (!this.service.interactive || this.service.pausedFor(record.groupId)) return;
+    // The plan neither finishes, replans nor stops on its own while the user owes the hold's
+    // answer; resolving it schedules this plan again.
+    if (hold) return;
     const states = this.repo.steps(id);
     const latest = this.repo.get(id);
     if (!latest || !["running", "waiting"].includes(latest.status)) return;
@@ -421,12 +451,22 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
       return;
     }
     const summary = summaryStep(latest, workflow, states);
+    const independentWork = states.some(
+      (step) => step.status === "running" || (step.status === "ready" && step.stepId !== summary),
+    );
+    if (
+      !independentWork &&
+      states.some(
+        (step) => step.status === "blocked" && stepAcceptanceUnverified(this.service, step),
+      )
+    ) {
+      this.progress.stop(latest, "acceptance_unverified");
+      return;
+    }
     if (
       workflow.source.kind === "dynamic" &&
       stuckSteps(this.repo, latest).length &&
-      !states.some(
-        (step) => step.status === "running" || (step.status === "ready" && step.stepId !== summary),
-      )
+      !independentWork
     ) {
       transaction(this.service.deps.db, () => {
         this.progress.request(latest);
@@ -491,7 +531,7 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
           const attachments = outputAllowed ? outputs.attachments : [];
           this.repo.updateRun(id, "passed");
           const pauses = clearCompletedPlanPause(this.service, record);
-          this.audit(
+          const completedAudit = this.audit(
             record,
             "group.workflow.completed",
             "Group workflow completed / 群工作流已完成",
@@ -562,9 +602,15 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
               attachmentsSaved: attachments.length > 0,
               todo: archiveCompletedPlan(this.service, record),
               pauses,
+              auditId: completedAudit.id,
             };
           }
-          return { attachmentsSaved: false, todo: undefined, pauses };
+          return {
+            attachmentsSaved: false,
+            todo: undefined,
+            pauses,
+            auditId: completedAudit.id,
+          };
         });
       let completed: ReturnType<typeof finish>;
       try {
@@ -574,6 +620,53 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
           await Promise.allSettled(outputs.attachments.map((batch) => batch.discard()));
       }
       if (!completed) return;
+      if (deliveryComplete) {
+        const finalProgress = progressOf(latest);
+        const repairCount = Object.keys(finalProgress.verdictRepairs).length;
+        const fixCount = Object.keys(finalProgress.verdictFixes).length;
+        const hadSupplement = Boolean(finalProgress.review?.supplementStepId);
+        if (finalProgress.replans > 0 || repairCount > 0 || fixCount > 0 || hadSupplement) {
+          const mechanisms: string[] = [];
+          if (repairCount > 0 || fixCount > 0) {
+            const count = Math.max(repairCount, fixCount);
+            mechanisms.push(
+              count === 1 ? "verdict repair and recheck" : `${count} verdict repairs and rechecks`,
+            );
+          }
+          if (hadSupplement) mechanisms.push("supplementary delivery step");
+          if (finalProgress.replans > 0 && mechanisms.length === 0) {
+            mechanisms.push(
+              finalProgress.replans === 1
+                ? "coordinator replan"
+                : `${finalProgress.replans} coordinator replans`,
+            );
+          }
+          const planLabel = this.service.deps.redactor
+            .redact(workflow.name)
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 80);
+          const repairSummary = planLabel
+            ? `Plan "${planLabel}" completed after ${mechanisms.join(" and ")}`
+            : `Completed after ${mechanisms.join(" and ")}`;
+          const evidenceRunId =
+            record.budgetRootRunId ??
+            states.findLast((step) => step.executionRunId)?.executionRunId ??
+            undefined;
+          try {
+            this.service.deps.local.memory?.captureExecutionEvent?.({
+              kind: "group_plan_repaired",
+              botId: record.coordinatorBotId,
+              groupId: record.groupId,
+              ...(evidenceRunId ? { runId: evidenceRunId } : {}),
+              auditId: completed.auditId,
+              repairSummary,
+            });
+          } catch {
+            // Execution-event memory capture is best-effort and must never disrupt plan completion.
+          }
+        }
+      }
       const source = new MessagesRepo(this.service.deps.db).get(record.sourceMessageId);
       if (source) this.service.deps.local.memoryExtraction?.boundary(source.conversationId);
       this.merges.ended(record);
@@ -644,7 +737,7 @@ export class GroupWorkflowScheduler implements WorkflowEngine {
     detail: Record<string, unknown>,
   ) {
     settlePlanWebConsent(this.service, record);
-    this.service.deps.local.approvals.audit.append({
+    return this.service.deps.local.approvals.audit.append({
       botId: record.coordinatorBotId,
       kind,
       summary,

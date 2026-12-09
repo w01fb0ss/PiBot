@@ -53,13 +53,13 @@ async function memberStep(
       bot: r.b,
       title: "读取群约定",
       instructions:
-        "只用 memory_search 搜索群共识校验，再用 memory_read 读对应的群约定。回答完整校验值，不猜测，不写文件，不调用其他工具。",
+        "只用 memory_search 搜索群共识校验，再用 memory_get 读对应的群约定。回答完整校验值，不猜测，不写文件，不调用其他工具。",
     }),
     { text: "已交给成员读取群约定。" },
   ]);
   r.setMemberScript([
     call("memory_search", { query: "群共识校验", scope: "group" }),
-    call("memory_read", { id: memoryId, scope: "group" }),
+    call("memory_get", { id: memoryId, scope: "group" }),
     { text: detail },
   ]);
   await turn(
@@ -85,7 +85,7 @@ async function memberStep(
       "SELECT t.tool,t.status FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE m.run_id=?",
     )
     .all(String(run.id));
-  for (const tool of ["memory_search", "memory_read"])
+  for (const tool of ["memory_search", "memory_get"])
     requireThat(
       traces.some((trace) => trace.tool === tool && trace.status === "done"),
       "group_member_recall_trace_missing",
@@ -110,8 +110,8 @@ async function memberStep(
   );
   const chats = r.requests.slice(start).filter((request) => request.kind === "chat");
   requireThat(
-    chats.length > 0 && chats.every((request) => request.catalog),
-    "group_member_catalog_missing",
+    chats.length > 0 && chats.every((request) => !request.catalog),
+    "group_member_catalog_present",
   );
 }
 
@@ -125,7 +125,7 @@ export async function groupMemory(r: Runtime, signal: AbortSignal) {
       coordinatorBotId: r.a,
     });
     const owner = { scope: "group" as const, ownerId: group.id };
-    // Work notes exceed the full-injection allowance, exercising the actual group catalog.
+    // Work notes exceed the full-injection allowance, exercising the group read tools.
     for (let n = 0; n < 16; n++)
       await r.rpc("memory.manage", {
         ...owner,

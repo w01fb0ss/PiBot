@@ -203,6 +203,9 @@ export function createConnectorConnectionFactory(
       const createAdapter = (ownedTransport: Transport) =>
         createHostManagedMcpAdapter({
           ...(options.startupTimeoutMs ? { openTimeoutMs: options.startupTimeoutMs } : {}),
+          ...(options.transport === "stdio" && options.requestTimeoutMs
+            ? { requestTimeoutMs: options.requestTimeoutMs }
+            : {}),
           servers: {
             connector: { createTransport: () => ownedTransport },
           },

@@ -78,3 +78,29 @@
 .historyBody {
   margin-top: 8px;
 }
+.maskCanvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+.maskConfirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+}
+.maskActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+.maskActualSize {
+  max-height: 50vh;
+  overflow: auto;
+}
+.maskActualSize .maskCanvas {
+  max-width: none;
+}

@@ -11,6 +11,7 @@ import { REFERENCE_MARKER, STATE_MARKER } from "./volatile-state.ts";
  */
 export type ContextKind =
   | "memory"
+  | "memoryRecall"
   | "workplace"
   | "projectNotes"
   | "workflow"
@@ -20,7 +21,7 @@ type Known = NonNullable<ReferenceDetails["known"]["context"]>;
 /** Rendered block of each kind the run has, as captured when the run started. */
 export type ContextBlocks = Partial<Record<ContextKind, string>>;
 
-const KINDS: readonly ContextKind[] = [
+const STABLE_KINDS: readonly ContextKind[] = [
   "memory",
   "workplace",
   "projectNotes",
@@ -30,6 +31,7 @@ const KINDS: readonly ContextKind[] = [
 ];
 const TAGS: Record<ContextKind, string> = {
   memory: "botMemory",
+  memoryRecall: "recalledMemory",
   workplace: "workplace",
   projectNotes: "projectNotes",
   workflow: "workflowSkill",
@@ -85,6 +87,9 @@ export function contextBlocks(
         }
       : {}),
     ...(current?.memory ? { memory: block("memory", neutralizeReference(current.memory)) } : {}),
+    ...(current?.memoryRecall
+      ? { memoryRecall: block("memoryRecall", neutralizeReference(current.memoryRecall)) }
+      : {}),
     ...(current?.workplace
       ? { workplace: block("workplace", neutralizeReference(current.workplace)) }
       : {}),
@@ -104,15 +109,21 @@ export function contextBlocks(
 }
 
 /**
- * What the request still has to show: each kind whose newest block in the conversation differs
- * from the run's (new, changed, or dropped by a compaction), and a "none now" block for memory,
- * location or notes the conversation still shows but the run no longer has. A workflow skill
- * belongs to its own run only, so a later plain run never announces it gone.
+ * What the request still has to show, split into:
+ * 1) Stable front blocks (resident memory, workplace, project notes) — emitted once and
+ *    kept byte-identical in the cached prefix across turns and conversations;
+ * 2) Dynamic per-turn recalled memory (`memoryRecall`) — emitted separately after conversation
+ *    history only when the current turn's recalled notes change (never emits a cleared notice when
+ *    a turn recalls nothing).
  */
-export function contextChanges(blocks: ContextBlocks, known: Known) {
+export function contextChanges(
+  blocks: ContextBlocks,
+  known: Known,
+): Array<{ text: string; add: Known }> {
+  const out: Array<{ text: string; add: Known }> = [];
   const body: string[] = [];
   const add: Known = {};
-  for (const kind of KINDS) {
+  for (const kind of STABLE_KINDS) {
     const text =
       blocks[kind] ??
       (known[kind] && kind !== "workflow" && kind !== "backgroundResults"
@@ -122,7 +133,18 @@ export function contextChanges(blocks: ContextBlocks, known: Known) {
     add[kind] = shortHash(text);
     body.push(text);
   }
-  return body.length ? { text: [contextHeader(), ...body].join("\n\n"), add } : undefined;
+  if (body.length) out.push({ text: [contextHeader(), ...body].join("\n\n"), add });
+
+  const recalled = blocks.memoryRecall;
+  if (recalled !== undefined && known.memoryRecall !== shortHash(recalled)) {
+    out.push({
+      // The system prompt defines the trust boundary for this marker and the block repeats it.
+      // Keep recurring recall metadata short so it does not eat into the cache savings.
+      text: `${REFERENCE_MARKER}]\n\n${recalled}`,
+      add: { memoryRecall: shortHash(recalled) },
+    });
+  }
+  return out;
 }
 
 /** Opening line; it starts with `REFERENCE_MARKER`, the convention the system prompt names. */

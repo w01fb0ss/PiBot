@@ -5,6 +5,7 @@ import { preparePolicyFacts } from "./core/prepare-facts.ts";
 import { parseInput } from "./core/request-input.ts";
 import type { EvaluationInput, Policy, PolicyOptions } from "./core/types.ts";
 
+export { commandNetwork } from "./core/command-consent.ts";
 export {
   DISPATCH_FOLDER_CONFIRM,
   DISPATCH_MODEL_CONFIRM,
@@ -43,6 +44,7 @@ export async function createPolicy(options: PolicyOptions): Promise<
 }
 export { createCommandAnalyzer } from "./commands/commands.ts";
 export { DANGEROUS_RULES, dangerousReasons } from "./commands/dangerous.ts";
+export { powershellCommandNames } from "./commands/powershell-segments.ts";
 export { isReadonlyCommand, READONLY_PROGRAMS } from "./commands/readonly-programs.ts";
 export {
   scriptLanguage,
@@ -100,7 +102,13 @@ export { GIT_ENTRY_CONFIRMATION_REASON } from "./core/git-entry-policy.ts";
 export { GIT_HOOK_CONFIRMATION_REASON } from "./core/git-hook-policy.ts";
 export { GIT_HOOKS_PATH_CONFIRMATION_REASON } from "./core/git-hooks-path-policy.ts";
 export { jev } from "./core/jev.ts";
-export { type MemoryWriteFacts, memoryWritePolicy } from "./core/memory-write.ts";
+export {
+  isSensitiveMemoryText,
+  type MemoryWriteFacts,
+  type MemoryWriteOperation,
+  type MemoryWriteOrigin,
+  memoryWritePolicy,
+} from "./core/memory-write.ts";
 export {
   automaticOutsidePatterns,
   automaticOutsideShape,
@@ -119,6 +127,13 @@ export {
   PROTECTED_PATH_REASON,
 } from "./core/outside-write.ts";
 export { ACP_CREATE_CONFIRM, DISPATCH_AUTO_APPROVE_OFFER } from "./core/pi-manager.ts";
+export {
+  applyRoutineAutoApprove,
+  ROUTINE_AUTO_APPROVE_NOT_COVERED,
+  ROUTINE_AUTO_APPROVE_REASON,
+  ROUTINE_DOMAIN_APPROVAL_REASON,
+  type RoutineAutoApproveOptions,
+} from "./core/routine-auto-approve.ts";
 export { pinnedScriptFile, scriptPinnedScope } from "./core/script-consent.ts";
 export type * from "./core/types.ts";
 export {
@@ -129,9 +144,13 @@ export {
 } from "./core/yolo.ts";
 export { createGrantScope, matchesGrant, siteCovers } from "./grants/grants.ts";
 export {
+  isPublicRoutineDomain,
+  matchesRoutineComputerApps,
   matchesRoutinePreauth,
+  nonRememberableReason,
   preauthInvalidReason,
   preauthorizableOperation,
+  routineCommandPreauthDomains,
 } from "./grants/routine-preauth.ts";
 export {
   canonicalPath,

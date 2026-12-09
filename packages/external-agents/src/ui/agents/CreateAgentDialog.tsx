@@ -220,10 +220,10 @@ export function CreateAgentDialog({
             {t(windows ? "externalAgents.create.runWindows" : "externalAgents.create.runSandbox")}
           </p>
         </section>
-        {descriptor?.noPerCommandAsk && !windows && (
+        {descriptor?.codexCommandApprovals && !windows && (
           <p className={styles.band} data-tone="warn">
             <Icon name="warning" size={16} />
-            {t("externalAgents.noPerCommandAsk", { name })}
+            {t("externalAgents.codexCommandApprovals", { name })}
           </p>
         )}
         {download && adapter && (

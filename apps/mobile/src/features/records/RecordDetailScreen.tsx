@@ -1,3 +1,4 @@
+import { runOriginFacts, storedRunOrigin } from "@pibot/client-core";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
@@ -20,6 +21,7 @@ import { OptionRow } from "../../ui/sheet.tsx";
 import { useTimeText } from "../../ui/time.ts";
 import { useToast } from "../../ui/toast.tsx";
 import { listTopics } from "../chat/controls/calls.ts";
+import { useRunReceipt } from "../chat/messages/run-receipt-data.ts";
 import { useConversations } from "../conversations/conversations-context.tsx";
 import { logRunId, type RecordRow } from "./model.ts";
 import { presentRecord, recordFacts } from "./present.ts";
@@ -60,13 +62,25 @@ function RecordDetail({ row }: { row: RecordRow }) {
     records = useRecords(),
     { context } = useRecordPresent();
   const view = presentRecord(row, context);
+  const runId = logRunId(row);
+  const receipt = useRunReceipt(row.type === "audit" ? (row.entry.runId ?? undefined) : runId);
+  const origin =
+    row.type === "audit"
+      ? storedRunOrigin(row.entry.detail, row.entry.detail.originDeviceName)
+      : (receipt?.origin ?? (row.type === "chat" ? storedRunOrigin(row.run) : undefined));
+  const provenance = runOriginFacts(
+    { origin, runnerDevice: receipt?.runnerDevice },
+    context.shared,
+  );
   // Same label and value twice says nothing new (the desktop dedupes the same way).
   const facts = [
     ...new Map(
-      recordFacts(row, view, context, time).map((fact) => [`${fact.label}:${fact.value}`, fact]),
+      [...provenance, ...recordFacts(row, view, context, time)].map((fact) => [
+        `${fact.label}:${fact.value}`,
+        fact,
+      ]),
     ).entries(),
   ];
-  const runId = logRunId(row);
   const online = mobile.status === "online";
   const [opening, setOpening] = useState(false);
   const owner = useRef<AbortController | undefined>(undefined);

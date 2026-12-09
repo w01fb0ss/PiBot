@@ -209,7 +209,14 @@ export function Combobox({
         type="button"
         role={open ? undefined : "combobox"}
         aria-labelledby={labelId}
-        title={subtitle || triggerIcon ? label : selected?.title}
+        // A header subtitle truncates first on narrow windows; the tooltip still names the value.
+        title={
+          triggerIcon
+            ? label
+            : subtitle
+              ? `${label} · ${triggerLabel ?? selected?.label ?? placeholder}`
+              : selected?.title
+        }
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? listId : undefined}

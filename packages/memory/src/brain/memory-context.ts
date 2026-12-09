@@ -1,5 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
-import { type BrainRedactor, type MemoryPromptRequest, requireGroupMember } from "@pibot/brain/kit";
+import {
+  type BrainRedactor,
+  type MemoryPromptParts,
+  type MemoryPromptRequest,
+  requireGroupMember,
+} from "@pibot/brain/kit";
 import {
   type KernelEvents,
   type KernelMethods,
@@ -11,8 +16,8 @@ import {
 } from "@pibot/protocol-base";
 import { MemoriesRepo, MemoryProjectsRepo, memoryStatus } from "@pibot/storage";
 import {
-  memoryCatalog,
   memorySections,
+  type RankedMemory,
   recalledMemoryText,
   selectMemory,
 } from "./memory-recall.ts";
@@ -25,6 +30,65 @@ export type MemoryChangeReason =
   | "cleared"
   | "proposed"
   | "resolved";
+
+const MEMORY_HEADER =
+  MEMORY_REFERENCE_NOTICE +
+  "Priority: explicit user instructions > user memory > project memory and project notes > group memory > Bot memory / 优先级：用户明确指示 > 用户记忆 > 项目记忆与项目说明 > 群记忆 > Bot 记忆。\n";
+
+/** The prompt and tools resolve the same Bot, current project and current group boundaries. */
+export function memoryOwners(
+  db: DatabaseSync,
+  botId: string,
+  groupId?: string,
+  projectPath?: string,
+  // A messaging-app contact's run sees only the linked group's notebook.
+  groupOnly?: boolean,
+): MemoryOwner[] {
+  if (groupId) requireGroupMember({ db }, groupId, botId);
+  if (groupOnly) return groupId ? [{ scope: "group", ownerId: groupId }] : [];
+  const project = projectPath ? new MemoryProjectsRepo(db).byPath(projectPath) : undefined;
+  // Order follows the stated priority: user > project > group > Bot.
+  return [
+    { scope: "user", ownerId: "user" },
+    ...(project ? [{ scope: "project" as const, ownerId: project.id }] : []),
+    ...(groupId ? [{ scope: "group" as const, ownerId: groupId }] : []),
+    { scope: "bot", ownerId: botId },
+  ];
+}
+
+export function memoryPromptParts(
+  db: DatabaseSync,
+  redactor: BrainRedactor,
+  botId: string,
+  groupId?: string,
+  used?: (ids: string[]) => void,
+  request?: MemoryPromptRequest,
+  injected?: (notes: Memory[]) => void,
+  semantic?: readonly RankedMemory[],
+): MemoryPromptParts {
+  if (request?.authorizedPerson) return { base: "", recalled: "" };
+  const owners = memoryOwners(db, botId, groupId, request?.project, request?.groupOnly);
+  const { resident, recalled } = selectMemory(db, redactor, botId, owners, request, semantic);
+  const ids = [...resident, ...recalled].map((note) => note.id);
+  const base = resident.length
+    ? MEMORY_HEADER +
+      redactor.redact(`Resident / 常驻:
+${memorySections(resident, owners)}`)
+    : "";
+  const recalledSection = recalled.length
+    ? `Relevant to this request / 本次相关:\n${recalledMemoryText(recalled)}`
+    : "";
+  used?.(ids);
+  request?.onUsed?.(ids);
+  injected?.(
+    [...resident, ...recalled].map((note) => ({ ...note, text: redactor.redact(note.text) })),
+  );
+  const recalledText = recalledSection
+    ? (base ? "" : MEMORY_HEADER) + redactor.redact(recalledSection)
+    : "";
+  return { base, recalled: recalledText };
+}
+
 export function memoryPrompt(
   db: DatabaseSync,
   redactor: BrainRedactor,
@@ -34,44 +98,14 @@ export function memoryPrompt(
   request?: MemoryPromptRequest,
   injected?: (notes: Memory[]) => void,
 ) {
-  if (groupId) requireGroupMember({ db }, groupId, botId);
-  // Order follows the stated priority: user > project > group > Bot.
-  const project = request?.project ? new MemoryProjectsRepo(db).byPath(request.project) : undefined;
-  const owners: MemoryOwner[] = [
-    { scope: "user", ownerId: "user" },
-    ...(project ? [{ scope: "project" as const, ownerId: project.id }] : []),
-    ...(groupId ? [{ scope: "group" as const, ownerId: groupId }] : []),
-    { scope: "bot", ownerId: botId },
-  ];
-  const { resident, recalled } = selectMemory(db, redactor, botId, owners, request);
-  const ids = [...resident, ...recalled].map((note) => note.id);
-  // The catalog lists the visible active notes that are not already injected in full, so
-  // an id is always addressable from the prompt without paying for the same text twice.
-  const catalog = memoryCatalog(db, owners, ids);
-  const sections = [
-    ...(resident.length ? [`Resident / 常驻:\n${memorySections(resident, owners)}`] : []),
-    ...(recalled.length
-      ? [`Relevant to this request / 本次相关:\n${recalledMemoryText(recalled)}`]
-      : []),
-    ...(catalog ? [catalog] : []),
-  ];
-  used?.(ids);
-  request?.onUsed?.(ids);
-  injected?.(
-    [...resident, ...recalled].map((note) => ({ ...note, text: redactor.redact(note.text) })),
-  );
-  return sections.length
-    ? MEMORY_REFERENCE_NOTICE +
-        "Priority: explicit user instructions > user memory > project memory and project notes > group memory > Bot memory / 优先级：用户明确指示 > 用户记忆 > 项目记忆与项目说明 > 群记忆 > Bot 记忆。\n" +
-        "需要细节时用 memory_read 读全文（含目录里不显示的「为什么/怎么用」）；目录里找不到时用 memory_search 查 / Use memory_read for the full note (including why/how not shown in the catalog); use memory_search when the catalog has no match.\n" +
-        redactor.redact(sections.join("\n\n"))
-    : "";
+  const parts = memoryPromptParts(db, redactor, botId, groupId, used, request, injected);
+  return [parts.base, parts.recalled].filter(Boolean).join("\n\n");
 }
 
 /**
  * The notes a phone carries for this Bot while the computer is unreachable: the resident
  * set of the user's and this Bot's own notes (the same selection as every desktop turn), in the
- * prompt's format, without the catalog (the phone has no memory_read). Notes that no longer fit
+ * prompt's format (the phone has no memory tools). Notes that no longer fit
  * `maxChars` are left out whole; nothing here is recorded as a use.
  */
 export function curatedMemoryText(

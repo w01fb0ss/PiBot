@@ -5,6 +5,7 @@ import {
   isDirectRunApproval,
   isolationReasonText,
   isWindowsDirectRunApproval,
+  isWindowsRunDisclosureFact,
 } from "@pibot/client-core";
 import type { Approval } from "@pibot/protocol";
 import { Pressable, Text, View } from "react-native";
@@ -26,7 +27,7 @@ import {
 } from "./card-facts.ts";
 import { RiskTag } from "./RiskTag.tsx";
 import { useApprovalDeadline } from "./use-approval-deadline.ts";
-import { canRemember, desktopOnly } from "./use-approvals.ts";
+import { canAllowRound, canRemember, needsSpecialReview } from "./use-approvals.ts";
 import { useApprovalSource } from "./where.ts";
 
 /**
@@ -51,19 +52,21 @@ export function ApprovalCard({ approval, onOpen }: { approval: Approval; onOpen:
   const windowsDirectRun = isWindowsDirectRunApproval(approval);
   const directRun = windowsDirectRun || isDirectRunApproval(approval);
   const securitySettings = isSecuritySettingsApproval(approval);
-  const desktop = desktopOnly(approval);
+  const special = needsSpecialReview(approval);
   const disabled =
-    mobile.status !== "online" || desktop || approvals.action.busy || deadline.expired;
+    mobile.status !== "online" || special || approvals.action.busy || deadline.expired;
   const remembered = !!approvals.remember[approval.id];
   const pi = isPiManagerApproval(approval);
   const knowledge = text.facts.some((fact) => fact.labelKey === "library");
-  const visibleFacts = knowledge
-    ? text.facts.filter((fact) => fact.labelKey || fact.kind === "warning")
-    : text.facts;
+  const visibleFacts = text.facts.filter(
+    (fact) =>
+      (!knowledge || fact.labelKey || fact.kind === "warning") &&
+      !(windowsDirectRun && isWindowsRunDisclosureFact(fact, shared)),
+  );
   const lead = approvalLead(approval, language);
   const rememberText = pi ? piRememberText(approval, shared) : t("remember");
-  const decide = async (decision: "allow" | "deny") => {
-    const outcome = await approvals.resolve(approval, decision);
+  const decide = async (decision: "allow" | "deny", allowRun = false) => {
+    const outcome = await approvals.resolve(approval, decision, { allowRun });
     if (outcome === undefined) return;
     toast(
       t(
@@ -154,7 +157,11 @@ export function ApprovalCard({ approval, onOpen }: { approval: Approval; onOpen:
             </View>
           ))}
         {directRun ? (
-          <Text style={muted}>{shared("facts.value.outside_sandbox")}</Text>
+          <Text style={muted}>
+            {shared(
+              windowsDirectRun ? "facts.value.windows_unisolated" : "facts.value.outside_sandbox",
+            )}
+          </Text>
         ) : (
           !!why &&
           !pi &&
@@ -164,7 +171,6 @@ export function ApprovalCard({ approval, onOpen }: { approval: Approval; onOpen:
             </Text>
           )
         )}
-        {windowsDirectRun && <Text style={muted}>{shared("facts.value.windows_unisolated")}</Text>}
         {!windowsDirectRun &&
           !approval.isolation.available &&
           approval.isolation.reason === "windows_unisolated" &&
@@ -182,7 +188,7 @@ export function ApprovalCard({ approval, onOpen }: { approval: Approval; onOpen:
         </Text>
         <Text style={muted}>{deadline.label}</Text>
       </Pressable>
-      {canRemember(approval) && !deadline.paused && !desktop && (
+      {canRemember(approval) && !deadline.paused && !special && (
         <View
           style={{
             flexDirection: "row",
@@ -222,18 +228,19 @@ export function ApprovalCard({ approval, onOpen }: { approval: Approval; onOpen:
           flexDirection: "row",
           justifyContent: "flex-end",
           gap: 8,
+          flexWrap: "wrap",
           paddingHorizontal: 14,
           paddingTop: 10,
           paddingBottom: 12,
         }}
       >
-        {desktop ? (
+        {special ? (
           <Button title={t("approvalOpen")} onPress={onOpen} />
         ) : (
           <>
             <Button title={t("deny")} disabled={disabled} onPress={() => void decide("deny")} />
             <Button
-              variant="prim"
+              variant={approval.preauthorizeDefault ? "ghost" : "prim"}
               icon={approval.risk === "danger" ? "face" : undefined}
               title={
                 approval.connectorNetworkSite
@@ -249,6 +256,21 @@ export function ApprovalCard({ approval, onOpen }: { approval: Approval; onOpen:
               disabled={disabled}
               onPress={directRun || securitySettings ? onOpen : () => void decide("allow")}
             />
+            {canAllowRound(approval, deadline.paused) && (
+              <Button
+                title={shared("approval.allowRound")}
+                disabled={disabled}
+                onPress={() => void decide("allow", true)}
+              />
+            )}
+            {approval.preauthorizeDefault && !deadline.paused && (
+              <Button
+                variant="prim"
+                title={shared("routines.allowFutureScope")}
+                disabled={disabled}
+                onPress={onOpen}
+              />
+            )}
           </>
         )}
       </View>

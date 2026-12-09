@@ -126,14 +126,7 @@ async function resume(
     },
     {
       root: local.tasks.budgetRoot(run),
-      note:
-        "The previous turn stopped before dispatch while waiting for an approval, not because the user denied it.\n" +
-        resumeNote(
-          local.toolJournal.repo.uncertain(run.id, RESUME_NOTE_CALLS),
-          local.toolJournal.repo.uncertainCount(run.id),
-          "approval",
-        ),
-      text: `继续暂停的审批步骤。用户现在${decision === "allow" ? "允许" : "拒绝"}了该操作；暂停了 ${Math.floor(durationMs / 1000)} 秒。重新请求该步骤，由程序重新核对权限。不要重复已完成或结果不明的操作。 / Resume the paused approval step. The user has now ${decision === "allow" ? "allowed" : "denied"} it after ${Math.floor(durationMs / 1000)} seconds. Request that operation again for current authorization; never replay completed or uncertain effects.`,
+      ...approvalPrompt(service, run.id, decision, durationMs),
       ...(workflow ? { workflow } : {}),
       ...(approval.pibotConfirmation ? { preserveAcpUserTurn: true as const } : {}),
       inserted: (runId) => {
@@ -162,6 +155,7 @@ async function resume(
               : {}),
           },
         });
+        service.recordApprovalDecision?.(id, runId);
         const messages = new MessagesRepo(service.deps.db);
         const message = messages.get(approval.messageId);
         const usage = message?.usage;
@@ -174,4 +168,54 @@ async function resume(
       },
     },
   );
+}
+
+function approvalPrompt(
+  service: GroupOrchestrationPort,
+  sourceRunId: string,
+  decision: "allow" | "deny",
+  durationMs: number,
+) {
+  const journal = service.deps.local.toolJournal.repo;
+  return {
+    note:
+      "The previous turn stopped before dispatch while waiting for an approval, not because the user denied it.\n" +
+      resumeNote(
+        journal.uncertain(sourceRunId, RESUME_NOTE_CALLS),
+        journal.uncertainCount(sourceRunId),
+        "approval",
+      ),
+    text: `继续暂停的审批步骤。用户现在${decision === "allow" ? "允许" : "拒绝"}了该操作；暂停了 ${Math.floor(durationMs / 1000)} 秒。重新请求该步骤，由程序重新核对权限。不要重复已完成或结果不明的操作。 / Resume the paused approval step. The user has now ${decision === "allow" ? "allowed" : "denied"} it after ${Math.floor(durationMs / 1000)} seconds. Request that operation again for current authorization; never replay completed or uncertain effects.`,
+  };
+}
+
+/** Restores the already recorded answer only to the exact, never-started continuation it admitted. */
+export function groupApprovalResume(service: GroupOrchestrationPort, id: string, run: Run) {
+  const { db, local } = service.deps;
+  const approval = local.approvals.repo.get(id);
+  const pause = new ApprovalPausesRepo(db).get(id);
+  const recovery = new RunRecoveryRepo(db).get(run.id);
+  const source = approval ? service.runs.get(approval.runId) : undefined;
+  if (
+    !approval ||
+    !pause ||
+    !source ||
+    !run.groupId ||
+    pause.resumedRunId !== run.id ||
+    (approval.status !== "allowed" && approval.status !== "denied") ||
+    source.id !== recovery?.resumedFrom ||
+    source.groupId !== run.groupId ||
+    source.botId !== run.botId ||
+    source.conversationId !== run.conversationId
+  )
+    return;
+  const admittedAt = Date.parse(run.createdAt);
+  const durationMs = Math.max(0, admittedAt - Date.parse(pause.pausedAt));
+  const prompt = approvalPrompt(
+    service,
+    source.id,
+    approval.status === "allowed" ? "allow" : "deny",
+    durationMs,
+  );
+  return { text: prompt.text, resume: { fromRunId: source.id, note: prompt.note } };
 }

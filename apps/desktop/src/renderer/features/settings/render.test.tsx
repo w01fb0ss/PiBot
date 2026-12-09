@@ -168,12 +168,34 @@ describe("welcome and settings static rendering", () => {
   it("shows only the key hint, password input and explicit environment import", () => {
     const html = render(<ProviderForm provider={provider} task={task} refresh={async () => {}} />);
     expect(html).toContain("已保存 · 末尾 4 位 1234");
+    expect(html).toContain('data-tone="neutral"');
+    expect(html).not.toContain('data-tone="ok"');
     expect(html).toContain('type="password"');
     expect(html).toContain('value=""');
     expect(html).toContain("OPENAI_API_KEY");
     expect(html).toContain("导入");
     expect(html).not.toContain("fake-key");
   });
+  it.each(["zh", "en"] as const)(
+    "keeps a neutral saved chip on unrelated task errors without showing connected or not connected in %s",
+    (language) => {
+      context.language = language;
+      const t = createTranslator(language);
+      const html = render(
+        <ProviderForm
+          provider={provider}
+          task={{ ...task, error: t("errors.provider_rejected") }}
+          refresh={async () => {}}
+        />,
+      );
+      expect(html).toContain('data-tone="neutral"');
+      expect(html).toContain(`>${t("setup.saved")}<`);
+      expect(html).not.toContain('data-tone="danger"');
+      expect(html).not.toContain(`>${t("auth.state.notConnected")}<`);
+      expect(html).not.toContain(`>${t("auth.state.connected")}<`);
+      expect(html).toContain('role="alert"');
+    },
+  );
   it("disables credential entry when safe storage has failed", () => {
     const html = render(
       <ProviderForm

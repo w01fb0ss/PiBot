@@ -20,6 +20,10 @@ export interface AttachmentHost {
     params: KernelHostParams["host.attachments.stepThumbnail"],
     signal: AbortSignal,
   ): Promise<KernelHostResults["host.attachments.stepThumbnail"]>;
+  evidencePng?(
+    params: KernelHostParams["host.attachments.evidencePng"],
+    signal: AbortSignal,
+  ): Promise<KernelHostResults["host.attachments.evidencePng"]>;
   /** Thumbnail of an image-diff side staged under bots/<id>/changes/previews. */
   changeThumbnail?(
     params: KernelHostParams["host.attachments.changeThumbnail"],

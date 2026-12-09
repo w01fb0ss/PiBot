@@ -92,6 +92,7 @@ export class DiagnosticsRepo {
         ? { state: "observed" as const, nativeStatus: row.nativeStatus, observedAt: row.observedAt }
         : unknownPermission();
     };
+    const approvals = this.approvalReasons();
     return DiagnosticsSnapshotSchema.parse({
       schemaVersion: 1,
       capturedAt: new Date().toISOString(),
@@ -127,8 +128,63 @@ export class DiagnosticsRepo {
             errorCode: diagnosticCode(row.errorCode),
           }),
         ),
+      ...approvals,
     });
   }
+
+  /**
+   * Only the category, risk and the policy step codes leave the request JSON; the latest cards
+   * by insertion order keep the read bounded on a large history.
+   */
+  private approvalReasons() {
+    const rows = this.db
+      .prepare(`SELECT category,risk,json_extract(request,'$.explanation') AS explanation
+      FROM approvals ORDER BY rowid DESC LIMIT ${APPROVALS_COUNTED}`)
+      .all();
+    const counts = new Map<
+      string,
+      { category: string; reason: string; risk: "normal" | "danger"; yolo: boolean; count: number }
+    >();
+    for (const row of rows) {
+      const steps = approvalSteps(row.explanation);
+      const reason =
+        steps.findLast(
+          (step) =>
+            step.effect === "ask" && !GENERIC_ASK_CODES.has(step.code) && diagnosticCode(step.code),
+        )?.code ?? "unspecified";
+      const category = diagnosticCode(row.category) ?? "unknown";
+      const risk = row.risk === "danger" ? ("danger" as const) : ("normal" as const);
+      const yolo = steps.some((step) => step.code === "yolo_not_covered");
+      const key = [category, reason, risk, yolo].join("|");
+      const entry = counts.get(key);
+      if (entry) entry.count += 1;
+      else counts.set(key, { category, reason, risk, yolo, count: 1 });
+    }
+    return {
+      approvalReasons: [...counts.values()].sort((a, b) => b.count - a.count).slice(0, 100),
+      approvalsCounted: rows.length,
+    };
+  }
+}
+
+const APPROVALS_COUNTED = 2000;
+// Steps every asking card carries; the reason is the last specific one before them.
+const GENERIC_ASK_CODES = new Set(["current_policy_decision", "yolo_not_covered"]);
+function approvalSteps(value: unknown): { code: string; effect: string }[] {
+  if (typeof value !== "string") return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    // The column is checked as JSON on write; an unreadable value only loses this card's reason.
+    return [];
+  }
+  return Array.isArray(parsed)
+    ? parsed.filter(
+        (step): step is { code: string; effect: string } =>
+          typeof step?.code === "string" && typeof step?.effect === "string",
+      )
+    : [];
 }
 
 // The message join selects only the relationship key, never message content or usage.

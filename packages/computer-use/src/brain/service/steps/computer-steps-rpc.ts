@@ -17,7 +17,7 @@ export function registerComputerStepsRpc(handle: RegisterRpc, local: ComputerCon
   handle("computer.screenshot.thumbnail", ({ stepId }) =>
     local.computerSteps.thumbnail(stepId, signal(15_000)),
   );
-  handle("computer.screenshot.view", ({ stepId }) =>
-    local.computerSteps.view(stepId, signal(15_000)),
+  handle("computer.screenshot.view", ({ stepId, format }) =>
+    local.computerSteps.view(stepId, signal(15_000), format),
   );
 }

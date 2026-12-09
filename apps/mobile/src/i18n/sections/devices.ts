@@ -30,7 +30,7 @@ export const devicesZh = {
   relayReasonShortLocalMdnsOnly: "本地地址受限",
   relayReasonShortPathMtu: "大包传输受阻",
   relayReasonDetailLanOnly:
-    "电脑上的直连方式设为「仅同一网络直连」，跨网络时不会尝试直连。可在电脑端「设置 › 设备 › 高级」中允许跨网络直连。",
+    "电脑上的直连方式设为「仅同一网络直连」，跨网络时不会尝试直连。可在电脑端「设置 › 远程访问 › 高级」中允许跨网络直连。",
   relayReasonDetailLocalTunProxy:
     "检测到电脑开启了本地代理或 VPN（虚拟网卡），可能拦截了设备直连。可在电脑的代理或 VPN 中将 Pi Bot 设为直连或绕过。",
   relayReasonDetailPeerVpnActive:
@@ -64,7 +64,7 @@ export const devicesZh = {
   keepConnectedHint:
     "切到后台或息屏后也和电脑保持连接，通知栏会常驻一条「远程控制已连接」。更耗电。",
   code: "安全码",
-  codeHint: "在电脑上打开「设置 › 设备」，选择这台手机，再点「核对安全码」。",
+  codeHint: "在电脑上打开「设置 › 远程访问」，选择这台手机，再点「核对安全码」。",
   connectedComputer: "这台手机连接的电脑",
   relay: "中继",
   notifySection: "通知",
@@ -131,9 +131,10 @@ export const devicesZh = {
   skippedItems: "电脑发来的部分条目这个版本的手机应用认不出，已跳过；更新手机应用后就能看到",
   pairTitle: "连接你的电脑",
   pairScan: "扫码配对",
-  pairHint: "在电脑上打开 Pi Bot，进入「设置 › 设备」，点「添加设备 › 手机（扫码）」后扫描二维码。",
+  pairHint:
+    "在电脑上打开 Pi Bot，进入「设置 › 远程访问」，点「添加设备 › 手机（扫码）」后扫描二维码。",
   pairPasteHint:
-    "在电脑上打开 Pi Bot，进入「设置 › 设备 › 添加设备 › 手机（扫码）」，复制配对码并粘贴到这里。",
+    "在电脑上打开 Pi Bot，进入「设置 › 远程访问 › 添加设备 › 手机（扫码）」，复制配对码并粘贴到这里。",
   pairStep1: "二维码 10 分钟内有效，只能用一次",
   pairCodeStep1: "配对码 10 分钟内有效，只能用一次。",
   pairStep2: "配对后两边会显示同一组安全码，请核对。",
@@ -187,7 +188,7 @@ export const devicesEn: Record<keyof typeof devicesZh, string> = {
   relayReasonShortLocalMdnsOnly: "Local addresses hidden",
   relayReasonShortPathMtu: "Large packets blocked",
   relayReasonDetailLanOnly:
-    "Direct connection on your computer is set to same network only. Enable cross-network direct in Settings › Devices › Advanced on your computer.",
+    "Direct connection on your computer is set to same network only. Enable cross-network direct in Settings › Remote access › Advanced on your computer.",
   relayReasonDetailLocalTunProxy:
     "A local VPN or proxy tunnel was detected on your computer and may be blocking direct connections. Exempt Pi Bot in your computer's VPN or proxy settings.",
   relayReasonDetailPeerVpnActive:
@@ -223,7 +224,7 @@ export const devicesEn: Record<keyof typeof devicesZh, string> = {
     'Keep the link to your computer in the background and with the screen off. A "remote control connected" notification stays in the shade. Uses more battery.',
   code: "Safety code",
   codeHint:
-    "On the computer, go to Settings › Devices, select this phone, and choose Compare safety code.",
+    "On the computer, go to Settings › Remote access, select this phone, and choose Compare safety code.",
   connectedComputer: "Computer this phone connects to",
   relay: "Relay",
   notifySection: "Notifications",
@@ -300,9 +301,9 @@ export const devicesEn: Record<keyof typeof devicesZh, string> = {
   pairTitle: "Connect your computer",
   pairScan: "Scan to pair",
   pairHint:
-    "Open Pi Bot on your computer, go to Settings › Devices, choose Add device › Phone (scan) and scan the QR code.",
+    "Open Pi Bot on your computer, go to Settings › Remote access, choose Add device › Phone (scan) and scan the QR code.",
   pairPasteHint:
-    "In Pi Bot on your computer, go to Settings › Devices › Add device › Phone (scan), copy the pairing code and paste it here.",
+    "In Pi Bot on your computer, go to Settings › Remote access › Add device › Phone (scan), copy the pairing code and paste it here.",
   pairStep1: "The QR code works once, within 10 minutes",
   pairCodeStep1: "The pairing code works once, within 10 minutes.",
   pairStep2: "Compare the safety code shown on both devices after pairing.",

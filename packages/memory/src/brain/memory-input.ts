@@ -4,6 +4,7 @@ import {
   MemoryNoteSchema,
   MemorySchema,
   MemoryScopeSchema,
+  MemoryTypeSchema,
 } from "@pibot/protocol-base";
 import { z } from "zod";
 
@@ -12,6 +13,9 @@ export const memoryInputSchemas = {
     scope: MemoryScopeSchema.optional(),
     text: MemorySchema.shape.text,
     category: MemoryCategorySchema,
+    memoryType: MemoryTypeSchema.nullable().optional(),
+    sessionOnly: z.boolean().optional(),
+    conditionNote: MemoryNoteSchema.nullable().optional(),
     why: MemoryNoteSchema.optional(),
     how: MemoryNoteSchema.optional(),
     expiresAt: MemorySchema.shape.expiresAt,
@@ -22,6 +26,8 @@ export const memoryInputSchemas = {
       id: IdSchema,
       text: MemorySchema.shape.text.optional(),
       category: MemoryCategorySchema.optional(),
+      memoryType: MemoryTypeSchema.nullable().optional(),
+      conditionNote: MemoryNoteSchema.nullable().optional(),
       // null clears a field; undefined leaves it as stored.
       why: MemoryNoteSchema.nullable().optional(),
       how: MemoryNoteSchema.nullable().optional(),
@@ -44,7 +50,7 @@ export const memoryReadSchemas = {
     query: z.string().trim().min(1).max(500),
     limit: z.number().int().min(1).max(20).optional(),
   }),
-  memory_read: z.strictObject({ scope: MemoryScopeSchema.optional(), id: IdSchema }),
+  memory_get: z.strictObject({ scope: MemoryScopeSchema.optional(), id: IdSchema }),
 } as const;
 
 export type MemoryReadInput = {

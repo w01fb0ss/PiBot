@@ -9,7 +9,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useMemoryTargets } from "../memory/use-memory-targets.ts";
 import { InboxCard } from "./InboxCard.tsx";
 import styles from "./inbox.module.css";
 import { PersonalTodoList } from "./PersonalTodoList.tsx";
@@ -95,7 +94,6 @@ export function Inbox({ close }: { close(): void }) {
   const [kind, setKind] = useState<InboxKind>();
   const allTab = useRef<HTMLButtonElement>(null);
   const list = useInbox(kind);
-  const memoryTargets = useMemoryTargets(list.items, list.revision);
   const refresh = useCallback(async () => list.reload(), [list.reload]);
   const total = inboxTotal(list.counts);
   const count = (value: InboxKind | undefined) =>
@@ -197,15 +195,6 @@ export function Inbox({ close }: { close(): void }) {
                   refresh={refresh}
                   record={list.record}
                   forget={list.forget}
-                  memories={
-                    item.kind === "memory"
-                      ? memoryTargets?.get(item.proposal.botId)?.memories
-                      : undefined
-                  }
-                  memoriesLoading={
-                    item.kind === "memory" &&
-                    (!memoryTargets || !!memoryTargets.get(item.proposal.botId)?.loading)
-                  }
                 />
               ))}
               {list.more && (

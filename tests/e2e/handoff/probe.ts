@@ -101,7 +101,9 @@ async function pipeline(root: string) {
       () => tasksOf(f),
       (rows) =>
         coordinatorTasks(rows).length === 3 &&
-        coordinatorTasks(rows).every((t) => t.status === "done" && t.handoff?.state === "met"),
+        coordinatorTasks(rows).every(
+          (t) => t.status === "done" && t.handoff?.state === (t.title === "数据" ? "unmet" : "met"),
+        ),
     );
     await idle(f);
     const elapsedMs = Math.round(performance.now() - started);
@@ -140,13 +142,20 @@ async function pipeline(root: string) {
   }
 }
 
-/** 2. The expected file never appears: one send-back, then the group stops for the user. */
+/** 2. A required file fails an explicit program check: one send-back, then the group stops. */
 async function sendBackThenStop(root: string) {
   const scenario: Scenario = {
     replies: [{ text: "未匹配到演练身份。" }],
     routes: {
       coordinator: [
-        assign("研究员", "数据", { expectedOutput: { files: ["out/data.md"] } }),
+        assign("研究员", "数据", {
+          doneWhen: {
+            checks: {
+              deliverables: [{ id: "data", kind: "md", path: "out/data.md" }],
+              criteria: [{ id: "data-exists", check: "exists", deliverable: "data" }],
+            },
+          },
+        }),
         { text: "已分派数据。" },
         { text: "UNEXPECTED-WAKE" },
       ],
@@ -171,7 +180,10 @@ async function sendBackThenStop(root: string) {
     assert.equal(original?.handoff?.state, "returned");
     assert.equal(returned?.handoff?.returnOf, original?.id);
     assert.equal(returned?.handoff?.state, "unmet");
-    assert.equal(returned?.handoff?.items[0]?.reason, "missing_file");
+    assert.equal(
+      returned?.handoff?.items.find((item) => item.id === "data-exists")?.reason,
+      "missing_file",
+    );
     const state = await f.client.call("groups.state", { groupId: f.group.id });
     assert.equal(state.limited, true, "停下来等用户");
     assert.equal(state.rounds, 0);

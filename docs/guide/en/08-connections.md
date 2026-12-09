@@ -25,6 +25,8 @@ On this page:
 
 Click **Connect** on **Local calendar** (read and create events) or **Local contacts** (find contacts). The data stays on this computer. Once connected, Bots reading or writing events and contacts still go through your permissions, and the local calendar can trigger routines.
 
+**Douyin (read-only)**: built-in connection backed by Douyin's official read-only program; scan a QR code to let Bots read your own videos, captions and favorites. It asks for confirmation before running and removes the program when you disconnect. If a connection has no authentication configured yet, Pi Bot says so clearly instead of prompting sign-in repeatedly.
+
 ## The Add menu
 
 Click **Add** at the top right:
@@ -62,7 +64,7 @@ The list shows each skill's description and where it came from (Built in, From a
 
 - **Edit**: change the skill. Built-in skills can only be viewed and assigned; skills you wrote, imported, brought over from other AI tools or got with a group template can be edited.
 - **Source and version**.
-- **Runtime**: some skills include scripts that need Python or Node. When needed, click **Prepare runtime**: Pi Bot builds a separate environment for the skill (for Python, a uv managed by Pi Bot is downloaded on demand and checksum-verified, only with your consent). Later you can **Prepare again** or **Remove environment**.
+- **Runtime and CLI programs**: some skills include scripts or need npm / PyPI programs (such as `lark-cli`). After you confirm, Pi Bot installs those programs and builds a separate runtime inside Pi Bot's own folder (for Python, a `uv` managed by Pi Bot is downloaded on demand and checksum-verified) without touching your system environment. Later you can **Prepare again** or **Remove environment**.
 - **Compatibility**: **Check compatibility** to see whether the skill works properly in Pi Bot.
 - **Who can use it**: click a Bot's avatar to give it the skill (a copy goes into that Bot's skills); taking it away only turns that copy off. Turn on the **All Bots** switch to give it to every existing Bot at once; turning it off takes it away from all of them.
 
@@ -100,7 +102,7 @@ Then say "do a pre-launch check" in a chat and the Bot follows the skill. Each B
 
 ## Import skills and plugin packages
 
-**Import a plugin package from a folder** and **Import from link** bring in ready-made skill packages (compatible with the Claude Code plugin format), including large skills with scripts and dependencies. You preview before importing; a package containing links or files that can't be imported for safety reasons is refused with the reason. A skill package can be up to 2 GB uncompressed with up to 50,000 files, and no single file larger than 1 GB; if it goes over, the message says which limit. When importing from a link whose size isn't known in advance, the download stops once it passes a limit.
+When bringing over many skills at once from Claude Code or Codex, Pi Bot starts with one summary page where you can pick a target project, and linked skills keep working. **Import a plugin package from a folder** and **Import from link** bring in ready-made skill packages (compatible with the Claude Code plugin format), including large skills with scripts and dependencies. You preview before importing; a package containing links or files that can't be imported for safety reasons is refused with the reason. A skill package can be up to 2 GB uncompressed with up to 50,000 files, and no single file larger than 1 GB; if it goes over, the message says which limit. When importing from a link whose size isn't known in advance, the download stops once it passes a limit.
 
 ![Import from a folder or link using the Add menu in Connections](../images/en/connections-add.png)
 

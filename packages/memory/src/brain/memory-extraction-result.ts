@@ -2,6 +2,7 @@
 import { AgentErrorCodeSchema } from "@pibot/protocol-base";
 import type { MemoryExtraction } from "@pibot/storage";
 import { type ExtractionCandidate, parseExtractionDraft } from "./memory-extraction.ts";
+import { isDurableProjectFact } from "./memory-project-filter.ts";
 import type { MemoryService } from "./memory-service.ts";
 import { looksLikeWorkFact } from "./memory-work-facts.ts";
 
@@ -48,12 +49,42 @@ export function applyExtractionCandidates(
   if (parsed.dropped) counts.reasons.candidate_invalid = parsed.dropped;
   const mainBot = memory.active(row.botId).isMain;
   const project = memory.projectForConversation(row.conversationId);
+  const defaultOrigin = row.reason === "correction" ? ("explicit" as const) : ("inferred" as const);
   for (const raw of parsed.candidates) {
-    const candidate = row.groupId
+    // Session-only notes stay inside the current topic and are never persisted.
+    if (raw.sessionOnly) {
+      counts.reasons.candidate_session_only = (counts.reasons.candidate_session_only ?? 0) + 1;
+      continue;
+    }
+    const origin =
+      defaultOrigin === "explicit" || raw.isCorrection ? ("explicit" as const) : defaultOrigin;
+    let candidate = row.groupId
       ? raw
       : raw.kind === "project" && project
         ? { ...raw, scope: "project" as const }
         : scopedCandidate(raw, mainBot);
+    if (candidate.scope === "project") {
+      const check = isDurableProjectFact(candidate.text, project?.path);
+      if (!check.eligible) {
+        if (check.reason === "ephemeral_progress") {
+          counts.reasons.candidate_ephemeral_project =
+            (counts.reasons.candidate_ephemeral_project ?? 0) + 1;
+          continue;
+        }
+        if (check.reason === "sensitive") {
+          if (origin === "inferred") {
+            counts.reasons.candidate_sensitive_dropped =
+              (counts.reasons.candidate_sensitive_dropped ?? 0) + 1;
+            continue;
+          }
+          // Even explicit sensitive text must never be projected into a shared project file.
+          candidate = { ...candidate, scope: "bot", kind: "method", category: "work" };
+        } else {
+          // Personal or other-project facts never enter this folder's project memory or AGENTS.md.
+          candidate = { ...candidate, scope: "bot", kind: "method", category: "work" };
+        }
+      }
+    }
     if (candidate !== raw)
       counts.reasons.candidate_rescoped_bot = (counts.reasons.candidate_rescoped_bot ?? 0) + 1;
     // The Bot saved this note itself in the same turn and its receipt is already shown.
@@ -89,6 +120,7 @@ export function applyExtractionCandidates(
           : candidate,
         row.groupId,
         project?.id,
+        origin,
       );
       const code = value.memory ? "candidate_applied" : "candidate_proposed";
       if (value.memory) {
@@ -145,13 +177,18 @@ export function extractionErrorCode(error: unknown): string {
 export function candidateErrorCode(error: unknown): string {
   if (!(error instanceof Error)) return "candidate_failed";
   if (
-    ["candidate_scope_denied", "candidate_target_missing", "candidate_source_denied"].includes(
-      error.message,
-    )
+    [
+      "candidate_scope_denied",
+      "candidate_target_missing",
+      "candidate_source_denied",
+      "candidate_sensitive_dropped",
+    ].includes(error.message)
   )
     return error.message;
   if (error.name === "ZodError") return "candidate_invalid";
   if (error.message === "memory_similar") return "candidate_duplicate";
+  // Before the scope patterns: a full notebook once read as a scope refusal.
+  if (error.message === "memory_quota" || error.message === "memory_full") return "candidate_quota";
   if (/Unknown owned memory|target no longer exists/.test(error.message))
     return "candidate_target_missing";
   if (

@@ -47,6 +47,7 @@ export const referenceDetails = z.object({
     context: z
       .object({
         memory: hash.optional(),
+        memoryRecall: hash.optional(),
         workplace: hash.optional(),
         projectNotes: hash.optional(),
         workflow: hash.optional(),

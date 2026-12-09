@@ -27,7 +27,10 @@ Yes. Coding agents already installed on your computer, such as Claude Code, Code
 Yes. With an Android phone paired, you get a notification when a Bot needs your approval; allow or deny it on the phone and the task on your computer carries on. The phone also shows task progress and lets you message your Bots. See [11 · Phone app](11-phone-app.md#chats-tasks-and-approvals).
 
 **Is there an iOS app?**
-The iOS code is open source and shared with the Android app. There is no download while the Apple developer account is under review; it will follow once that is approved. If you have a Mac with Xcode, you can build it and install it on your iPhone now. See [11 · Phone app](11-phone-app.md#ios-no-download-yet-but-you-can-build-it).
+The iOS code is open source and shared with the Android app, supporting pairing, chats and Face ID approvals on iPhone. The 0.2.0 iOS build has been submitted for Apple review and TestFlight will open on the website once approved; if you have a Mac with Xcode, you can also build it yourself now. See [11 · Phone app](11-phone-app.md#ios-submitted-for-apple-review-or-build-it-yourself).
+
+**Can I talk to Bots from Telegram, Slack, Feishu, WeCom, DingTalk or Discord?**
+Yes. Connect any of those six platforms in Settings › Remote access › Messaging apps to chat with Pi and other Bots, switch Bots or groups with `/`, send images and files, and tap approvals. Connections go directly from your computer to each platform with no Pi Bot server in between, and only the owner can answer approvals. See [17 · Messaging apps](17-messaging-apps.md).
 
 ## Download and installation
 
@@ -37,8 +40,8 @@ Choose **Window → Reload Window**, or press Command+Shift+R on macOS or Ctrl+S
 **Which installer should I choose?**
 Choose an installer from the [download page](https://pibot.space/en/download/). On a Mac, use Apple menu → About This Mac to check whether it uses Apple silicon or Intel. Choose EXE for Windows, DEB for Debian or Ubuntu (AppImage for other Linux distributions), and APK for Android. Install a runner on a computer that will only execute delegated work.
 
-**macOS says it cannot verify Pi Bot. What should I do?**
-Pi Bot has not been notarized by Apple yet. If you downloaded it from the official site and choose to proceed, try opening it once, then select **Open Anyway** under System Settings → Privacy & Security. See [1 · Install](01-getting-started.md#macos).
+**macOS asks about the keychain or cannot verify an older build. What should I do?**
+Starting with 0.2.0, macOS releases are signed and notarized with an Apple Developer ID. When upgrading from an earlier build, choose **Always Allow** if macOS asks for Keychain access, and re-enable Accessibility and Screen Recording in Settings › Computer use. For older unnotarized builds that say macOS cannot verify the app, try opening it once and click **Open Anyway** under System Settings → Privacy & Security. See [1 · Install](01-getting-started.md#macos).
 
 **What do I need to set up on first launch?**
 A working model. The welcome flow offers a recommended route (OpenRouter in English, DeepSeek in Chinese), a ChatGPT plan, local Ollama and your own API key. See [1 · Getting started](01-getting-started.md#first-launch-the-welcome-flow) and [Troubleshoot a model connection](09-models-and-keys.md#troubleshoot-a-model-connection).
@@ -117,10 +120,10 @@ It's waiting for an approval. Handle it in the Inbox, or add **Preauthorizations
 Codes expire after 10 minutes and work once. Run `pibot runner pair` again on the runner and copy the whole code.
 
 **The phone keeps showing "Computer offline".**
-The computer must be on with Pi Bot running (closing the window is fine, quitting completely isn't), and **Allow paired devices to connect** must be on in Settings › Devices. If the phone uses a VPN, let Pi Bot bypass it, otherwise only the relay path works. Android battery saving can cut background connections: set the app's Battery setting to Unrestricted, or turn on **Stay connected**.
+The computer must be on with Pi Bot running (closing the window is fine, quitting completely isn't), and **Allow paired devices to connect** must be on in Settings › Remote access. If the phone uses a VPN, let Pi Bot bypass it, otherwise only the relay path works. Android battery saving can cut background connections: set the app's Battery setting to Unrestricted, or turn on **Stay connected**.
 
 **A Bot doesn't reply while the computer is offline.**
-That Bot doesn't have offline replies on, or its model can't run on the phone (subscription sign-ins, cloud provider credentials and custom request headers stay on the computer). Check on the computer under Settings › Devices › this phone › **When this computer is offline**.
+That Bot doesn't have offline replies on, or its model can't run on the phone (subscription sign-ins, cloud provider credentials and custom request headers stay on the computer). Check on the computer under Settings › Remote access › this phone › **When this computer is offline**.
 
 ## Other
 

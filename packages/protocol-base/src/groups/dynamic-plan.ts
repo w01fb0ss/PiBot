@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { GroupDecisionCategorySchema, UserQuestionPauseSchema } from "../chat/user-question.ts";
 import { plainText } from "../computer/apps.ts";
 import { AbsolutePathSchema } from "../core/boundaries.ts";
 import { IdSchema } from "../core/ids.ts";
+import { DeliveryItemSchema } from "../execution/run-receipt.ts";
 import {
   AcceptanceSchema,
   acceptanceTargetIssue,
@@ -11,6 +13,7 @@ import {
 } from "../skills/contract.ts";
 import { SKILL_CONTRACT_MAX_CHARS, SkillDocumentBaseSchema } from "../skills/skills.ts";
 import { ReportVerdictSchema } from "../skills/verdict.ts";
+import { GroupFolderSelectionSchema, GroupRelativePathSchema } from "./files.ts";
 import { PlanRelaxationsSchema } from "./plan-relaxation.ts";
 import { GroupPlanStartFailureSchema } from "./plan-start-failure.ts";
 import { GroupVerificationSchema } from "./verification.ts";
@@ -247,8 +250,69 @@ export const GroupPlanStopReasonSchema = z
  * Live program facts of one started plan for its card: step states from the engine, cost from
  * the budget root's ledger (`costUsd` null when some request had no known price).
  */
+const collaborationScope = z.strictObject({ botId: IdSchema, conversationId: IdSchema });
+const groupCollaborationFacts = z.strictObject({
+  round: z.number().int().positive().optional(),
+  decisions: z
+    .array(
+      z.strictObject({
+        id: IdSchema,
+        category: GroupDecisionCategorySchema,
+        stepId: key.optional(),
+        blockedSteps: z.number().int().min(0).max(GROUP_PLAN_MAX_STEPS),
+        action: z
+          .discriminatedUnion("kind", [
+            collaborationScope.extend({ kind: z.literal("approval") }),
+            z.strictObject({
+              kind: z.literal("question"),
+              pause: UserQuestionPauseSchema,
+              createdAt: z.iso.datetime(),
+            }),
+            z.strictObject({ kind: z.literal("plan_choice") }),
+          ])
+          .optional(),
+      }),
+    )
+    .max(100),
+  criticalPath: z.array(key).max(GROUP_PLAN_MAX_STEPS),
+  acceptance: z
+    .array(
+      z.strictObject({
+        stepId: key,
+        attempts: z
+          .array(
+            z.strictObject({
+              runId: IdSchema,
+              scope: collaborationScope.optional(),
+              criteria: z
+                .array(
+                  z.strictObject({
+                    id: key,
+                    status: z.enum(["pass", "fail", "unverified"]),
+                    label: z.string().max(300).optional(),
+                    evidenceIds: z.array(IdSchema).max(5),
+                    programCheck: z
+                      .strictObject({
+                        check: DeliveryItemSchema.shape.check,
+                        status: z.enum(["pass", "fail"]),
+                        relativeFile: z.string().max(300).nullable(),
+                        reason: DeliveryItemSchema.shape.reason,
+                      })
+                      .optional(),
+                  }),
+                )
+                .max(20),
+            }),
+          )
+          .max(2),
+      }),
+    )
+    .max(GROUP_PLAN_MAX_STEPS),
+});
+
 export const GroupPlanProgressSchema = z.strictObject({
   workflowRunId: IdSchema,
+  collaboration: groupCollaborationFacts.optional(),
   status: GroupWorkflowRunStatusSchema,
   stoppedReason: GroupPlanStopReasonSchema,
   deliveryReview: z
@@ -299,6 +363,14 @@ export const GroupPlanProgressSchema = z.strictObject({
   costUsd: z.number().finite().nonnegative().nullable(),
   pendingCostRequests: z.number().int().nonnegative().optional(),
   budgetUsd: z.number().positive().max(10_000).nullable(),
+  /** Present when requested by the desktop UI: where this plan's output folder maps in group files. */
+  outputFolder: z
+    .strictObject({
+      folderId: GroupFolderSelectionSchema,
+      path: GroupRelativePathSchema,
+      exists: z.boolean(),
+    })
+    .optional(),
 });
 
 export const GroupPlanMethods = {
@@ -311,6 +383,8 @@ export const GroupPlanMethods = {
       groupId: IdSchema,
       workflowRunId: IdSchema,
       includeBackgroundStatus: z.literal(true).optional(),
+      includeCollaborationFacts: z.literal(true).optional(),
+      includeOutputFolder: z.literal(true).optional(),
     }),
     result: GroupPlanProgressSchema,
   },

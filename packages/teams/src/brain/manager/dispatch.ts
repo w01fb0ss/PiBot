@@ -380,11 +380,17 @@ export async function dispatchWork(
     targetName,
     title,
   });
+  const piName = ctx.redactor.redact(pi.name).slice(0, 200);
   const display = {
     dispatch: {
-      from: ctx.redactor.redact(pi.name).slice(0, 200),
+      from: piName,
       dispatchId: id,
       ...(args.needs ? { modelNeeds: args.needs } : {}),
+    },
+    runOrigin: {
+      origin: "bot" as const,
+      originBotId: pi.id,
+      ...(piName ? { originLabel: piName } : {}),
     },
   };
   const planSteps = group
@@ -534,11 +540,14 @@ export async function dispatchWork(
   const island =
     settings.liveIsland !== false &&
     (settings.liveIslandKinds?.includes(kind === "group" ? "group" : "chat") ?? true);
+  // Pi relays this to the person, who would otherwise expect the task to run without cards.
+  const commandsAsk =
+    autoApprove && ctx.local.deps.platform === "win32" && settings.yoloUnisolatedCommands !== true;
   return {
     text: say(
       language,
-      `已派发给 ${place}。${state} 可在该话题和回执卡查看详情。${island ? " 实时岛显示运行进度。" : ""}`,
-      `Assigned to ${place}. ${state} See the topic and receipt for details.${island ? " The live island shows progress." : ""}`,
+      `已派发给 ${place}。${state} 可在该话题和回执卡查看详情。${island ? " 实时岛显示运行进度。" : ""}${commandsAsk ? " 这个任务已自动批准，但这台电脑尚未同意直接运行普通命令，普通命令仍会逐条询问，直到在电脑上同意，或在手机审批卡上验证并同意。" : ""}`,
+      `Assigned to ${place}. ${state} See the topic and receipt for details.${island ? " The live island shows progress." : ""}${commandsAsk ? " Auto-approve is on for this task, but this computer hasn't agreed to run ordinary commands directly, so they still ask each time until that's agreed on the computer, or verified and agreed on an approval card on the phone." : ""}`,
     ),
     details: { open_topic: action },
   };

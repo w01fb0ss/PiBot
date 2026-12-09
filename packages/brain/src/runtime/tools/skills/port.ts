@@ -89,6 +89,29 @@ export interface SkillsPort {
     signal: AbortSignal,
   ): readonly { name: string; description: string }[];
 
+  /** Advisory dependency match in the currently enabled, effective skill scope. */
+  cliSkill?(
+    botId: string,
+    groupId: string | undefined,
+    program: string,
+    signal: AbortSignal,
+  ): Promise<
+    | {
+        skillId: string;
+        name: string;
+        groupId?: string;
+        /** Pi Bot can install this program for the person from a card (never by itself). */
+        offer?: import("@pibot/protocol-base").SkillToolOffer;
+      }
+    | undefined
+  >;
+
+  /**
+   * Programs Pi Bot installed that this Bot's enabled skills use; their folders go on the command
+   * PATH for this Bot only. Local targets only.
+   */
+  toolIds?(botId: string, groupId: string | undefined, signal: AbortSignal): Promise<string[]>;
+
   /** Effective, enabled skill body with the shared reference fence; no caller-supplied paths. */
   readReference?(
     botId: string,
@@ -118,6 +141,8 @@ export interface SkillsPort {
       afterInsert(skillId: string): void;
     },
   ): Promise<void>;
+  /** Whether `botId` (in `groupId`'s store, if given) still has this skill; false once deleted. */
+  hasSkill?(skillId: string, botId: string, groupId?: string): boolean;
   /**
    * Saves a skill folder another AI tool keeps on this computer as one of `botId`'s own
    * skills, turned off (nobody uses it until the user gives it to a Bot). Same untrusted-package
@@ -205,6 +230,18 @@ export interface SkillsPort {
     groupId?: string,
     language?: "zh" | "en",
   ): string | undefined;
+  /**
+   * A factual note for the read_file result of an enabled skill's SKILL.md (where the sibling
+   * skills it points at with `../<name>/` really are, whether its programs are installed).
+   * Advisory; resolves undefined when there is nothing to say or the check failed.
+   */
+  readNote?(
+    botId: string,
+    path: string,
+    groupId: string | undefined,
+    language: "zh" | "en",
+    signal: AbortSignal,
+  ): Promise<string | undefined>;
   create(
     botId: string,
     input: SkillDocumentInput,
@@ -231,6 +268,8 @@ export interface SkillsPort {
       reimport?: TeamSkillReimport["reimport"];
     }[]
   >;
+  /** A verified completed episode can ask for a card without running a Bot tool. */
+  proposeFromMemory?(botId: string, messageId: string, input: SkillDocumentInput): boolean;
   propose(
     context: SkillProposalContext,
     call: LocalToolCall,

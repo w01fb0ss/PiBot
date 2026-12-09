@@ -39,6 +39,7 @@ export function enqueueCompletion(
     text,
     triggerKey,
     automatic: true,
+    origin: { origin: "system" },
     parentRunId: source.id,
     ancestry: source.ancestry,
     ...(source.groupId

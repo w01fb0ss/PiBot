@@ -1,0 +1,20 @@
+Pi Bot for iPhone and iPad is the companion app to the free, open-source Pi Bot desktop app (macOS, Windows, Linux). The AI Bots run on the user's own computer; the phone app lets the user chat with them, follow their tasks and approve or deny risky actions. There is no Pi Bot account and no sign-in: the phone is linked to a computer by scanning a pairing code.
+
+HOW TO REVIEW
+A demo video recorded on an iPhone is attached. It shows pairing, a chat, an approval card answered with Face ID, the Tasks tab and unpairing.
+
+To try it yourself:
+1. On a Mac, download Pi Bot from https://pibot.space/en/download/ and open it. The welcome screen helps set up a model: any API key the reviewer already has, or a local model such as Ollama. The Bots need a model to reply; pairing, the Tasks tab and unpairing work without one. The attached video shows the whole flow with a model set up.
+2. In the desktop app, open Settings > Devices, turn on "Allow paired devices to connect", then click Add device > Phone (scan). A QR code appears (valid for 10 minutes).
+3. On the iPhone, open Pi Bot, tap "Allow camera to scan" and scan the code, or copy the code on the Mac and tap "Paste pairing code". Both screens show the same safety code; tap "They match, finish pairing".
+4. Send "Hi" to Pi in Chats. To see an approval, ask Pi on the Mac to create a file in a folder; the approval card appears in the Approvals tab on the phone.
+
+PERMISSIONS (each is requested only when the feature is used)
+- Camera: scanning the pairing code, and taking a photo to send to a Bot.
+- Local Network: connecting directly to the paired computer on the same Wi-Fi.
+- Face ID: confirming dangerous approvals and loosening a Bot's permissions.
+- Photos: picking photos to send; read access only after the user turns on photo sharing for a computer. Add-only access when saving an image from a chat.
+- Notifications: alerts when a Bot needs approval or a task finishes. Notification text is a fixed sentence; no chat content goes through the push service.
+
+DATA AND ENCRYPTION
+Traffic between the phone and the computer is end-to-end encrypted (Noise protocol: X25519, ChaCha20-Poly1305, SHA-256) and goes either directly over the local network or through a relay that only forwards ciphertext. The app has no analytics, advertising or tracking SDKs.

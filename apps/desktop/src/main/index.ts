@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveDataDir } from "@pibot/storage/data-dir";
-import { app } from "electron";
+import { app, powerMonitor } from "electron";
 import { bundleIdentity, pruneCompileCache } from "../shared/bundle-identity.ts";
 import { guardConsoleStreams } from "../shared/console-guard.ts";
 import { captureIslandOpens } from "./island/island-open-inbox.ts";
@@ -13,7 +13,7 @@ import { captureProviderLinks } from "./window/provider-link-inbox.ts";
 
 /** The compile-cache flush waits for this much quiet after the last input in any window. */
 const CACHE_FLUSH_QUIET_MS = 5_000;
-const CACHE_FLUSH_MAX_WAIT_MS = 10 * 60_000;
+const CACHE_FLUSH_IDLE_MS = 30_000;
 
 // A closed stdout/stderr pipe must never become a crash dialog (see console-guard.ts).
 guardConsoleStreams([process.stdout, process.stderr]);
@@ -124,6 +124,8 @@ if (process.argv.includes("--sandbox-doctor")) {
     }
     app.setName(dev ? "Pi Bot Dev" : "Pi Bot");
     if (process.platform === "win32" && !dev) app.setAppUserModelId("app.pibot.desktop");
+    // Align Wayland app_id and X11 WM_CLASS with /usr/share/applications/pi-bot.desktop before ready.
+    if (process.platform === "linux" && !dev) app.setDesktopName("pi-bot.desktop");
     const roleDir = background || embedded ? dataDir : join(dataDir, "gui-instance");
     mkdirSync(roleDir, { recursive: true, mode: 0o700 });
     app.setPath("userData", roleDir);
@@ -246,18 +248,20 @@ if (process.argv.includes("--sandbox-doctor")) {
         if (lifetime.signal.aborted) return;
         // Best-effort disk writes must not compete with first-screen reads. The flush is one
         // synchronous call that, after an install or update, freezes this process (and every
-        // window) for as long as it writes; like the brain's, it waits until nobody has touched
-        // a window for a few seconds, gives up waiting after ten minutes, and exit still flushes.
-        const flushStarted = performance.now();
+        // window) for as long as it writes: 3.7 s on a Windows VM, 5 s after the last click, and
+        // forcing it after ten minutes could land on someone mid-task. So, like the brain's, it
+        // waits until nobody has touched a window for a few seconds and nobody has used the
+        // keyboard or mouse for half a minute; it is never forced, and exit still flushes.
         let cacheTimer: ReturnType<typeof setTimeout>;
         const flushWhenQuiet = () => {
           if (lifetime.signal.aborted) return;
           const quiet = performance.now() - lastInput;
-          if (
-            quiet < CACHE_FLUSH_QUIET_MS &&
-            performance.now() - flushStarted < CACHE_FLUSH_MAX_WAIT_MS
-          ) {
-            cacheTimer = setTimeout(flushWhenQuiet, CACHE_FLUSH_QUIET_MS - quiet + 250);
+          const idleMs = powerMonitor.getSystemIdleTime() * 1000;
+          if (quiet < CACHE_FLUSH_QUIET_MS || idleMs < CACHE_FLUSH_IDLE_MS) {
+            cacheTimer = setTimeout(
+              flushWhenQuiet,
+              Math.max(CACHE_FLUSH_QUIET_MS - quiet, CACHE_FLUSH_IDLE_MS - idleMs, 0) + 250,
+            );
             cacheTimer.unref();
             return;
           }

@@ -1,4 +1,4 @@
-import type { InboxItem, Memory } from "@pibot/protocol";
+import type { InboxItem } from "@pibot/protocol";
 import {
   locateConversation,
   useAction,
@@ -13,6 +13,7 @@ import type { ComponentProps } from "react";
 import { ApprovalCard } from "../../chat/tools/ApprovalCard.tsx";
 import { UserQuestionCard } from "../../execution/UserQuestionCard.tsx";
 import { MemoryProposalReview } from "../memory/MemoryProposalReview.tsx";
+import { memoryProposalHeadingKey } from "../memory/memory-card.ts";
 import { memoryError } from "../memory/memory-notices.ts";
 import { BackgroundTaskInboxCard } from "./BackgroundTaskInboxCard.tsx";
 import { ConnectorAuthInbox } from "./ConnectorAuthInbox.tsx";
@@ -38,16 +39,12 @@ function InboxCardBody({
   refresh,
   record,
   forget,
-  memories,
-  memoriesLoading,
 }: {
   item: InboxDisplayItem;
   close(): void;
   refresh(): Promise<void>;
   record(item: InboxItem): void;
   forget?(cursor: string): void;
-  memories?: Memory[];
-  memoriesLoading: boolean;
 }) {
   const { peer } = useRpc();
   const { t } = useSettings();
@@ -93,7 +90,7 @@ function InboxCardBody({
     item.kind === "approval"
       ? t(`workspace.inboxAction.${item.approval.category}`, { name })
       : item.kind === "memory"
-        ? t("workspace.inboxMemory", { name })
+        ? t(memoryProposalHeadingKey(item.proposal, "ask"), { name })
         : t("workspace.inboxProvider", { name: item.providerId });
   const open = () => {
     if (item.kind === "provider") {
@@ -177,10 +174,8 @@ function InboxCardBody({
           <div className={styles.memoryBody}>
             <MemoryProposalReview
               proposal={item.proposal}
-              memories={memories}
-              loading={memoriesLoading}
+              titled={false}
               busy={task.busy}
-              retry={() => void refresh()}
               resolve={(accept) => {
                 if (peer)
                   void task

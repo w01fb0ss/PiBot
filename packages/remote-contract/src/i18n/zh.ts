@@ -147,9 +147,10 @@ export const remoteZh = {
   "remote.removeAnywayConfirm.phone":
     "中继凭证撤销尚未完成。移除后将停止重试撤销、停用本机房间并删除本机配对凭据，保留审计记录。手机可能仍保留此配对，请在手机上解除配对。本机信任已撤销，它无法再连接此电脑。仍然移除？",
   "audit.actor.phone": "手机",
-  "settings.remote": "设备",
+  "settings.remote": "远程访问",
   "remote.title": "设备",
-  "remote.lead": "在配对的手机上对话、查看任务和处理审批。电脑需要在线。",
+  "remote.lead":
+    "在配对的手机上对话、查看任务和处理审批；执行端是让 Bot 去干活的另一台电脑。电脑需要在线。",
   "remote.enabled": "允许已配对设备连接",
   "remote.disclosure":
     "开启后，Pi Bot 可以通过互联网连接已配对的设备。设备发送的内容经过加密，转发服务读不到其中的内容。",

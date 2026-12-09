@@ -18,6 +18,7 @@ export interface AttachmentIssue {
   id: string;
   name: string;
   key: TranslationKey;
+  agent?: string;
 }
 function readFile(file: File, signal: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -47,6 +48,7 @@ export function useAttachments(
   supportsImages: boolean,
   disabled: boolean,
   initial: AttachmentInput[] = [],
+  imageAgent?: string,
 ) {
   const [drafts, setDrafts] = useState<DraftAttachment[]>(() =>
     initial.map((input) => ({ id: crypto.randomUUID(), input })),
@@ -54,8 +56,8 @@ export function useAttachments(
   const [issues, setIssues] = useState<AttachmentIssue[]>([]);
   const [reading, setReading] = useState(false);
   const current = useRef(drafts);
-  const capabilities = useRef({ supportsImages, disabled });
-  capabilities.current = { supportsImages, disabled };
+  const capabilities = useRef({ supportsImages, disabled, imageAgent });
+  capabilities.current = { supportsImages, disabled, imageAgent };
   const lifetime = useRef<AbortController | undefined>(undefined);
   const locked = useRef(false);
   useEffect(() => {
@@ -107,7 +109,15 @@ export function useAttachments(
             continue;
           }
           if (image && !capabilities.current.supportsImages) {
-            report(file, "attachments.imageUnsupported");
+            const agent = capabilities.current.imageAgent;
+            if (agent)
+              rejected.push({
+                id: crypto.randomUUID(),
+                name: file.name,
+                key: "errors.agentImageUnsupported",
+                agent,
+              });
+            else report(file, "attachments.imageUnsupported");
             continue;
           }
           if (file.size > (image ? IMAGE_LIMIT : FILE_LIMIT)) {
@@ -117,6 +127,14 @@ export function useAttachments(
           try {
             const data = await readFile(file, signal);
             if (signal.aborted || capabilities.current.disabled) break;
+            // Report the offending file before sending; the brain still checks the signature.
+            if (
+              mimeType === "application/pdf" &&
+              !atob(data.slice(0, 1368)).slice(0, 1024).includes("%PDF-")
+            ) {
+              report(file, "attachments.invalid");
+              continue;
+            }
             const input = AttachmentInputSchema.safeParse({
               kind: image ? "image" : "file",
               name: file.name,

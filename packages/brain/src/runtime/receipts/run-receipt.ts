@@ -7,6 +7,8 @@ import {
   RECEIPT_CHILD_MODELS,
   RECEIPT_UNCERTAIN,
   RECEIPT_UNVERIFIED,
+  type ReceiptOrigin,
+  type ReceiptRunnerDevice,
   RpcError,
   RpcErrorCodes,
   type Run,
@@ -100,6 +102,8 @@ export class RunReceiptService {
     const uncertainTotal = journal.uncertainCount(run.id);
     const priced = budget ? budget.requests - budget.unknownCostRequests : 0;
     const connectorNames = capabilityConnectorNames(repo, totals.connectors.keys());
+    const origin = receiptOrigin(run, repo, this.local.deps.redactor);
+    const runnerDevice = receiptRunnerDevice(run.id, repo, this.local.deps.redactor);
     return {
       version: 1,
       runId: run.id,
@@ -163,6 +167,7 @@ export class RunReceiptService {
         commands: totals.commands,
         failedCommands: totals.failedCommands,
         ...(sandboxScanBlocked ? { sandboxScanBlocked } : {}),
+        ...(totals.outsideSandbox ? { outsideSandbox: totals.outsideSandbox } : {}),
         sentDrafts: totals.sentDrafts,
         delegated: totals.delegated,
         blocked: totals.blocked,
@@ -229,6 +234,8 @@ export class RunReceiptService {
             },
           }
         : {}),
+      ...(origin ? { origin } : {}),
+      ...(runnerDevice ? { runnerDevice } : {}),
     };
   }
 
@@ -319,6 +326,62 @@ function budgetRaiseOffer(
       max: BUDGET_RAISES_MAX,
     },
   };
+}
+
+function receiptOrigin(
+  run: Run,
+  repo: RunReceiptRepo,
+  redactor: { redact(text: string): string },
+): ReceiptOrigin | undefined {
+  if (!run.origin) return undefined;
+  const label = run.originLabel
+    ? shorten(redactor.redact(run.originLabel)) || undefined
+    : undefined;
+  if (run.origin === "channel")
+    return {
+      kind: "channel",
+      ...(run.originChannel ? { channel: run.originChannel } : {}),
+      ...(label ? { label } : {}),
+    };
+  const deviceName = run.originDeviceId
+    ? shorten(redactor.redact(repo.deviceName(run.originDeviceId) ?? run.originLabel ?? "")) ||
+      undefined
+    : run.origin === "phone" || run.origin === "runner"
+      ? label
+      : undefined;
+  const botName = run.originBotId
+    ? shorten(redactor.redact(repo.botName(run.originBotId) ?? run.originLabel ?? "")) || undefined
+    : run.origin === "bot"
+      ? label
+      : undefined;
+  const routineName = run.originRoutineId
+    ? shorten(redactor.redact(repo.routineName(run.originRoutineId) ?? run.originLabel ?? "")) ||
+      undefined
+    : run.origin === "routine"
+      ? label
+      : undefined;
+  const includeLabel = label && !deviceName && !botName && !routineName ? label : undefined;
+  return {
+    kind: run.origin,
+    ...(run.originDeviceId ? { deviceId: run.originDeviceId } : {}),
+    ...(deviceName ? { deviceName } : {}),
+    ...(includeLabel ? { label: includeLabel } : {}),
+    ...(run.originBotId ? { botId: run.originBotId } : {}),
+    ...(botName ? { botName } : {}),
+    ...(run.originRoutineId ? { routineId: run.originRoutineId } : {}),
+    ...(routineName ? { routineName } : {}),
+  };
+}
+
+function receiptRunnerDevice(
+  runId: string,
+  repo: RunReceiptRepo,
+  redactor: { redact(text: string): string },
+): ReceiptRunnerDevice | undefined {
+  const device = repo.runnerDevice(runId);
+  if (!device) return undefined;
+  const name = device.name ? shorten(redactor.redact(device.name)) || undefined : undefined;
+  return { id: device.id, ...(name ? { name } : {}) };
 }
 
 function shorten(label: string) {

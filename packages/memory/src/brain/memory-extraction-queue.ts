@@ -131,6 +131,7 @@ export class MemoryExtractionQueue {
         topic &&
         correctionSource(this.deps.db, conversationId, sourceMessageId, topic.botId, topic.groupId);
       if (!topic || !source) return;
+      this.deps.memory.recordTopicCorrectionFeedback(conversationId);
       if (this.repo.enqueue({ ...topic, reason: "correction" })) this.wake();
     } catch (error) {
       this.warn("memory_extraction_correction_failed", error);

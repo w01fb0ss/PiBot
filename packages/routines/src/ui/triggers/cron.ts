@@ -1,5 +1,3 @@
-import { createTranslator, type Language } from "@pibot/i18n";
-
 export type CronPreset = "daily" | "weekdays" | "weekly" | "monthly" | "hourly" | "advanced";
 export interface CronChoice {
   preset: CronPreset;
@@ -61,52 +59,8 @@ export function presetCron(value: CronChoice): string {
     return "";
   return `${minute} ${hour} ${value.preset === "monthly" ? value.day : "*"} * ${value.preset === "weekdays" ? "1-5" : value.preset === "weekly" ? [...new Set(value.days)].sort().join(",") : "*"}`;
 }
-// Human text never predicts the next occurrence; scheduler remains authoritative for DST/intervals.
-export function cronText(expr: string, timezone: string, language: Language): string {
-  const t = createTranslator(language);
-  const [minute = "", hour = "", day = "", month = "", weekday = ""] = expr.trim().split(/\s+/);
-  if (
-    minute === "0" &&
-    /^\d+(,\d+)+$/.test(hour ?? "") &&
-    hour.split(",").every((h) => Number(h) < 24) &&
-    day === "*" &&
-    month === "*" &&
-    (weekday === "*" || weekday === "1-5")
-  ) {
-    return t("routines.cronHours", {
-      days: t(weekday === "1-5" ? "routines.preset.weekdays" : "routines.everyDay"),
-      hours: hour
-        .split(",")
-        .map((h) => h.padStart(2, "0"))
-        .join(", "),
-      timezone,
-    });
-  }
-  if (
-    /^\d+$/.test(minute ?? "") &&
-    /^\d+$/.test(hour ?? "") &&
-    Number(minute) < 60 &&
-    Number(hour) < 24 &&
-    month === "*"
-  ) {
-    const time = `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
-    let text: string | undefined;
-    if (day === "*" && weekday === "*") text = t("routines.cronDaily", { time });
-    else if (day === "*" && weekday === "1-5") text = t("routines.cronWeekdays", { time });
-    else if (/^\d+$/.test(day ?? "") && weekday === "*")
-      text = t("routines.cronMonthly", { day, time });
-    else if (day === "*" && /^[0-6](,[0-6])*$/.test(weekday ?? ""))
-      text = t("routines.cronWeekly", {
-        days: weekday
-          .split(",")
-          .map((d) => t(`routines.day.${Number(d) as 0 | 1 | 2 | 3 | 4 | 5 | 6}`))
-          .join(language === "zh" ? "、" : ", "),
-        time,
-      });
-    if (text) return `${text} · ${timezone}`;
-  }
-  return t("routines.cronAdvanced", { expr, timezone });
-}
+// Shared with the phone so its proposal summary words a schedule the same way.
+export { cronText } from "@pibot/client-core";
 export function systemTimezone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }

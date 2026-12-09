@@ -203,6 +203,8 @@ export interface GroupPlanControl {
 }
 
 export interface GroupOrchestrationPort extends CollaborationPort {
+  eventRecoveryText?(run: Run): string | undefined;
+  recordApprovalDecision?(approvalId: string, runId: string): void;
   /** Returns false only for questions unrelated to a persisted plan step. */
   answerStepQuestion(
     sourceMessageId: string,

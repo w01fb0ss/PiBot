@@ -13,6 +13,7 @@ import {
 } from "../../../packages/protocol/src/index.ts";
 import { zipEntries } from "../../../packages/teams/src/brain/teams/team-archive.ts";
 import { startFakeLlm } from "../../../tools/fake-llm/index.ts";
+import { STARTER_REPLIES, STARTER_ROUTE, starterRoute } from "../group-starters-route.ts";
 import { loadScenario, type Scenario } from "../../../tools/fake-llm/scenario.ts";
 import { withToolDiscovery } from "../../../tools/fake-llm/tool-discovery.ts";
 import { toolLoadGroup } from "../product-tool-groups.ts";
@@ -94,12 +95,15 @@ export async function fixture(
     /** Size of the injected workflow block (0 when the request has none). */
     workflowChars: number;
   }> = [];
+  scenario.routes = { ...scenario.routes, [STARTER_ROUTE]: STARTER_REPLIES };
   const server = await startFakeLlm({
     port: 0,
     scenario,
+    route: starterRoute,
     logDirectory: join(root, "http"),
     ...(probe.imageDelayMs ? { imageDelayMs: probe.imageDelayMs } : {}),
     observe(body, route, index) {
+      if (route === STARTER_ROUTE) return;
       probe.onRequest?.(body, route, index);
       // Image service requests have no chat messages; only the probe's own observer sees them.
       if (route === "images") return;
@@ -267,7 +271,10 @@ export async function fixture(
       cleanup,
       /** The fake server's origin, for probes that configure another provider on it. */
       serverUrl: server.url,
-      counts: server.counts,
+      counts: () =>
+        Object.fromEntries(
+          Object.entries(server.counts()).filter(([route]) => route !== STARTER_ROUTE),
+        ),
       blocked: () => blocked,
       /**
        * A graceful stop and a new brain on the same data directory, port and fake model.

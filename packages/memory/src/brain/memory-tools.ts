@@ -10,7 +10,10 @@ import {
 } from "@pibot/brain/kit";
 import { memoryWritePolicy, mustAskNow } from "@pibot/policy";
 import { RpcError } from "@pibot/protocol-base";
+import { GroupsRepo, RunsRepo } from "@pibot/storage";
+import { deriveMemoryType, detectPermissionRuleSuggestion } from "./memory-classification.ts";
 import { parseMemoryInput, parseMemoryReadInput } from "./memory-input.ts";
+import { isDurableProjectFact } from "./memory-project-filter.ts";
 import type { MemoryService } from "./memory-service.ts";
 
 function json(local: LocalService, value: unknown) {
@@ -28,12 +31,21 @@ export async function executeMemoryReadTool(
   signal: AbortSignal,
 ): Promise<LocalToolResult> {
   signal.throwIfAborted();
+  if (context.authorizedPerson) throw new RpcError(-32602, "memory_unavailable");
   const input = parseMemoryReadInput(call.tool, call.input);
-  const groupId = runPermissionScope(local, context);
-  const project = memoryProjectPath(context);
+  const scopedGroup = runPermissionScope(local, context);
+  const external =
+    context.externalRequest ?? new RunsRepo(local.deps.db).externalRequest(context.runId);
+  if (external && !scopedGroup) throw new RpcError(-32602, "external_request_owner_only");
+  const groupId =
+    external && scopedGroup
+      ? (new GroupsRepo(local.deps.db).channelSourceGroup(scopedGroup) ?? scopedGroup)
+      : scopedGroup;
+  const project = external ? undefined : memoryProjectPath(context);
+  const scope = external ? "group" : input.args.scope;
   const zh = context.language === "zh";
-  if (input.tool === "memory_read") {
-    const note = memory.read(context.botId, input.args.id, input.args.scope, groupId, project);
+  if (input.tool === "memory_get") {
+    const note = memory.read(context.botId, input.args.id, scope, groupId, project, true, signal);
     if (!note)
       return {
         text: zh
@@ -55,10 +67,10 @@ export async function executeMemoryReadTool(
       summary: zh ? "已读取一条记忆" : "Read one memory note",
     };
   }
-  const notes = memory.search(
+  const notes = await memory.searchForTool(
     context.botId,
     input.args.query,
-    input.args.scope,
+    scope,
     groupId,
     project,
     input.args.limit,
@@ -77,8 +89,8 @@ export async function executeMemoryReadTool(
           })),
         })
       : zh
-        ? "没有匹配的记忆。可换关键词再试；记忆目录里的 id 也可以直接用 memory_read 打开。"
-        : "No matching memory notes. Try other keywords, or open an id from the memory catalog with memory_read.",
+        ? "没有匹配的记忆。可换关键词再试。"
+        : "No matching memory notes. Try other keywords.",
     summary: zh ? `搜索记忆：${notes.length} 条` : `Memory search: ${notes.length} hit(s)`,
   };
 }
@@ -115,7 +127,21 @@ export async function executeMemoryTool(
   authorization?: Parameters<ToolExecutor>[3],
 ): Promise<LocalToolResult> {
   signal.throwIfAborted();
+  if (context.authorizedPerson) throw new RpcError(-32602, "memory_unavailable");
   const input = parseMemoryInput(call.tool, call.input);
+  // Session-only notes stay in this topic only and are never written to SQLite or AGENTS.md.
+  if (input.tool === "memory_add" && input.args.sessionOnly) {
+    return {
+      text: json(local, {
+        result:
+          context.language === "zh"
+            ? "仅在当前话题内记住，未写入长期记忆"
+            : "Kept for this topic only; not saved to long-term memory",
+      }),
+      summary:
+        context.language === "zh" ? "仅当前话题有效，未长期保存" : "Session-only note (not saved)",
+    };
+  }
   const groupId = runPermissionScope(local, context);
   const project = memoryProjectPath(context);
   const scope = memory.toolScope(
@@ -126,6 +152,12 @@ export async function executeMemoryTool(
     memory.projectId(project, input.args.scope === "project"),
   );
   const projectId = scope === "project" ? memory.projectId(project, true) : undefined;
+  const operation =
+    input.tool === "memory_add"
+      ? ("add" as const)
+      : input.tool === "memory_update"
+        ? ("update" as const)
+        : ("remove" as const);
   const facts = () => ({
     text:
       input.tool === "memory_add"
@@ -136,6 +168,8 @@ export async function executeMemoryTool(
               ?.text,
     afterUntrusted: context.untrustedContent?.seen === true,
     scope,
+    operation,
+    permanentDelete: operation === "remove",
   });
   const assertCurrent = () => {
     signal.throwIfAborted();
@@ -144,6 +178,25 @@ export async function executeMemoryTool(
       throw new RpcError(-32602, "memory_confirmation_required");
   };
   assertCurrent();
+  if (scope === "project" && (input.tool === "memory_add" || input.tool === "memory_update")) {
+    const projectText = input.args.text;
+    if (projectText !== undefined) {
+      const check = isDurableProjectFact(local.deps.redactor.redact(projectText), project);
+      if (!check.eligible && check.reason === "ephemeral_progress") {
+        return {
+          text:
+            context.language === "zh"
+              ? "项目记忆（AGENTS.md）只记录长期有效的项目约定、命令和结构，不保存一次性任务进度或带日期的进展。请只记录耐久的项目规则，或改存到 Bot 记忆。"
+              : "Project memory (AGENTS.md) only stores durable project conventions, commands and layout—not ephemeral task progress or dated status updates. Record only lasting project facts or use Bot memory instead.",
+          summary:
+            context.language === "zh"
+              ? "任务进度不写入项目记忆"
+              : "Ephemeral progress excluded from project memory",
+          isError: true,
+        };
+      }
+    }
+  }
   if (input.tool === "memory_add") {
     const existing = memory.similar(context.botId, input.args.text, scope, groupId, projectId);
     if (existing)
@@ -211,6 +264,7 @@ export async function executeMemoryTool(
       scope === "project" && input.tool === "memory_add" && project
         ? memory.projectProposalForPath(project, input.args.text)
         : undefined;
+    const evidence = context.runId ? [{ kind: "run" as const, id: context.runId }] : undefined;
     result = memory.execute(
       context.botId,
       context.messageId,
@@ -222,6 +276,8 @@ export async function executeMemoryTool(
       projectId,
       false,
       projectMeta,
+      "explicit",
+      evidence,
     );
     if (result.proposal.status === "pending" && !projectMeta) {
       const proposalId = result.proposal.id;
@@ -265,15 +321,31 @@ export async function executeMemoryTool(
           : category === "how_to"
             ? "How to work"
             : "Other";
+  const constraintSuggestion =
+    input.tool !== "memory_remove"
+      ? detectPermissionRuleSuggestion(
+          result.proposal.text,
+          deriveMemoryType({
+            memoryType: result.proposal.memoryType,
+            category: result.proposal.category,
+            text: result.proposal.text,
+          }),
+        )
+      : null;
+  const permissionHint = constraintSuggestion
+    ? context.language === "zh"
+      ? "（提示：记忆不会替代权限规则，如需强制生效请在「设置 › 权限」中配置对应权限）"
+      : " (Note: memory notes never replace permissions; configure the real rule in Settings › Permissions to enforce it.)"
+    : "";
   return {
     text: outcomeText(local, result, context.language === "zh"),
     summary:
-      context.language === "zh"
+      (context.language === "zh"
         ? result.proposal.status === "pending"
           ? `想记住（${categoryLabel}）：等待确认`
           : `记忆已更新（${categoryLabel}，可撤销）`
         : result.proposal.status === "pending"
           ? `Memory proposal (${categoryLabel}) awaiting confirmation`
-          : `Memory updated (${categoryLabel}, undo available)`,
+          : `Memory updated (${categoryLabel}, undo available)`) + permissionHint,
   };
 }

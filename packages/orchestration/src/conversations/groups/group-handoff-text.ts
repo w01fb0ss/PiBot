@@ -2,6 +2,8 @@ import { join } from "node:path";
 import { citationFailureHint, deliveryCorrectionText } from "@pibot/brain/orchestration-kit";
 import type { DeliveryItem, HandoffSpec } from "@pibot/protocol-base";
 import type { HandoffRecord } from "@pibot/storage";
+import { handoffUnmet, lightweightHandoff } from "./group-handoff-check.ts";
+import { unverifiedAcceptance } from "./group-verdict-evidence.ts";
 
 type Language = "zh" | "en";
 const LISTED = 15;
@@ -76,8 +78,8 @@ export function handoffBrief(spec: HandoffSpec, base: string | null, language: L
   if (lines.length === 1) return "";
   lines.push(
     zh
-      ? "完成后程序检查文件和完成条件，不需要自己逐项核对；未满足会退回一次。"
-      : "When you finish, the program checks the files and conditions; no need to self-review. An unmet result is sent back once.",
+      ? "完成后程序检查文件和完成条件。一般交付格式差异会作为事实交给统筹。"
+      : "When you finish, the program checks the files and conditions. Format differences in a lightweight assignment go to the coordinator as facts.",
   );
   return lines.join("\n");
 }
@@ -103,6 +105,11 @@ export function returnText(record: HandoffRecord, title: string, language: Langu
       ? `退回补充「${title}」：程序检查未通过，只退回这一次。`
       : `Sent back “${title}”: the program's check failed; this is the only send-back.`,
     deliveryCorrectionText(failed, undefined, language),
+    unverifiedAcceptance(record)
+      ? zh
+        ? "复核未验证。请实际运行交付物并记录命令退出码或截图。"
+        : "The verdict is unverified. Exercise the deliverable and record the command exit code or a screenshot."
+      : "",
     record.baseFolder
       ? zh
         ? `请在 ${record.baseFolder} 补齐后结束；仍不满足会停下来问用户。`
@@ -133,13 +140,17 @@ export function signOffText(record: HandoffRecord, language: Language) {
       ? zh
         ? "未能检查，请自己确认"
         : "could not be checked; confirm it yourself"
-      : result.items.some((item) => item.status === "manual")
+      : lightweightHandoff(record) && handoffUnmet(result)
         ? zh
-          ? "程序可判的都满足，其余待人工确认"
-          : "everything the program can judge is met; the rest needs a person"
-        : zh
-          ? "满足"
-          : "met";
+          ? "实际交付与请求的格式有差异，由统筹确定下一步"
+          : "the delivery differs from the requested format; the coordinator decides the next step"
+        : result.items.some((item) => item.status === "manual")
+          ? zh
+            ? "程序可判的都满足，其余待人工确认"
+            : "everything the program can judge is met; the rest needs a person"
+          : zh
+            ? "满足"
+            : "met";
   const lines = [
     zh ? `交接检查（程序判定）：${status}` : `Hand-off check (by the program): ${status}`,
     ...result.items.slice(0, LISTED).map((item) => itemLine(item, zh)),
@@ -153,12 +164,18 @@ export function signOffText(record: HandoffRecord, language: Language) {
   if (record.returnOf) lines.push(zh ? "（这是退回后的补交）" : "(This is the resubmission.)");
   if (record.spec.condition)
     lines.push(
-      zh ? `需由你判断：${record.spec.condition}` : `For you to judge: ${record.spec.condition}`,
+      zh
+        ? `未验证的预期：${record.spec.condition}。以可核验的事实判断，不要据此标记验收通过。`
+        : `Unverified expectation: ${record.spec.condition}. Judge from recorded observations before claiming acceptance.`,
     );
   lines.push(
-    zh
-      ? "满足就签收并安排下一步，不需要重读文件核对已检查的项。"
-      : "If met, sign off and arrange the next step; no need to re-read files for items already checked.",
+    lightweightHandoff(record)
+      ? zh
+        ? "根据实际交付自行决定是否需要追改格式，再安排下一步。"
+        : "Decide whether the format needs revision based on the actual delivery, then arrange the next step."
+      : zh
+        ? "满足就签收并安排下一步，不需要重读文件核对已检查的项。"
+        : "If met, sign off and arrange the next step; no need to re-read files for items already checked.",
   );
   return lines.join("\n");
 }

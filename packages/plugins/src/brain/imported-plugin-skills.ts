@@ -53,28 +53,16 @@ async function safeRead(root: string, path: string, remaining: number, signal?: 
   }
 }
 
-/** Loads only the reviewed skill paths copied by the import host; scripts stay inert resources. */
-export async function loadImportedPluginSkills(
-  dataDir: string,
-  installationId: string,
-  signal?: AbortSignal,
-  onFailure?: (sourcePath: string) => void,
-  activity?: () => void,
-): Promise<(PluginSkillInput & { sourcePath: string })[]> {
-  return withProgressDeadline(signal ?? new AbortController().signal, (signal, touch) =>
-    loadWithProgress(dataDir, installationId, signal, onFailure, () => {
-      touch();
-      activity?.();
-    }),
-  );
+function samePath(path: string, wanted: string) {
+  try {
+    return packagePath(path) === wanted;
+  } catch {
+    // A path packagePath refuses can never be the wanted one, which came out of packagePath.
+    return false;
+  }
 }
-async function loadWithProgress(
-  dataDir: string,
-  installationId: string,
-  signal: AbortSignal,
-  onFailure?: (sourcePath: string) => void,
-  activity?: () => void,
-): Promise<(PluginSkillInput & { sourcePath: string })[]> {
+
+async function readDescriptor(dataDir: string, installationId: string, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const requestedRoot = join(dataDir, "plugins", IdSchema.parse(installationId));
   if (!(await lstat(requestedRoot)).isDirectory()) throw new Error("Invalid plugin root");
@@ -86,11 +74,65 @@ async function loadWithProgress(
       ),
     ),
   );
+  return { root, descriptor };
+}
+
+/**
+ * The package's skill list as the import host reviewed it, without reading any skill body. The
+ * name is the one the copy will carry: a command becomes a skill named after its id.
+ */
+export async function importedPluginSkillList(
+  dataDir: string,
+  installationId: string,
+  signal?: AbortSignal,
+): Promise<{ path: string; name: string; description: string }[]> {
+  const { descriptor } = await readDescriptor(dataDir, installationId, signal);
+  return descriptor.skills.map((skill) => ({
+    path: packagePath(skill.path),
+    name: (skill.kind === "command" ? skill.id : skill.name.trim()) || skill.id,
+    description: skill.description,
+  }));
+}
+
+/** Loads only the reviewed skill paths copied by the import host; scripts stay inert resources. */
+export async function loadImportedPluginSkills(
+  dataDir: string,
+  installationId: string,
+  signal?: AbortSignal,
+  onFailure?: (sourcePath: string) => void,
+  activity?: () => void,
+  /** Only this package path (one skill given on its own); the others are not scanned. */
+  only?: string,
+): Promise<(PluginSkillInput & { sourcePath: string })[]> {
+  return withProgressDeadline(signal ?? new AbortController().signal, (signal, touch) =>
+    loadWithProgress(
+      dataDir,
+      installationId,
+      signal,
+      onFailure,
+      () => {
+        touch();
+        activity?.();
+      },
+      only,
+    ),
+  );
+}
+async function loadWithProgress(
+  dataDir: string,
+  installationId: string,
+  signal: AbortSignal,
+  onFailure?: (sourcePath: string) => void,
+  activity?: () => void,
+  only?: string,
+): Promise<(PluginSkillInput & { sourcePath: string })[]> {
+  const { root, descriptor } = await readDescriptor(dataDir, installationId, signal);
   let files = 1;
   let bytes = 0;
   const result: (PluginSkillInput & { sourcePath: string })[] = [];
   for (const skill of descriptor.skills) {
     signal?.throwIfAborted();
+    if (only !== undefined && !samePath(skill.path, only)) continue;
     try {
       const relativePath = packagePath(skill.path);
       const source = resolve(root, ...relativePath.split("/"));

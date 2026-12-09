@@ -17,7 +17,7 @@ import { ConversationsRepo, readPage, transaction } from "@pibot/storage";
 import { RoutinePreauthRepo } from "./preauth.ts";
 import { RoutineTriggersRepo } from "./triggers.ts";
 
-const columns = `id,bot_id AS botId,name,instructions,workplace,notify,max_duration_min AS maxDurationMin,carry_last_result AS carryLastResult,output,workflow,missed_policy AS missedPolicy,enabled,paused_reason AS pausedReason,last_scheduled_at AS lastScheduledAt,topic_conversation_id AS topicConversationId,version,created_at AS createdAt,updated_at AS updatedAt,deleted_at AS deletedAt`;
+const columns = `id,bot_id AS botId,name,instructions,workplace,notify,max_duration_min AS maxDurationMin,carry_last_result AS carryLastResult,output,workflow,missed_policy AS missedPolicy,im_delivery AS imDelivery,enabled,auto_approve AS autoApprove,auto_approve_at AS autoApproveAt,auto_approve_windows_ack AS autoApproveWindowsAck,trial_completed_at AS trialCompletedAt,paused_reason AS pausedReason,last_scheduled_at AS lastScheduledAt,topic_conversation_id AS topicConversationId,version,created_at AS createdAt,updated_at AS updatedAt,deleted_at AS deletedAt`;
 export class RoutinesRepo {
   constructor(private readonly db: DatabaseSync) {}
   /**
@@ -34,10 +34,15 @@ export class RoutinesRepo {
         ...row,
         workplace: JSON.parse(String(row.workplace)),
         enabled: row.enabled === 1,
+        autoApprove: row.autoApprove === 1,
+        autoApproveAt: row.autoApproveAt == null ? null : String(row.autoApproveAt),
+        autoApproveWindowsAck: row.autoApproveWindowsAck === 1,
+        trialCompletedAt: row.trialCompletedAt == null ? null : String(row.trialCompletedAt),
         carryLastResult: row.carryLastResult === 1,
         // Routines saved before migration 0071 read as the default artifact folder settings.
         output: row.output == null ? undefined : JSON.parse(String(row.output)),
         workflow: row.workflow == null ? null : JSON.parse(String(row.workflow)),
+        imDelivery: row.imDelivery == null ? undefined : JSON.parse(String(row.imDelivery)),
         triggers: triggers.get(String(row.id)) ?? [],
         // Never expose a partially parsed set as usable consent. The task remains editable.
         preauth: invalid.has(String(row.id)) ? [] : (preauth.get(String(row.id)) ?? []),
@@ -130,7 +135,7 @@ export class RoutinesRepo {
           .run(id, draft.name, topic.id);
       this.db
         .prepare(
-          "INSERT INTO routines(id,bot_id,name,instructions,workplace,notify,max_duration_min,carry_last_result,output,workflow,missed_policy,enabled,topic_conversation_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO routines(id,bot_id,name,instructions,workplace,notify,max_duration_min,carry_last_result,output,workflow,missed_policy,im_delivery,enabled,topic_conversation_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .run(
           id,
@@ -144,6 +149,7 @@ export class RoutinesRepo {
           JSON.stringify(draft.output),
           draft.workflow ? JSON.stringify(draft.workflow) : null,
           draft.missedPolicy,
+          draft.imDelivery ? JSON.stringify(draft.imDelivery) : null,
           Number(draft.enabled),
           topic.id,
           now,
@@ -201,7 +207,7 @@ export class RoutinesRepo {
       }
       this.db
         .prepare(
-          "UPDATE routines SET bot_id=?,name=?,instructions=?,workplace=?,notify=?,max_duration_min=?,carry_last_result=?,output=?,workflow=?,missed_policy=?,enabled=?,updated_at=?,version=version+1 WHERE id=? AND version=?",
+          "UPDATE routines SET bot_id=?,name=?,instructions=?,workplace=?,notify=?,max_duration_min=?,carry_last_result=?,output=?,workflow=?,missed_policy=?,im_delivery=?,enabled=?,updated_at=?,version=version+1 WHERE id=? AND version=?",
         )
         .run(
           next.botId,
@@ -214,6 +220,7 @@ export class RoutinesRepo {
           JSON.stringify(next.output),
           next.workflow ? JSON.stringify(next.workflow) : null,
           next.missedPolicy,
+          next.imDelivery ? JSON.stringify(next.imDelivery) : null,
           Number(next.enabled),
           new Date().toISOString(),
           id,
@@ -233,6 +240,40 @@ export class RoutinesRepo {
     const r = this.get(id);
     if (!r) throw new TypeError("Unknown routine");
     return this.update(id, { enabled }, r.version);
+  }
+  setAutoApprove(
+    id: string,
+    enabled: boolean,
+    windowsAck: boolean,
+    now = new Date().toISOString(),
+  ) {
+    CanonicalTimeSchema.parse(now);
+    return transaction(this.db, () => {
+      const r = this.get(id);
+      if (!r || r.deletedAt) throw new TypeError("Unknown routine");
+      this.db
+        .prepare(
+          "UPDATE routines SET auto_approve=?,auto_approve_at=?,auto_approve_windows_ack=?,updated_at=?,version=version+1 WHERE id=? AND deleted_at IS NULL",
+        )
+        .run(
+          Number(enabled),
+          enabled ? now : null,
+          enabled && windowsAck ? 1 : 0,
+          now,
+          IdSchema.parse(id),
+        );
+      return this.require(id);
+    });
+  }
+  markTrialCompleted(id: string, now = new Date().toISOString()) {
+    CanonicalTimeSchema.parse(now);
+    return (
+      this.db
+        .prepare(
+          "UPDATE routines SET trial_completed_at=COALESCE(trial_completed_at,?) WHERE id=? AND deleted_at IS NULL",
+        )
+        .run(now, IdSchema.parse(id)).changes > 0
+    );
   }
   softDelete(id: string) {
     return transaction(this.db, () => {

@@ -38,9 +38,45 @@ const warnings: Record<string, [string, string]> = {
     "无法完全确定会做什么，不能记住授权",
     "The operation cannot be fully determined; permission cannot be remembered",
   ],
+  windows_opaque_variables: [
+    "命令用了变量，Pi Bot 无法确定它会操作哪里或做什么，需要本次确认",
+    "The command uses variables, so Pi Bot cannot determine its target or effects; approve this call individually",
+  ],
+  windows_delete_variable: [
+    "删除目标用了变量，Pi Bot 无法确定要删哪里，需要本次确认",
+    "The delete target uses a variable, so Pi Bot cannot tell what will be removed; approve this call individually",
+  ],
+  windows_delete_wildcard: [
+    "删除目标包含通配符（* 或 ?），无法确定具体会删哪些文件，需要本次确认",
+    "The delete target uses wildcards (* or ?), so Pi Bot cannot tell exactly which files will be removed; approve this call individually",
+  ],
+  windows_delete_piped: [
+    "删除目标来自管道传进来的对象，无法提前确定会删哪些文件，需要本次确认",
+    "The delete target comes from pipeline input, so Pi Bot cannot tell in advance what will be removed; approve this call individually",
+  ],
+  windows_delete_outside: [
+    "删除目标在这次命令的工作文件夹之外，需要本次确认",
+    "The delete target is outside this command’s working folder; approve this call individually",
+  ],
+  windows_delete_protected: [
+    "删除目标在受保护目录里（Pi Bot 数据目录、命令主目录、只读文件夹或系统目录），需要本次确认",
+    "The delete target is inside a protected folder (Pi Bot data, command home, a read-only root, or a system folder); approve this call individually",
+  ],
+  windows_delete_workplace_root: [
+    "整目录删除的目标是工作文件夹本身或它的上级，需要本次确认",
+    "The recursive delete targets the working folder itself or one of its parents; approve this call individually",
+  ],
+  windows_delete_dynamic: [
+    "删除藏在动态写法或子命令里（如 cmd /c、-Command、脚本块、Invoke-Expression 或别名），需要本次确认",
+    "The delete is inside dynamic or nested syntax (such as cmd /c, -Command, a script block, Invoke-Expression, or an alias); approve this call individually",
+  ],
+  windows_delete_unparsed: [
+    "无法解析删除命令的目标路径，需要本次确认",
+    "The delete target path could not be resolved; approve this call individually",
+  ],
   windows_unisolated: [
-    "此命令将在 Windows 上以你的权限运行，没有系统隔离",
-    "This command runs on Windows with your permissions and without system isolation",
+    "Windows 没有命令沙箱。此命令将以你的账户运行，可以读写你有权访问的文件，也可以使用你的网络。",
+    "Windows has no command sandbox. This command runs under your account. It can read and write files you can access and use your network.",
   ],
   outside_sandbox_login: [
     "这个程序需要读取你本机的登录凭据或配置（如 aws、gh、kubectl、ssh），在安全隔离里无法运行，因此请你批准直接运行（不受安全隔离限制）",
@@ -135,6 +171,9 @@ function imageFacts(call: LocalToolCall, zh: boolean, providerName?: string): Ap
     { kind: "warning", value: cost },
   ];
 }
+// The verbs windows-command-scan.ts reports (delete, elevation); its other pieces are places.
+const windowsRiskyAction =
+  /^(?:(?:remove-item|ri|rm|rmdir|rd|del|erase|sudo|runas|foreach-object)(?:\.exe)?\b|%\s)|^[-\u2013-\u2015]verb\b|(?:\.|::)\s*delete\w*\s*\($/i;
 /** `bot` is the asking Bot's (already redacted) name; titles used to be hard-coded to "Pi". */
 export function approvalDisplay(
   call: LocalToolCall,
@@ -265,6 +304,10 @@ export function approvalDisplay(
         : [`${bot} 想使用系统服务`, `${bot} wants to use a system service`];
   const extra =
     call.tool === "image_generation" ? imageFacts(call, index === 0, about.imageProvider) : [];
+  // Only the Windows command scan puts raw command pieces among the danger rows.
+  const windowsScan = facts.some(
+    (fact) => fact.kind === "warning" && fact.value === "windows_unisolated",
+  );
   return {
     title:
       titles[about.fileRead ?? call.tool]?.[index] ??
@@ -290,10 +333,40 @@ export function approvalDisplay(
         if (fact.value.startsWith("command_home:"))
           return {
             ...fact,
-            value: `${language === "zh" ? "命令的初始 Bot 主目录" : "Initial command Bot home"}: ${fact.value.slice("command_home:".length)}`,
+            value:
+              language === "zh"
+                ? "命令里的 ~ / $HOME 指 Bot 自己的文件夹"
+                : "~ / $HOME in the command refers to the Bot’s own folder",
           };
         const warning = warnings[fact.value];
-        return warning ? { ...fact, value: warning[index] ?? fact.value } : fact;
+        if (warning)
+          return {
+            ...fact,
+            value: warning[index] ?? fact.value,
+            ...(fact.value === "windows_unisolated"
+              ? { label: language === "zh" ? "运行方式" : "How it runs" }
+              : {}),
+          };
+        // The Windows command scan lists the risky pieces of the command text itself; every row
+        // was labelled "Note", so a delete verb and the path it deletes read the same.
+        if (
+          call.tool === "run_command" &&
+          fact.risk === "danger" &&
+          windowsScan &&
+          // Policy reason codes (protected_command_path, …) are not pieces of the command text.
+          !/^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/.test(fact.value)
+        )
+          return {
+            ...fact,
+            label: windowsRiskyAction.test(fact.value.trim())
+              ? language === "zh"
+                ? "危险操作"
+                : "Risky action"
+              : language === "zh"
+                ? "涉及位置"
+                : "Location",
+          };
+        return fact;
       }),
     ],
   };

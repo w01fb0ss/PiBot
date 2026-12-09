@@ -1,20 +1,27 @@
-// Builds and applies the AGENTS.md change behind a project-memory proposal.
+// Builds, reads and applies the AGENTS.md projection behind project memory.
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { isSensitiveMemoryText } from "@pibot/policy";
 import { RpcError } from "@pibot/protocol-base";
+import { normalizeProjectPath } from "./memory-project-filter.ts";
 
 const OPEN = "<!-- pibot:notes -->";
 const CLOSE = "<!-- /pibot:notes -->";
 const TITLE = "## Pi Bot 记下的项目背景";
 const MAX_BYTES = 256 * 1024;
+const MAX_READBACK_NOTES = 100;
+const MAX_NOTE_CHARS = 300;
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 function readAgents(path: string) {
   try {
     // A symlinked AGENTS.md could point outside the project folder; refuse rather than follow.
-    if (lstatSync(path).isSymbolicLink())
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink() || !stat.isFile())
       throw new RpcError(-32011, "memory_project_target_invalid");
+    if (stat.size > MAX_BYTES) throw new RpcError(-32011, "memory_project_target_invalid");
     return readFileSync(path, "utf8");
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return "";
@@ -44,6 +51,59 @@ function section(content: string) {
 }
 
 /**
+ * Reads bullet items the user wrote or edited inside the Pi Bot section of AGENTS.md so they
+ * can be synced back into SQLite as explicit project notes. Returns undefined if the file does
+ * not exist, is a symlink, exceeds the size cap, or has damaged markers.
+ */
+export function readProjectFileNotes(
+  agentsPath: string,
+): { hash: string; notes: string[] } | undefined {
+  let content: string;
+  try {
+    content = readAgents(agentsPath);
+  } catch {
+    // A symlink, oversized file or unreadable AGENTS.md must not break normal prompt building.
+    return undefined;
+  }
+  if (!content) return undefined;
+  let own: ReturnType<typeof section>;
+  try {
+    own = section(content);
+  } catch {
+    // Damaged markers are never guessed at during passive read-back.
+    return undefined;
+  }
+  if (!own) return undefined;
+  const notes: string[] = [];
+  for (const rawLine of own.notes) {
+    const cleaned = rawLine
+      .trim()
+      .replace(/^[-*]\s+/, "")
+      .trim();
+    if (!cleaned || cleaned.includes("\0")) continue;
+    const bounded = Array.from(cleaned).slice(0, MAX_NOTE_CHARS).join("").trim();
+    if (bounded) notes.push(bounded);
+    if (notes.length >= MAX_READBACK_NOTES) break;
+  }
+  return { hash: sha256(own.notes.join("\n")), notes };
+}
+
+/** Verifies an AGENTS.md target stays directly inside the canonical project folder on all 3 OSes. */
+export function isProjectAgentsPath(agentsPath: string, projectDir: string): boolean {
+  const expected = normalizeProjectPath(join(projectDir, "AGENTS.md"));
+  const actual = normalizeProjectPath(agentsPath);
+  const actualParent = normalizeProjectPath(dirname(agentsPath));
+  const expectedParent = normalizeProjectPath(projectDir);
+  if (/^[A-Z]:\//.test(expected)) {
+    return (
+      actual.toLowerCase() === expected.toLowerCase() &&
+      actualParent.toLowerCase() === expectedParent.toLowerCase()
+    );
+  }
+  return actual === expected && actualParent === expectedParent;
+}
+
+/**
  * The user's own part of the file. Pending cards are checked against it, so accepting one card
  * (which rewrites only the marked section) does not make the next card from the same topic stale,
  * while any edit the user made elsewhere still does.
@@ -57,6 +117,7 @@ const noteLine = (text: string) => `- ${text.replace(/\s*\r?\n\s*/g, " ").trim()
 
 /** A reviewable diff that adds one note line to the marked section. */
 export function projectFileProposal(path: string, text: string) {
+  if (isSensitiveMemoryText(text)) throw new RpcError(-32011, "memory_project_target_invalid");
   const before = readAgents(path);
   const own = section(before);
   const line = noteLine(text);
@@ -90,6 +151,9 @@ export function applyProjectFile(path: string, diff: string, expectedHash: strin
     .filter((line) => line.startsWith("+") && !line.startsWith("+++"))
     .map((line) => line.slice(1))
     .filter((line) => line.trim() && line !== OPEN && line !== CLOSE && !line.startsWith("## "));
+  // Never project sensitive text into a shared project file that may be committed or published.
+  if (added.some((line) => isSensitiveMemoryText(line)))
+    throw new RpcError(-32011, "memory_project_target_invalid");
   const own = section(current);
   const notes = own?.notes ?? [];
   const merged = [...notes, ...added.filter((line) => !notes.includes(line))];

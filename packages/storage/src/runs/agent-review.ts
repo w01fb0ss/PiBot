@@ -199,6 +199,17 @@ export class ReviewExecutionsRepo {
 }
 export class DeliveryEvidenceRepo {
   constructor(private readonly db: DatabaseSync) {}
+  /** Automatically observed actions are scoped to their actual run and producing Bot. */
+  observed(runId: string, scope: Scope): DeliveryEvidence[] {
+    return this.db
+      .prepare(
+        `SELECT payload_json FROM delivery_evidence
+         WHERE bot_id=? AND conversation_id=? AND run_id=? AND kind IN ('command','screenshot')
+         ORDER BY created_at DESC,id DESC LIMIT 50`,
+      )
+      .all(scope.botId, scope.conversationId, runId)
+      .map((row) => DeliveryEvidenceSchema.parse(JSON.parse(String(row.payload_json))));
+  }
   toolRun(id: string) {
     const row = this.db
       .prepare(

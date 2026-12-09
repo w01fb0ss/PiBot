@@ -51,6 +51,7 @@ export const connectorsZh = {
   "connectors.useReason.call_failed": "调用失败或已取消，没有自动重试",
   "connectors.useReason.served_elsewhere": "这项能力改由内置工具或另一个连接提供",
   "connectors.useReason.auth_required": "需要重新授权",
+  "connectors.useReason.auth_not_configured": "没有配置授权方式",
   "connectors.useReason.draft_expired": "等确认超时，没有发送",
   "connectors.useReason.draft_failed": "发送失败",
   "connectors.useReason.draft_unknown": "发送结果未知，请在对方服务里核对",
@@ -68,6 +69,7 @@ export const connectorsZh = {
   "connectors.noDestinations": "没有可列出的去向。",
   "connectors.reason.not_connected": "{name} 未连接",
   "connectors.reason.needs_auth": "{name} 需要重新授权",
+  "connectors.reason.needs_sign_in": "{name} 尚未登录",
   "connectors.reason.error": "{name} 连接出错",
   "connectors.reason.platform_unsupported": "本平台不支持 {name}",
   "connectors.reason.disabled": "{name} 已停用",
@@ -81,6 +83,7 @@ export const connectorsZh = {
   // What the chat card asks the person to do on the Connections page, per reason.
   "connectors.needed.do.not_connected": "到连接页连接 {name}，Bot 才能使用它。",
   "connectors.needed.do.needs_auth": "{name} 的授权已失效，到连接页重新授权。",
+  "connectors.needed.do.needs_sign_in": "请先到连接页的 {name} 详情里扫码登录。",
   "connectors.needed.do.error": "到连接页查看 {name} 出了什么问题，然后重新连接。",
   "connectors.needed.do.disabled": "到连接页重新启用 {name}。",
   "connectors.needed.do.no_access_bot": "到连接页，在 {name} 的「谁能用」里加上这个 Bot。",
@@ -89,6 +92,7 @@ export const connectorsZh = {
   "connectors.needed.do.read_only_mode": "到连接页调整 {name} 的确认方式，Bot 才能修改数据。",
   "connectors.action.allow": "允许",
   "connectors.action.reauthorize": "重新授权",
+  "connectors.action.signIn": "去连接页登录",
   "connectors.action.settings": "去设置",
   "connectors.action.connect": "去连接",
   "connectors.allowTargetNote": "已选中这次运行的 Bot 或群。确认后允许它使用此连接。",
@@ -144,6 +148,12 @@ export const connectorsZh = {
   "profile.connections": "连接",
   "profile.manageSecrets": "管理密钥分配",
   "connectors.appUnsupported": "本平台不支持",
+  "connectors.unsupportedReason.eds_driver_unavailable": "Linux 暂不支持本机日历和通讯录",
+  "connectors.unsupportedReason.douyin_linux_pending":
+    "Linux 版暂不支持，请先在 macOS 或 Windows 上使用",
+  "connectors.unsupportedReason.douyin_device_sdk_unsupported":
+    "这台电脑的系统暂不支持（Linux ARM 版官方还不能登录）",
+  "connectors.unsupportedReason.douyin_platform_unsupported": "当前系统暂不支持",
   "connectors.connectionMode": "连接方式",
   "connectors.appToken": "令牌（只写，不会回显）",
   "connectors.gmailEmail": "Gmail 邮箱",
@@ -356,6 +366,8 @@ export const connectorsZh = {
   "connectors.listFailed": "这个列表读取失败，其他列表不受影响。",
   "connectors.stale": "版本已变化，已重新读取最新状态；请检查后再操作。",
   "connectors.invalid": "配置无效、预览过期或摘要已变化，请重新预览。",
+  "connectors.skillCopyFailed":
+    "这个技能没能给到 Bot：插件包里它的文件读不出来，或里面像是带了密钥。可以删除这个插件包后重新导入再试。",
   "connectors.urlCredentialUnsupported":
     "URL 不能包含用户名、密码或其他凭据。请把凭据改成请求头或 userConfig 敏感项。",
   "connectors.pluginSecretReferenceUnsupported": "插件不能直接引用已有密钥，请改用敏感配置项。",
@@ -380,6 +392,8 @@ export const connectorsZh = {
   "connectors.failure.secret_reconfiguration_required":
     "旧插件的密钥引用无法安全升级，请重新导入并配置此插件。",
   "connectors.failure.auth_required": "需要登录授权才能使用",
+  "connectors.failure.connector_auth_not_configured":
+    "此连接尚未设置授权方式。请在连接设置中选择一种授权方式。",
   "connectors.paste.label": "粘贴连接信息",
   "connectors.paste.placeholder": "粘贴服务网址、本机启动命令或 MCP 配置",
   "connectors.paste.argument": "命令选项 {index}",
@@ -551,6 +565,7 @@ export const connectorsEn: Record<keyof typeof connectorsZh, string> = {
   "connectors.useReason.call_failed": "Call failed or was cancelled; not retried",
   "connectors.useReason.served_elsewhere": "Provided by a built-in tool or another connection",
   "connectors.useReason.auth_required": "Needs reauthorization",
+  "connectors.useReason.auth_not_configured": "Authorization is not configured",
   "connectors.useReason.draft_expired": "Not confirmed in time; not sent",
   "connectors.useReason.draft_failed": "Sending failed",
   "connectors.useReason.draft_unknown": "Outcome unknown; check in the service",
@@ -568,6 +583,7 @@ export const connectorsEn: Record<keyof typeof connectorsZh, string> = {
   "connectors.noDestinations": "No destinations to list.",
   "connectors.reason.not_connected": "{name} is not connected",
   "connectors.reason.needs_auth": "{name} needs reauthorization",
+  "connectors.reason.needs_sign_in": "{name} is not signed in",
   "connectors.reason.error": "{name} connection failed",
   "connectors.reason.platform_unsupported": "{name} is not supported on this platform",
   "connectors.reason.disabled": "{name} is disabled",
@@ -582,6 +598,8 @@ export const connectorsEn: Record<keyof typeof connectorsZh, string> = {
     "Connect {name} on the Connections page so the Bot can use it.",
   "connectors.needed.do.needs_auth":
     "{name}'s authorization has expired. Reauthorize it on the Connections page.",
+  "connectors.needed.do.needs_sign_in":
+    "Open {name} in Connections and scan the QR code to sign in.",
   "connectors.needed.do.error":
     "Check what went wrong with {name} on the Connections page, then reconnect it.",
   "connectors.needed.do.disabled": "Turn {name} back on on the Connections page.",
@@ -594,6 +612,7 @@ export const connectorsEn: Record<keyof typeof connectorsZh, string> = {
     "Change {name}'s confirmation setting on the Connections page so the Bot can change data.",
   "connectors.action.allow": "Allow",
   "connectors.action.reauthorize": "Reauthorize",
+  "connectors.action.signIn": "Sign in in Connections",
   "connectors.action.settings": "Settings",
   "connectors.action.connect": "Connect",
   "connectors.allowTargetNote":
@@ -652,6 +671,12 @@ export const connectorsEn: Record<keyof typeof connectorsZh, string> = {
   "profile.connections": "Connections",
   "profile.manageSecrets": "Manage secret assignment",
   "connectors.appUnsupported": "Not supported on this computer",
+  "connectors.unsupportedReason.eds_driver_unavailable": "Not supported on Linux yet",
+  "connectors.unsupportedReason.douyin_linux_pending":
+    "Not available on Linux yet; use macOS or Windows",
+  "connectors.unsupportedReason.douyin_device_sdk_unsupported":
+    "Not supported on this computer (the Linux ARM build can’t sign in)",
+  "connectors.unsupportedReason.douyin_platform_unsupported": "Not supported on this platform yet",
   "connectors.connectionMode": "Connection method",
   "connectors.appToken": "Token (write-only)",
   "connectors.gmailEmail": "Gmail address",
@@ -884,6 +909,8 @@ export const connectorsEn: Record<keyof typeof connectorsZh, string> = {
   "connectors.stale":
     "The version changed. Current state has been reloaded; review it before trying again.",
   "connectors.invalid": "Invalid configuration, expired preview or changed digest. Preview again.",
+  "connectors.skillCopyFailed":
+    "This skill couldn't be given to the Bot: its files in the plugin package can't be read, or they look like they hold a key. Delete the plugin package, import it again and retry.",
   "connectors.urlCredentialUnsupported":
     "URLs cannot contain usernames, passwords, or other credentials. Move the credential to a request header or a sensitive userConfig field.",
   "connectors.pluginSecretReferenceUnsupported":
@@ -910,6 +937,8 @@ export const connectorsEn: Record<keyof typeof connectorsZh, string> = {
   "connectors.failure.secret_reconfiguration_required":
     "The legacy plugin's secret references could not be upgraded safely. Re-import and configure this plugin.",
   "connectors.failure.auth_required": "Sign in and authorize this connection to use it.",
+  "connectors.failure.connector_auth_not_configured":
+    "Authorization isn't set up for this connection. Choose an authorization method in its settings.",
   "connectors.paste.label": "Paste connection details",
   "connectors.paste.placeholder": "Paste a service URL, a local command, or an MCP configuration",
   "connectors.paste.argument": "Command option {index}",

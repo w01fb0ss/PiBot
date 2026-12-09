@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AvatarImageSchema } from "../bots/app-profile.ts";
 import { IdSchema } from "../core/ids.ts";
 import { ComputerAppIdSchema, MAX_COMPUTER_APPS, plainText } from "./apps.ts";
 
@@ -6,6 +7,8 @@ import { ComputerAppIdSchema, MAX_COMPUTER_APPS, plainText } from "./apps.ts";
 //The always-on-top indicator, the global stop shortcut, Apple Events
 // consent warm-up and the user-editable blocklist mirror. The host never decides anything
 // here: it shows what brain says and reports the user's clicks back through `actions`.
+
+import { ComputerWindowVisibilitySchema } from "./host.ts";
 
 const label = (max: number) => z.string().trim().min(1).max(max).refine(plainText);
 
@@ -20,13 +23,29 @@ export const ComputerGuardEntrySchema = z.strictObject({
     .string()
     .regex(/^[a-z]{1,20}$/)
     .optional(),
+  /** Bot avatar rendered on the left of the live-island computer-use bar. */
+  avatar: z
+    .strictObject({
+      shape: z.string().min(1).max(64),
+      color: z.string().min(1).max(64),
+      eyes: z.string().min(1).max(64),
+      image: AvatarImageSchema.nullable(),
+    })
+    .optional(),
   apps: z.array(label(200)).min(1).max(MAX_COMPUTER_APPS),
   mode: ComputerGuardModeSchema,
   pausedBy: z.enum(["user", "activity", "locked"]).nullable(),
   /** Short description of the current or pending foreground step; never typed text. */
   step: label(200).nullable(),
   /** A foreground step waiting for "Allow / Skip" (foregroundAsk). */
-  confirm: z.strictObject({ requestId: IdSchema, action: label(200) }).nullable(),
+  confirm: z
+    .strictObject({
+      requestId: IdSchema,
+      action: label(200),
+      windowApp: label(200).optional(),
+      visibilityReason: ComputerWindowVisibilitySchema.optional(),
+    })
+    .nullable(),
 });
 export const ComputerGuardActionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.enum(["pause", "resume", "stop"]), botId: IdSchema }),

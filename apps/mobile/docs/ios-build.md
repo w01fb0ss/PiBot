@@ -33,7 +33,7 @@ suit a free Apple ID:
 |---|---|---|
 | `PIBOT_IOS_PUSH=1` | off | Adds the push entitlement so the app can receive background notifications. Needs a paid account and an APNs key. With it off, the device page says background push needs a paid account. |
 | `PIBOT_IOS_SHARE_EXTENSION=1` | off | Adds the share extension, so "Pi Bot" appears in the system share sheet. Needs an App Group, i.e. a paid account. |
-| `EXPO_PUBLIC_IOS_APP_GROUP` | `group.space.pibot.mobile` | The App Group shared by the app and its share extension. |
+| `EXPO_PUBLIC_IOS_APP_GROUP` | `group.space.pibot.app` | The App Group shared by the app and its share extension. |
 
 Run `expo prebuild --clean` again after changing a variable.
 
@@ -55,7 +55,7 @@ into the simulator's Photos to test sharing photos with the computer.
 2. Open `apps/mobile/ios/PiBot.xcworkspace`, select the **PiBot** target › Signing & Capabilities:
    - tick **Automatically manage signing** and pick your Personal Team;
    - if Xcode says the bundle identifier is taken, change it in this local project to one of your
-     own, such as `space.pibot.mobile.yourname` (leave `app.config.ts` unchanged);
+     own, such as `space.pibot.app.yourname` (leave `app.config.ts` unchanged);
    - if Push Notifications or App Groups capabilities appear, one of the switches above is on:
      turn it off and run prebuild again.
 3. Connect the iPhone with a cable and trust this Mac.

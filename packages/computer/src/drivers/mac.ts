@@ -218,6 +218,13 @@ export function createMacDriver(options: {
       const app = await worker.call<AppInfo | null>("frontmost", {}, signal);
       return app && { ...app, id: app.id || app.name };
     },
+    async bringToFront(window, signal) {
+      if (window.minimized || !window.onCurrentSpace || !window.onScreen) {
+        await worker.call("raise", { pid: window.pid, ...window.bounds, restore: true }, signal);
+      } else {
+        await raise(window, signal);
+      }
+    },
     async invokeMenu(window, path, delivery, signal) {
       if (delivery !== "foreground")
         return { effect: await base.invokeMenu(window, path, signal), delivery: "background" };
@@ -236,8 +243,6 @@ export function createMacDriver(options: {
       if (step.kind === "scroll") return cua.pointer(window, step, signal);
       if (step.kind !== "click" && step.kind !== "doubleClick")
         throw new ComputerError("needs_foreground", "background_unsupported");
-      if (window.minimized || !window.onCurrentSpace)
-        throw new ComputerError("needs_foreground", "window_not_visible");
       if (!(await visibleAt(window, step.at, signal)))
         throw new ComputerError("needs_foreground", "target_occluded");
       await worker.call(

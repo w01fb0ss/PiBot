@@ -1,5 +1,6 @@
 import { type BrainCapability, startBrain as startKernel } from "@pibot/brain";
 import { browserCapability } from "@pibot/browser/brain";
+import { type ChannelKernelPort, channelsCapability } from "@pibot/channels/brain";
 import { computerUseCapability } from "@pibot/computer-use/brain";
 import { credentialsCapability } from "@pibot/credentials/brain";
 import { externalAgentsCapability } from "@pibot/external-agents/brain";
@@ -54,6 +55,8 @@ export type BrainOptions = Omit<
   routineHost?: RoutineHostAdapter;
   /** Trusted dev channel for routines (manual triggers, clock); never set in a packaged app. */
   routineDev?: RoutineDevAdapter;
+  /** Trusted development-only model mirror override, validated by the memory worker. */
+  embeddingArtifact?: string;
   /** Fake-provider timing and transport for isolated acceptance. */
   video?: VideoOptions & { testBuiltinBaseUrls?: Parameters<typeof providersCapability>[0] };
   /** Optional built-in resource override, owned by the teams capability. */
@@ -77,6 +80,7 @@ export function capabilities(
   opts: Pick<
     BrainOptions,
     | "routineDev"
+    | "embeddingArtifact"
     | "video"
     | "routineHost"
     | "builtinDir"
@@ -88,7 +92,7 @@ export function capabilities(
     (
       | { remoteKernel: RemoteKernelPort; isPhoneRequest: () => boolean }
       | { remoteKernel?: undefined; isPhoneRequest?: undefined }
-    ),
+    ) & { channelsKernel?: ChannelKernelPort },
 ): BrainCapability[] {
   // Providers supply authentication; connectors need credentials before routines register.
   return [
@@ -98,7 +102,7 @@ export function capabilities(
     videosCapability(opts.video),
     // Bots of kind "agent" (external coding agents over ACP).
     externalAgentsCapability(),
-    memoryCapability(),
+    memoryCapability({ embeddingArtifact: opts.embeddingArtifact }),
     importCapability(),
     credentialsCapability(),
     // Plugin skills register through the generic capability port; their host must exist first.
@@ -115,6 +119,7 @@ export function capabilities(
     routinesCapability({ routineDev: opts.routineDev, host: opts.routineHost }),
     endpointCapability(endpointCapabilityCatalog, opts.isPhoneRequest ?? (() => false)),
     remoteCapability({ ...opts.remote, kernel: opts.remoteKernel }),
+    channelsCapability({ kernel: opts.channelsKernel }),
   ];
 }
 
@@ -122,6 +127,7 @@ export function capabilities(
 export async function startBrain(opts: BrainOptions) {
   const {
     routineDev,
+    embeddingArtifact,
     video,
     routineHost,
     builtinDir,
@@ -131,7 +137,9 @@ export async function startBrain(opts: BrainOptions) {
     includeLocalGmail,
     ...kernel
   } = opts;
-  const bridge = remoteKernelBridge(kernel.port);
+  // Messaging apps get their own loopback in front of the phone's; each answers only its own.
+  const channels = remoteKernelBridge(kernel.port, "channel");
+  const bridge = remoteKernelBridge(channels.port);
   try {
     return await startKernel({
       ...kernel,
@@ -139,8 +147,11 @@ export async function startBrain(opts: BrainOptions) {
       port: bridge.port,
       phoneRequestDeviceId: bridge.phoneRequestDeviceId,
       isPhoneRequest: bridge.isPhoneRequest,
+      channelRequestPlatform: channels.channelRequestPlatform,
+      channelRequestLabel: channels.channelRequestLabel,
       capabilities: capabilities({
         routineDev,
+        embeddingArtifact,
         video,
         routineHost,
         builtinDir,
@@ -150,6 +161,7 @@ export async function startBrain(opts: BrainOptions) {
         includeLocalGmail,
         remoteKernel: bridge.kernel,
         isPhoneRequest: bridge.isPhoneRequest,
+        channelsKernel: channels.kernel,
       }),
       composition: {
         methods: Methods,

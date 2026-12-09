@@ -54,6 +54,7 @@ export async function generateImageRun(
   const signal = local ? AbortSignal.any([run.signal, local.shutdown.signal]) : run.signal;
   const context: ToolRunContext = {
     ...route,
+    externalRequest: run.externalRequest,
     runId: run.runId,
     messageId: run.messageId,
     cycleId: run.cycleId,

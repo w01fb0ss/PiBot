@@ -6,6 +6,11 @@ import type { GroupPlan } from "../../../packages/protocol/src/index.ts";
 import type { Reply, Scenario } from "../../../tools/fake-llm/scenario.ts";
 import { type Fixture, fixture, until } from "../chat/harness.ts";
 
+/** Run a real read in the same restricted verifier turn as the fixture report. */
+export function fixtureArtifactCheck(folder: string, file: string, marker: string) {
+  const input = Buffer.from(JSON.stringify([join(folder, file), marker])).toString("base64");
+  return `node -e "const fs=require('node:fs');const [file,marker]=JSON.parse(Buffer.from('${input}','base64'));const content=fs.readFileSync(file,'utf8');if(!content.length||!content.includes(marker))process.exit(1);"`;
+}
 const done = (): Reply => ({ text: "合成步骤完成" });
 const write = (): Reply => ({
   toolCalls: [{ name: "write_file", arguments: {
@@ -101,13 +106,21 @@ export async function deliveryCorrectionScenario(root: string) {
   let corrected = false;
   const scenario: Scenario = { replies: [done()], routes: {
     coordinator: [{ toolCalls: [{ name: "group_plan", arguments: { plan: {} } }] }, done(), write(), done()],
-    researcher: [done(), write(), done()],
+    researcher: [
+      { toolCalls: [{ name: "run_command", arguments: { command: "__CHECK__" } }] },
+      done(), write(), done(),
+    ],
   } };
   const f = await fixture(scenario, root, {}, {}, { onRequest(body, route, index) {
     const text = requestText(body);
     const last = (pattern: RegExp) => [...text.matchAll(pattern)].at(-1)?.[1];
     for (const call of scenario.routes?.[route]?.[index]?.toolCalls ?? []) {
       if (call.name === "group_plan") call.arguments.plan = plan;
+      if (call.name === "run_command" && call.arguments.command === "__CHECK__") {
+        const folder = last(/产物目录 \/ Output folder:\n([^\n]+)/g);
+        assert(folder);
+        call.arguments.command = fixtureArtifactCheck(folder, "implementation.md", "合成证据");
+      }
       if (call.name !== "write_file" || call.arguments.path !== "__REPORT__") continue;
       if (route === "researcher") {
         assert.match(text, /交付检查未通过|Delivery check failed/);

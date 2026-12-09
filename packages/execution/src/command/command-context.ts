@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import type {
   BackgroundStartOptions,
   CommandDiagnostic,
+  CommandTiming,
   ExecOptions,
   RunCommandOptions,
 } from "../core/types.ts";
@@ -11,6 +12,7 @@ import { ExecError } from "../core/types.ts";
 import { dockerArguments, verifyDockerConnection } from "../docker/docker.ts";
 import { dockerProgram } from "../docker/docker-program.ts";
 import { findGit } from "../git/git-process.ts";
+import { childNodeRuntime } from "../runtime/child-node.ts";
 import type { createSandboxProfiles } from "../sandbox/sandbox-profiles.ts";
 import type { NetworkProxy } from "../web/network-proxy.ts";
 import type { BackgroundProcessRecord, createBackgroundJobs } from "./background.ts";
@@ -27,6 +29,12 @@ import {
   skillPythonPaths,
   skillPythonWriteRoots,
 } from "./skill-python.ts";
+import {
+  skillToolBinDirectory,
+  skillToolDomains,
+  skillToolPaths,
+  skillToolWriteRoots,
+} from "./skill-tools.ts";
 
 export interface CommandDependencies {
   options: ExecOptions;
@@ -54,6 +62,65 @@ export interface CommandDependencies {
 }
 export interface CommandStage {
   stage: CommandDiagnostic["stage"];
+}
+/**
+ * A CommandStage that also keeps how long each stage took, reported once per command. Windows
+ * commands took 4–23 s for trivial lines on a slow VM; this says which part was ours.
+ */
+export function stageClock(options: Pick<ExecOptions, "onTiming" | "onStage">, runId: string) {
+  const mark = (stage: Parameters<NonNullable<ExecOptions["onStage"]>>[0]) => {
+    try {
+      options.onStage?.(stage);
+    } catch {
+      // A diagnostics sink must never change a command's result or its cleanup.
+    }
+  };
+  const started = performance.now();
+  const stages: CommandTiming["stages"] = {};
+  let current: CommandStage["stage"] = "workspace";
+  let since = started;
+  let exitedAt: number | undefined;
+  let reported = false;
+  const close = () => {
+    const now = performance.now();
+    stages[current] = (stages[current] ?? 0) + Math.round(now - since);
+    since = now;
+  };
+  const state: CommandStage = {
+    get stage() {
+      return current;
+    },
+    set stage(next) {
+      close();
+      current = next;
+      mark(next);
+    },
+  };
+  return {
+    state,
+    exited() {
+      if (exitedAt !== undefined) return;
+      exitedAt = performance.now();
+      mark("exited");
+    },
+    report(outcome: CommandTiming["outcome"]) {
+      if (reported) return;
+      reported = true;
+      close();
+      const now = performance.now();
+      try {
+        options.onTiming?.({
+          runId,
+          outcome,
+          totalMs: Math.round(now - started),
+          stages,
+          ...(exitedAt !== undefined ? { afterExitMs: Math.round(now - exitedAt) } : {}),
+        });
+      } catch {
+        // A timing sink must never change a command's result or its cleanup.
+      }
+    },
+  };
 }
 type Input = RunCommandOptions | BackgroundStartOptions;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -101,7 +168,8 @@ export async function commandIsolation(
       input.hostSsh ||
       input.skillEnv ||
       input.secretEnv ||
-      input.skillPythonPreparation
+      input.skillPythonPreparation ||
+      input.skillToolInstall
     )
       throw new ExecError("invalid_input");
   }
@@ -127,12 +195,51 @@ export async function commandIsolation(
       input.hostSsh ||
       input.skillEnv ||
       input.secretEnv ||
+      input.skillToolInstall ||
       input.cwd !== paths.env ||
       input.writeRoots.length !== expected.length ||
       !expected.every((path) => input.writeRoots.includes(path))
     )
       throw new ExecError("invalid_input");
   }
+  if (input.skillToolInstall) {
+    const install = input.skillToolInstall;
+    const paths = skillToolPaths(input.dataDir, install);
+    const expected = skillToolWriteRoots(paths, install.manager);
+    const domains = skillToolDomains(install.manager);
+    const windowsConfirmed = options.platform === "win32" && install.windowsConfirmed === true;
+    const validNetwork = windowsConfirmed
+      ? input.allowUnisolated && input.network.allowAll && input.network.domains.length === 0
+      : !input.allowUnisolated &&
+        !input.network.allowAll &&
+        input.network.domains.length === domains.length &&
+        domains.every((host) => input.network.domains.includes(host));
+    // Exactly the program's own folder (and, for uv, the managed Python and its cache); never the
+    // Bot's workplace, a prepared skill runtime, secrets or another recipe at the same time.
+    if (
+      !validNetwork ||
+      input.cwd !== paths.tool ||
+      input.writeRoots.length !== expected.length ||
+      !expected.every((path) => input.writeRoots.includes(path)) ||
+      input.docker ||
+      input.outsideSandbox ||
+      input.promotion ||
+      input.gitHook ||
+      input.gitOutput ||
+      input.hostSsh ||
+      input.skillEnv ||
+      input.skillToolIds?.length ||
+      input.secretEnv ||
+      input.skillPythonPreparation ||
+      input.skillNodePreparation
+    )
+      throw new ExecError("invalid_input");
+  }
+  if (
+    input.skillToolIds &&
+    (input.skillToolIds.length > 20 || input.skillToolIds.some((id) => !/^[a-f0-9]{16}$/.test(id)))
+  )
+    throw new ExecError("invalid_input");
 
   if (
     (input.denyWriteRoots?.length || input.rootIdentities?.some((r) => r.role === "readonly")) &&
@@ -231,6 +338,7 @@ export async function commandResources(
           temp,
           input.pathEntries,
           options.resourcesDir,
+          options.systemHome,
         ),
     input.secretEnv,
   );
@@ -240,6 +348,24 @@ export async function commandResources(
       env.APPDATA = join(commandHome, "AppData", "Roaming");
       env.LOCALAPPDATA = join(commandHome, "AppData", "Local");
     }
+  }
+  // Programs Pi Bot installed for this Bot's skills. npm launchers start `node`, so the bundled
+  // child Node goes with them. Both come after the ordinary PATH: a package that also ships a
+  // `git` or `ls` must not stand in for the system's (the program itself is missing there by
+  // definition). A prepared skill runtime below still takes precedence over everything.
+  if (input.skillToolIds?.length) {
+    const bins = input.skillToolIds.map((id) => skillToolBinDirectory(input.dataDir, id));
+    let node: string | undefined;
+    try {
+      node = dirname(childNodeRuntime().executable);
+    } catch {
+      // Without a child Node only uv-installed programs start; npm launchers report a missing
+      // `node` the way a missing program is already explained.
+      node = undefined;
+    }
+    env.PATH = [env.PATH, ...bins, node]
+      .filter((part) => part !== undefined && part !== "")
+      .join(options.platform === "win32" ? ";" : ":");
   }
   // Keep the selected skill's interpreter first on PATH even when the cwd is the workplace.
   if (input.skillEnv) {
@@ -276,6 +402,32 @@ export async function commandResources(
     env.npm_config_userconfig = join(temp, "npm-user.npmrc");
     env.npm_config_globalconfig = join(temp, "npm-global.npmrc");
     env.npm_config_manage_package_manager_versions = "false";
+  }
+  if (input.skillToolInstall) {
+    const paths = skillToolPaths(input.dataDir, input.skillToolInstall);
+    if (input.skillToolInstall.manager === "npm")
+      Object.assign(env, {
+        npm_config_cache: join(temp, "npm-cache"),
+        npm_config_registry: `https://${SKILL_NODE_DOMAINS[0]}/`,
+        npm_config_userconfig: join(temp, "npm-user.npmrc"),
+        npm_config_globalconfig: join(temp, "npm-global.npmrc"),
+        npm_config_update_notifier: "false",
+        npm_config_fund: "false",
+        npm_config_audit: "false",
+        npm_config_manage_package_manager_versions: "false",
+      });
+    else
+      Object.assign(env, {
+        UV_TOOL_DIR: join(paths.tool, "uv"),
+        UV_TOOL_BIN_DIR: paths.bin,
+        UV_PYTHON_PREFERENCE: "only-managed",
+        UV_PYTHON_INSTALL_DIR: paths.python,
+        UV_CACHE_DIR: paths.cache,
+        UV_NO_CONFIG: "1",
+        UV_NO_PROGRESS: "1",
+        UV_PYTHON_NO_REGISTRY: "1",
+        UV_NO_MODIFY_PATH: "1",
+      });
   }
   if (input.skillPythonPreparation) {
     const paths = skillPythonPaths(input.dataDir, input.skillPythonPreparation);
@@ -344,8 +496,10 @@ export function openCommandLog(path: string) {
     0o600,
   );
 }
+// The trailing "/" is macOS's own TMPDIR convention: `${TMPDIR}name` (what models write) otherwise
+// lands beside the run's folder in the system temp folder, which the sandbox refuses.
 export const tempCommand = (command: string, temp: string) =>
-  `export TMPDIR='${temp.replaceAll("'", "'\\''")}'\n${command}`;
+  `export TMPDIR='${temp.replaceAll("'", "'\\''")}/'\n${command}`;
 
 function proxyCredentials(proxy: NetworkProxy | undefined) {
   if (!proxy) return false;

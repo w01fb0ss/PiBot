@@ -1,5 +1,6 @@
 // Turn the confirmed choices of one preview into a run plan, refusing anything not reviewed.
 import type { CapabilityContext } from "@pibot/brain/kit";
+import { importTargetProject } from "@pibot/import-contract";
 import type { ImportParams } from "@pibot/import-contract/full";
 import { RpcError, RpcErrorCodes } from "@pibot/protocol-base";
 import type { ImportStore } from "../store/index.ts";
@@ -45,8 +46,14 @@ export function startPlan(
       ...(review ? { review } : {}),
     });
   }
+  // A project target needs that project in this batch with a work folder to hold its memory.
+  const availableTarget = (target: string) => {
+    const key = importTargetProject(target);
+    if (key === undefined) return available(target);
+    return projects.some(({ info, target: folder }) => info.key === key && folder.kind !== "home");
+  };
   const memories = options.memories
-    ? selectPlan(selection.plan, options.memories, available)
+    ? selectPlan(selection.plan, options.memories, availableTarget)
     : new Map();
   let persona:
     | { botId: string; selection: NonNullable<ReturnType<typeof selectPersona>> }

@@ -327,8 +327,46 @@ export const SkillPackageSummarySchema = z.strictObject({
  * skills and the plugins contracts can describe the same bring-over payload without one capability
  * contract depending on another.
  */
+/** A package from the npm or PyPI registry, named by the skill's own simple install line. */
+export const SkillToolOfferSchema = z.strictObject({
+  manager: z.enum(["npm", "pypi"]),
+  package: z
+    .string()
+    .min(1)
+    .max(214)
+    .regex(/^(?:@[a-z0-9][a-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*$/),
+  version: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[A-Za-z0-9][A-Za-z0-9.+-]*$/)
+    .optional(),
+});
+export type SkillToolOffer = z.infer<typeof SkillToolOfferSchema>;
+/** Advisory dependency checks. Neither these names nor the source instructions grant access. */
+export const SkillCliProgramListSchema = z
+  .array(
+    z.strictObject({
+      name: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
+      status: z.enum(["found", "missing", "unknown"]),
+      install: z.string().max(440).optional(),
+      configFolder: z
+        .string()
+        .regex(/^~\/\.[A-Za-z][A-Za-z0-9_-]{0,63}$/)
+        .optional(),
+      /** Installed by Pi Bot into its own folder (counts as found for this skill's Bots). */
+      managed: z.strictObject({ version: z.string().min(1).max(64) }).optional(),
+      /** Pi Bot can install this package for the person after they confirm name and version. */
+      offer: SkillToolOfferSchema.optional(),
+      /** Commands for this platform the person may copy; Pi Bot never runs them. */
+      systemCommands: z.array(z.string().min(1).max(200)).max(3).optional(),
+    }),
+  )
+  .max(20);
 export const SkillImportDetailsSchema = SkillImportPreviewSchema.extend({
   summary: SkillPackageSummarySchema.optional(),
+  installationTemplate: z.literal(true).optional(),
+  cliPrograms: SkillCliProgramListSchema.optional(),
 });
 /** Skill as carried in a version-2 `.pibot` team file. */
 export const TeamSkillSchema = SkillDocumentSchema.extend({ enabled: z.boolean() });

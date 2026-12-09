@@ -26,6 +26,26 @@ export function commandPaths(platform: NodeJS.Platform, value: string): string[]
   return entries;
 }
 
+/** Conventional executable locations only; do not source the user's shell or inspect its config. */
+export function userCommandDirectories(platform: NodeJS.Platform, home: string): string[] {
+  if ((platform !== "darwin" && platform !== "linux") || !posix.isAbsolute(home)) return [];
+  return commandPaths(
+    platform,
+    [
+      [".local", "bin"],
+      [".cargo", "bin"],
+      ["go", "bin"],
+      [".bun", "bin"],
+      [".deno", "bin"],
+      [".npm-global", "bin"],
+      [".volta", "bin"],
+    ]
+      .map((parts) => posix.join(home, ...parts))
+      .filter((path) => !path.includes(posix.delimiter))
+      .join(posix.delimiter),
+  );
+}
+
 /** User-triggered only: initialization files execute outside the command sandbox. No env dump. */
 export async function discoverCommandPaths(options: {
   platform: NodeJS.Platform;

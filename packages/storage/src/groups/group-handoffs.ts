@@ -88,9 +88,11 @@ export class GroupHandoffsRepo {
   }
   /** First result wins: a late duplicate check never overwrites the one already acted on. */
   setResult(taskId: string, result: HandoffResult) {
-    this.db
-      .prepare("UPDATE group_task_handoffs SET result=? WHERE task_id=? AND result IS NULL")
-      .run(JSON.stringify(HandoffResultSchema.parse(result)), taskId);
+    return (
+      this.db
+        .prepare("UPDATE group_task_handoffs SET result=? WHERE task_id=? AND result IS NULL")
+        .run(JSON.stringify(HandoffResultSchema.parse(result)), taskId).changes > 0
+    );
   }
   setState(taskId: string, state: HandoffState, wakeRunId?: string) {
     this.db

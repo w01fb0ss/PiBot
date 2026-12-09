@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { TranslationKey } from "@pibot/i18n";
 import { createLogger } from "@pibot/observability";
 import { createRedactor } from "@pibot/secrets";
-import { app, dialog } from "electron";
+import { app, dialog, shell } from "electron";
 import type { prelaunchBackground } from "./background/background-prelaunch.ts";
 import type { prelaunchBrainProcess } from "./brain/brain-process.ts";
 import { monitorMainEventLoop } from "./event-loop-monitor.ts";
@@ -98,6 +98,15 @@ export async function startMain(options: {
       registerAppUrlScheme(registrationSkipReason, logger);
     }
     const started = performance.now();
+    if (!dev) {
+      const { missingInstallFiles } = await import("./install-integrity.ts");
+      const missing = await missingInstallFiles(process.resourcesPath, process.platform);
+      if (missing.length) {
+        // Relative names inside resources/ only; never the install path.
+        logger.error(JSON.stringify({ module: "startup", event: "install_incomplete", missing }));
+        throw new Error("install_incomplete");
+      }
+    }
     if (!background && !embedded) {
       // Window first. The early window module is small; the role graph below is not, and
       // the renderer process boots and paints the cached screen while it evaluates. The role
@@ -299,6 +308,9 @@ export async function startMain(options: {
         ? error.message
         : "unexpected";
     logger.error(`Desktop role startup failed (${code}); no replacement writer authorized`);
+    // Issue #47: "(unexpected)" alone left 1300 identical lines and no cause. The logger redacts.
+    if (code === "unexpected")
+      logger.error(JSON.stringify({ module: "startup", ...errorFacts(error) }));
     const exit = () => (embedded ? app.quit() : app.exit(1));
     if (!background) {
       // Translations are loaded only for this dialog; the owner and GUI roles import them
@@ -313,6 +325,7 @@ export async function startMain(options: {
       const failureKey = (failure: string): TranslationKey => {
         if (failure === "background_windows_security_security_rejected_listener_missing")
           return "background.startupWindowsListenerUnverified";
+        if (failure === "install_incomplete") return "startup.installIncomplete";
         return failure === "database_newer_than_app"
           ? "startup.newerData"
           : failure.startsWith("background_windows_security_timeout")
@@ -345,12 +358,22 @@ export async function startMain(options: {
             logsFolder: logsDir,
             max: DATA_DIR_SOCKET_BUDGET_BYTES,
           }),
-          buttons: [t("background.startupRetry"), t("background.startupQuit")],
+          // Retrying an incomplete install fails the same way; the way out is a reinstall.
+          buttons: [
+            t(
+              code === "install_incomplete" ? "startup.installDownload" : "background.startupRetry",
+            ),
+            t("background.startupQuit"),
+          ],
           defaultId: 0,
           cancelId: 1,
         })
-        .then(({ response }) => {
-          if (response === 0) app.relaunch();
+        .then(async ({ response }) => {
+          if (response === 0 && code === "install_incomplete") {
+            const { INSTALLER_PAGE_URL } = await import("./install-integrity.ts");
+            // No browser to open is no worse than closing the box; the text names the fix.
+            await shell.openExternal(INSTALLER_PAGE_URL).catch(() => undefined);
+          } else if (response === 0) app.relaunch();
           exit();
         }, exit);
       return;
@@ -360,4 +383,16 @@ export async function startMain(options: {
     signal.removeEventListener("abort", cancelPreparation);
     cancelPreparation();
   }
+}
+
+/** Name, system code and a bounded message: enough to find the cause, never a stack dump. */
+function errorFacts(error: unknown) {
+  if (!(error instanceof Error)) return { event: "startup_error", type: typeof error };
+  const code = (error as NodeJS.ErrnoException).code;
+  return {
+    event: "startup_error",
+    name: error.name,
+    ...(typeof code === "string" ? { code } : {}),
+    message: error.message.slice(0, 300),
+  };
 }

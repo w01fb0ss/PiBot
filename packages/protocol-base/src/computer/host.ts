@@ -56,6 +56,20 @@ export const ComputerFailureCodeSchema = z.enum([
   "cancelled",
   "driver_error",
 ]);
+/** Stable, non-sensitive window visibility reasons shared by recovery, audit and UI. */
+export const ComputerWindowVisibilitySchema = z.enum([
+  "window_on_other_space",
+  "window_minimized",
+  "window_hidden",
+]);
+export type ComputerWindowVisibility = z.infer<typeof ComputerWindowVisibilitySchema>;
+
+export function windowVisibilityReason(
+  detail: string | undefined,
+): ComputerWindowVisibility | undefined {
+  return ComputerWindowVisibilitySchema.options.find((reason) => detail?.startsWith(reason));
+}
+
 export const ComputerFailureSchema = z.strictObject({
   ok: z.literal(false),
   code: ComputerFailureCodeSchema,
@@ -276,6 +290,17 @@ export const HostComputerMethods = {
         .optional(),
     }),
     result: z.discriminatedUnion("ok", [ComputerScreenshotSchema, ComputerFailureSchema]),
+  },
+  "host.computer.bringToFront": {
+    params: ComputerTargetSchema.extend({
+      reason: z.union([ComputerWindowVisibilitySchema, z.literal("foreground_step")]),
+      /** A pointer recovery must raise the window of its original screenshot. */
+      screenshotId: z
+        .string()
+        .regex(/^[A-Za-z0-9_-]{8,64}$/)
+        .optional(),
+    }),
+    result: outcome({ window: label }),
   },
   "host.computer.uiTree": {
     params: ComputerTargetSchema.extend({

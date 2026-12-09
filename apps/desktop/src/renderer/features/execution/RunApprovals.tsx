@@ -7,11 +7,13 @@ export function RunApprovals({
   botId,
   conversationId,
   runId,
+  approvalId,
   context,
 }: {
   botId: string;
   conversationId: string;
   runId?: string;
+  approvalId?: string;
   context?: { botName: string; groupName: string };
 }) {
   const { peer } = useRpc();
@@ -21,6 +23,7 @@ export function RunApprovals({
       botId={botId}
       conversationId={conversationId}
       runId={runId}
+      approvalId={approvalId}
       context={context}
     />
   ) : null;
@@ -31,12 +34,14 @@ function PendingApprovals({
   botId,
   conversationId,
   runId,
+  approvalId,
   context,
 }: {
   peer: NonNullable<ReturnType<typeof useRpc>["peer"]>;
   botId: string;
   conversationId: string;
   runId?: string;
+  approvalId?: string;
   context?: { botName: string; groupName: string };
 }) {
   const t = useT();
@@ -50,7 +55,8 @@ function PendingApprovals({
             approval.status === "pending" &&
             approval.botId === botId &&
             approval.conversationId === conversationId &&
-            (!runId || approval.runId === runId),
+            (!runId || approval.runId === runId) &&
+            (!approvalId || approval.id === approvalId),
         )
         .map(
           (approval) =>

@@ -4,6 +4,7 @@ import { AgentError, mapAgentError } from "../../core/errors.ts";
 import type { AgentRuntime } from "../../core/types.ts";
 import { commitDraftInstruction, parseCommitDraft } from "../commit-draft.ts";
 import { textTokens } from "../context-estimate.ts";
+import { groupStartersInstruction, parseGroupStarters } from "../group-starters.ts";
 import { createMemoryDraft, createMemoryDraftQuote } from "../memory-draft-runtime.ts";
 import { parsePersona, personaInstruction } from "../persona.ts";
 import { RequestAccounting } from "../request-observer.ts";
@@ -18,6 +19,7 @@ export function createAuxiliaryOperations({
   AgentRuntime,
   | "transformMessage"
   | "generatePersona"
+  | "generateGroupStarters"
   | "draftCommitMessage"
   | "draftSkill"
   | "draftMemories"
@@ -133,6 +135,51 @@ export function createAuxiliaryOperations({
         return parsePersona(
           result.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(""),
           request.language,
+        );
+      } catch (error) {
+        throw new AgentError(signal.aborted ? "aborted" : mapAgentError(error));
+      }
+    },
+
+    async generateGroupStarters(request) {
+      const timeoutMs = 20_000;
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]);
+      try {
+        signal.throwIfAborted();
+        const { runtime } = await buildRuntime();
+        signal.throwIfAborted();
+        const model = await auxiliaryModel(runtime, request.model, "group_starters", signal);
+        signal.throwIfAborted();
+        const supported = getSupportedThinkingLevels(model);
+        const lowest = supported[0];
+        const reasoning = lowest === "off" ? undefined : lowest;
+        const result = await runtime.completeSimple(
+          model,
+          {
+            systemPrompt: groupStartersInstruction(request.language),
+            messages: [{ role: "user", content: request.context, timestamp: Date.now() }],
+          },
+          {
+            maxTokens: Math.min(512, model.maxTokens),
+            ...(reasoning ? { reasoning } : {}),
+            maxRetries: 0,
+            timeoutMs,
+            // Off any chat session: never populate or perturb conversation prompt caches.
+            cacheRetention: "none",
+            signal,
+          },
+        );
+        signal.throwIfAborted();
+        if (result.stopReason !== "stop")
+          throw new AgentError(
+            result.stopReason === "length"
+              ? "output_limit"
+              : result.stopReason === "aborted"
+                ? "aborted"
+                : mapAgentError(result.errorMessage),
+          );
+        return parseGroupStarters(
+          result.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join(""),
         );
       } catch (error) {
         throw new AgentError(signal.aborted ? "aborted" : mapAgentError(error));

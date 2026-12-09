@@ -9,7 +9,9 @@ import { OfflineBanner, TabHeader } from "../../ui/headers.tsx";
 import { useTabBarInset } from "../../ui/tab-bar.tsx";
 import { ApprovalCard } from "./ApprovalCard.tsx";
 import { useApprovals } from "./approvals-context.tsx";
+import { ComputerRequests, useComputerRequests } from "./ComputerRequests.tsx";
 import { HeldPlans } from "./HeldPlans.tsx";
+import { RoutineProposals } from "./RoutineProposals.tsx";
 
 export function ApprovalsScreen() {
   const colors = useColors(),
@@ -18,7 +20,9 @@ export function ApprovalsScreen() {
     mobile = useLinkState(),
     approvals = useApprovals(),
     tabInset = useTabBarInset();
-  const { items, waiting } = approvals;
+  const { items } = approvals;
+  const computer = useComputerRequests();
+  const waiting = approvals.waiting + computer.requests.length + computer.notices.length;
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <TabHeader
@@ -34,6 +38,7 @@ export function ApprovalsScreen() {
             onRefresh={() => {
               void approvals.load();
               void approvals.held.load();
+              void approvals.proposals.load();
             }}
             tintColor={colors.text2}
           />
@@ -47,6 +52,9 @@ export function ApprovalsScreen() {
         <ErrorLine text={approvals.action.error && t(approvals.action.error)} />
         {/* The computer's inbox lists plans waiting for a choice; the phone shows them here too. */}
         <HeldPlans online={mobile.status === "online"} />
+        <ComputerRequests view={computer} />
+        {/* A Bot's routine proposals: the same card as under its message in the chat. */}
+        <RoutineProposals />
         {items.length > 0 ? (
           <>
             {items.map((approval) => (
@@ -70,7 +78,10 @@ export function ApprovalsScreen() {
           </>
         ) : (
           !approvals.action.busy &&
-          !approvals.held.plans.length && (
+          !approvals.held.plans.length &&
+          !approvals.proposals.items.length &&
+          !computer.requests.length &&
+          !computer.notices.length && (
             <EmptyState icon="inbox" title={t("approvalsEmpty")} hint={t("approvalsEmptyHint")} />
           )
         )}

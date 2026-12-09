@@ -13,6 +13,7 @@ import {
   AttachmentsRepo,
   AuditRepo,
   ChatSearchIndex,
+  MemoryProjectsRepo,
   transaction,
   type WorkplacesRepo,
 } from "@pibot/storage";
@@ -94,6 +95,7 @@ export class ImportStore {
         CASE cleanup_phase WHEN 'undoing' THEN 'undoing' WHEN 'discarding' THEN 'running'
           ELSE state END AS state, topics, messages, reason, cleanup_phase,
         removed_topics, removed_messages, removed_memories, added_memories, distillation_result,
+        reference_memories, skipped_memories,
         skipped_too_long,
         EXISTS(SELECT 1 FROM import_personas WHERE import_id=import_jobs.id) AS applied_persona,
         (SELECT COUNT(*) FROM import_project_notes
@@ -115,6 +117,8 @@ export class ImportStore {
       removed_memories,
       removed_project_files,
       added_memories,
+      reference_memories,
+      skipped_memories,
       applied_persona,
       project_files,
       kept_files,
@@ -140,6 +144,8 @@ export class ImportStore {
       ...(importedTopics?.length ? { importedTopics } : {}),
       ...(cleanup_phase ? { cleanup: cleanup_phase } : {}),
       ...(added_memories ? { memories: added_memories } : {}),
+      ...(reference_memories ? { referenceMemories: reference_memories } : {}),
+      ...(skipped_memories ? { skippedMemories: skipped_memories } : {}),
       ...(typeof distillation_result === "string"
         ? { distillation: JSON.parse(distillation_result) }
         : {}),
@@ -309,6 +315,44 @@ export class ImportStore {
     );
   }
 
+  /**
+   * Notes for the memory of a project's work folder (created on first use, like a Bot's first
+   * project note). Project notes are shared by every Bot there, so each write is audited apart
+   * from the batch's own entry. Runs inside the batch's completing transaction.
+   */
+  addProjectMemories(
+    id: string,
+    botId: string,
+    path: string,
+    selected: Parameters<ImportMemories["add"]>[2]["selected"],
+  ) {
+    const project = new MemoryProjectsRepo(this.db).ensure(path);
+    const changed = this.memories.add(id, botId, {
+      scope: "project",
+      projectId: project.id,
+      selected,
+    });
+    if (changed) this.auditProjectMemories(botId, project.id, "added");
+    return changed;
+  }
+
+  private auditProjectMemories(botId: string, projectId: string, change: "added" | "removed") {
+    this.audit.append({
+      botId,
+      kind: "memory.changed",
+      summary:
+        change === "added"
+          ? "Imported memory saved to project / 导入的记忆已存入项目记忆"
+          : "Imported project memory removed by undo / 撤销导入，已删除项目记忆",
+      detail: {
+        actor: "user",
+        memoryScope: "project",
+        memoryOwnerId: projectId,
+        reasonCode: `memory_import_${change}`,
+      },
+    });
+  }
+
   /** The full text of a long imported message, kept like any other topic file. */
   addAttachment(messageId: string, botId: string, saved: { metadata: Attachment; stored: string }) {
     new AttachmentsRepo(this.db).create(messageId, saved.metadata, saved.stored, null, botId);
@@ -369,6 +413,9 @@ export class ImportStore {
       const botId = this.target(id);
       if (typeof botId !== "string") throw new Error("import_job_missing");
       const { owners: change, removed } = this.memories.remove(id, botId);
+      for (const owner of change)
+        if (owner.scope === "project")
+          this.auditProjectMemories(owner.botId, owner.ownerId, "removed");
       this.db.prepare("UPDATE import_jobs SET removed_memories=? WHERE id=?").run(removed, id);
       const persona = this.personas.undo(id, botId);
       return { change, persona, status: this.requiredStatus(id) };

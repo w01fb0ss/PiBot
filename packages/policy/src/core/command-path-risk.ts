@@ -1,5 +1,9 @@
 import { canonicalPath, containsPath, pathApi } from "../paths/paths.ts";
-import { windowsProtectedPathNames } from "../paths/protected-paths.ts";
+import {
+  windowsCredentialPathNames,
+  windowsProtectedPathNames,
+  windowsSystemTree,
+} from "../paths/protected-paths.ts";
 import type { EvaluationInput, PathContext, Platform } from "./types.ts";
 
 export interface CommandPathScope {
@@ -77,6 +81,7 @@ export function windowsProtectedCommandPath(
   path: string,
   roots: readonly string[],
   ownRoots: readonly string[] = [],
+  names: readonly string[] = windowsProtectedPathNames(),
 ) {
   return (
     roots.some(
@@ -86,11 +91,35 @@ export function windowsProtectedCommandPath(
           (own) => containsPath(root, own, "win32") && containsPath(own, path, "win32"),
         ),
     ) ||
-    windowsProtectedPathNames().some((name) =>
+    names.some((name) =>
       `\\${path.replaceAll("/", "\\").toLowerCase()}\\`.includes(
         `\\${name.replaceAll("/", "\\").toLowerCase()}\\`,
       ),
     ) ||
     /(?:^|[\\/])\.git(?:[\\/]|$)/i.test(path)
+  );
+}
+
+/**
+ * The read side of `windowsProtectedCommandPath`. Listing or reading Windows' own trees
+ * (`Program Files`, `Windows`, `ProgramData`) is how a Bot finds a JDK or an SDK, so a proven read
+ * may go there; credential stores, the data directory and `.git` stay protected, and every write
+ * keeps the full list.
+ */
+export function windowsReadProtectedPath(
+  path: string,
+  roots: readonly string[],
+  ownRoots: readonly string[] = [],
+) {
+  return (
+    // The registry hives (SAM, SECURITY) hold account secrets; reading them is never a toolchain
+    // lookup, so they keep the protection the rest of the Windows tree gives up for reads.
+    /^[a-z]:\\windows\\system32\\config(?:\\|$)/i.test(path.replaceAll("/", "\\")) ||
+    windowsProtectedCommandPath(
+      path,
+      roots.filter((root) => !windowsSystemTree(root)),
+      ownRoots,
+      windowsCredentialPathNames(),
+    )
   );
 }

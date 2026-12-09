@@ -4,7 +4,12 @@
 // step record, execution and audit, so there is no second way to run a tool.
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import type { LocalService, ToolRunContext } from "@pibot/brain/kit";
+import {
+  type LocalService,
+  recordDelegatedSandboxBlock,
+  type ToolRunContext,
+} from "@pibot/brain/kit";
+import type { SandboxBlock } from "@pibot/execution";
 import type { StreamToolResult } from "@pibot/plugin-sdk";
 import { bridgeToolOffered } from "./bridge-tools.ts";
 
@@ -175,24 +180,114 @@ export class BridgeTurn {
 
   /**
    * A command the agent's own terminal cannot run because it changes files outside the agent's
-   * folders: Pi Bot runs it as its own `run_command`, through the same gate, card, executor and
-   * audit as for its own Bots, in this turn's queue so it never overlaps a bridge call.
+   * folders or reaches websites outside its sandbox's allowlist: Pi Bot runs it as its own
+   * `run_command`, through the same gate, card, executor and audit as for its own Bots, in this
+   * turn's queue so it never overlaps a bridge call. With `limitNetwork` the run reaches only the
+   * websites its card names, however widely the Bot's own network setting is open.
    */
-  runForAgent(input: { command: string; cwd: string }) {
+  runForAgent(input: { command: string; cwd: string }, limitNetwork: boolean) {
+    const work = this.queue.then(async () => {
+      if (!this.live) return { allowed: false as const, reason: OUTSIDE_TURN };
+      this.run ??= this.toolRun();
+      const started = performance.now();
+      const id = `agent_outside_${randomUUID()}`;
+      if (limitNetwork) this.context.delegatedNetworkCalls ??= new Set();
+      const limited = limitNetwork ? this.context.delegatedNetworkCalls : undefined;
+      limited?.add(id);
+      let outcome: Awaited<ReturnType<ToolRun["runSynthetic"]>>;
+      try {
+        outcome = await this.run.runSynthetic(
+          { id, tool: "run_command", input },
+          this.context.signal,
+        );
+      } finally {
+        limited?.delete(id);
+      }
+      this.note({
+        event: "agent_outside_command",
+        outcome: !outcome.allowed ? "refused" : outcome.result.isError ? "error" : "ok",
+        ...(limitNetwork ? { network: "limited" } : {}),
+        ms: Math.round(performance.now() - started),
+      });
+      return outcome;
+    });
+    this.queue = work.catch(() => undefined);
+    return work;
+  }
+
+  /**
+   * A whole file the agent asked to create or replace outside its folders, which its own process
+   * cannot write (owner 2026-12-05): Pi Bot writes it as its own `write_file`, through the same
+   * gate, card, checked write path (protected paths, links, size) and audit as for its own Bots,
+   * in this turn's queue.
+   */
+  writeForAgent(input: { path: string; content: string }) {
     const work = this.queue.then(async () => {
       if (!this.live) return { allowed: false as const, reason: OUTSIDE_TURN };
       this.run ??= this.toolRun();
       const started = performance.now();
       const outcome = await this.run.runSynthetic(
-        { id: `agent_outside_${randomUUID()}`, tool: "run_command", input },
+        { id: `agent_write_${randomUUID()}`, tool: "write_file", input },
         this.context.signal,
       );
       this.note({
-        event: "agent_outside_command",
+        event: "agent_outside_write",
         outcome: !outcome.allowed ? "refused" : outcome.result.isError ? "error" : "ok",
         ms: Math.round(performance.now() - started),
       });
       return outcome;
+    });
+    this.queue = work.catch(() => undefined);
+    return work;
+  }
+
+  /**
+   * A command the agent's own terminal ran and its sandbox refused while it ran (owner
+   * 2026-12-05). The block is recorded for exactly this command in this turn's run, then Pi Bot
+   * reruns it as its own `run_command` outside the sandbox (or with the refused writes outside
+   * the agent's folders), through the same gate, card, executor and audit as for its own Bots and
+   * in this turn's queue. The agent's sandbox stays as launched. `offered` is false when no rerun
+   * may be offered (policy, strict sandbox, platform, protected locations).
+   */
+  runBlockedForAgent(
+    input: { command: string; cwd: string; stepId: string },
+    block: SandboxBlock,
+    /** Called once Pi Bot will run the command (card or not), before it waits for the card. */
+    offering?: () => void,
+  ) {
+    const work = this.queue.then(async () => {
+      if (!this.live) return { offered: false as const, noticed: false };
+      this.run ??= this.toolRun();
+      const started = performance.now();
+      const { noticed, rerun, finish } = await recordDelegatedSandboxBlock(
+        this.local,
+        this.context,
+        {
+          id: input.stepId,
+          tool: "run_command",
+          input: { command: input.command, cwd: input.cwd },
+        },
+        block,
+        this.context.signal,
+      );
+      if (!rerun) return { offered: false as const, noticed };
+      offering?.();
+      const outcome = await this.run.runSynthetic(
+        {
+          id: `agent_rerun_${randomUUID()}`,
+          tool: "run_command",
+          input: { command: input.command, cwd: input.cwd, ...rerun },
+        },
+        this.context.signal,
+      );
+      finish?.(!outcome.allowed ? "refused" : outcome.result.isError ? "failed" : "done");
+      this.note({
+        event: "agent_sandbox_rerun",
+        route: "outsideSandbox" in rerun ? "outside" : "writes",
+        outcome: !outcome.allowed ? "refused" : outcome.result.isError ? "error" : "ok",
+        ms: Math.round(performance.now() - started),
+      });
+      return { offered: true as const, noticed, outside: "outsideSandbox" in rerun, outcome };
     });
     this.queue = work.catch(() => undefined);
     return work;

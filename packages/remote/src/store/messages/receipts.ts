@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { RpcError, RpcErrorCodes } from "@pibot/protocol-base";
+import { transaction } from "@pibot/storage";
 /** Pending after a crash is uncertain, never permission to replay a side effect. */
 export class RemoteReceiptsRepo {
   constructor(private readonly db: DatabaseSync) {}
@@ -47,5 +48,13 @@ export class RemoteReceiptsRepo {
         "UPDATE remote_send_receipts SET result = ? WHERE device_id = ? AND client_id = ? AND result IS NULL",
       )
       .run(JSON.stringify(result), deviceId, clientId);
+  }
+  /** A local synchronous effect and its receipt are committed together, including after retry. */
+  recordAction(deviceId: string, clientId: string, fingerprint: string, action: () => void) {
+    transaction(this.db, () => {
+      if (!this.begin(deviceId, clientId, fingerprint).fresh) return;
+      action();
+      this.complete(deviceId, clientId, { ok: true });
+    });
   }
 }

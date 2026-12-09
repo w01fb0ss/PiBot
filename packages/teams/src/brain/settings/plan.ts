@@ -13,7 +13,7 @@ import {
   piSettingsTools,
   type ToolSettingsAction,
 } from "@pibot/protocol";
-import { BotsRepo, ConversationsRepo, GroupsRepo } from "@pibot/storage";
+import { BotsRepo, ConversationsRepo, GroupsRepo, SettingsRepo } from "@pibot/storage";
 import { fieldsFor, type ScopeKind, type SettingsField } from "./fields.ts";
 
 type Rpc = NonNullable<CapabilityContext["rpc"]["settings"]>;
@@ -37,6 +37,8 @@ export type SettingsRow = {
 export type SettingsPlan = {
   security: boolean;
   operations: { write: Write; rows: SettingsRow[] }[];
+  /** Turning auto-approve on here leaves ordinary Windows commands asking (no device consent). */
+  windowsCommandsAsk?: true;
 };
 
 export class SettingsRefusal extends Error {
@@ -657,7 +659,21 @@ export async function prepareSettings(
       }));
     operations.push({ write, rows });
   }
-  return { security: requests.security, operations };
+  // The card must say so before the person answers: the switch alone does not let ordinary
+  // Windows commands through on a computer that has not agreed to run them directly.
+  const windowsCommandsAsk =
+    ctx.local.deps.platform === "win32" &&
+    new SettingsRepo(ctx.local.deps.db).get().yoloUnisolatedCommands !== true &&
+    operations.some(
+      ({ write }) =>
+        write.method === "conversations.yolo.set" &&
+        (write.params as { enabled?: unknown }).enabled === true,
+    );
+  return {
+    security: requests.security,
+    operations,
+    ...(windowsCommandsAsk ? { windowsCommandsAsk: true as const } : {}),
+  };
 }
 
 export async function readSettings(

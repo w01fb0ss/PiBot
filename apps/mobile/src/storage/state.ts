@@ -1,3 +1,4 @@
+import { type GroupEvidenceExport, GroupEvidenceExportSchema } from "@pibot/protocol";
 import { z } from "zod";
 import {
   MESSAGE_FILE_BYTES,
@@ -8,6 +9,10 @@ import type { Computer, PairResult, PendingMessage } from "../transport/link-por
 import { type BlobFiles, FileCache } from "./file-cache.ts";
 import { PhoneStore } from "./phone-store.ts";
 import { ComputerSchema, type LocalData, PendingSchema, type SecretData } from "./types.ts";
+
+// Pending audits live with the outbox so cache eviction cannot discard them.
+const evidenceAuditKey = (id: string) => `outbox:${id}:evidence-export-audit`;
+const evidenceAuditQueue = z.array(GroupEvidenceExportSchema).max(100);
 
 export class MobileStorage {
   private tail: Promise<unknown> = Promise.resolve();
@@ -83,6 +88,27 @@ export class MobileStorage {
     )
       throw new Error("outbox_scope_changed");
     return rows;
+  }
+  async evidenceExports(id: string): Promise<GroupEvidenceExport[]> {
+    return evidenceAuditQueue.parse((await this.data.get(evidenceAuditKey(id))) ?? []);
+  }
+  enqueueEvidenceExport(id: string, action: GroupEvidenceExport) {
+    return this.serial(async () => {
+      if (!(await this.computers()).some((computer) => computer.id === id))
+        throw new Error("evidence_desktop_unpaired");
+      const rows = await this.evidenceExports(id);
+      await this.data.put(evidenceAuditKey(id), evidenceAuditQueue.parse([...rows, action]));
+    });
+  }
+  acknowledgeEvidenceExport(id: string, exportId: string) {
+    return this.serial(async () => {
+      if (!(await this.computers()).some((computer) => computer.id === id)) return;
+      const rows = await this.evidenceExports(id);
+      await this.data.put(
+        evidenceAuditKey(id),
+        rows.filter((row) => row.exportId !== exportId),
+      );
+    });
   }
   enqueue(message: PendingMessage) {
     return this.serial(async () => {

@@ -2,6 +2,7 @@
 import { DeliveryRun, type ToolRunContext, type WorkflowRun } from "@pibot/brain/orchestration-kit";
 import { RpcError } from "@pibot/protocol-base";
 import type { GroupHandoffCheckCache } from "./group-handoff-cache.ts";
+import { lightweightHandoff } from "./group-handoff-check.ts";
 import { prepareHandoffCheck } from "./group-handoff-context.ts";
 import type { GroupService } from "./group-service.ts";
 import { workflowOf } from "./group-workflow-snapshot.ts";
@@ -19,6 +20,7 @@ export function groupDeliveryRun(
     !run ||
     !task ||
     !record ||
+    (lightweightHandoff(record) && !record.spec.acceptance.length) ||
     run.groupId !== task.groupId ||
     run.botId !== task.assigneeBotId ||
     context.groupId !== task.groupId
@@ -110,8 +112,9 @@ function memberCheck(
     if (!task || current?.state !== "pending")
       throw new RpcError(-32602, "group_plan_replacement_stale");
     const prepared = await prepareHandoffCheck(service, task, current, context.runId, signal);
+    const items = await checks.check(context.runId, prepared, signal);
     return {
-      items: await checks.check(context.runId, prepared, signal),
+      items: lightweightHandoff(current) ? items.filter((item) => !item.id.startsWith("#")) : items,
       folder: prepared.record.baseFolder ?? "",
     };
   }

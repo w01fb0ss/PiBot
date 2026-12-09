@@ -75,6 +75,8 @@ export function useDisplayConversation(input: {
   bot?: Bot;
   /** Group members: header avatar and each reply's sender. */
   bots?: readonly Bot[];
+  /** A group's colour (its coordinator's), for the header band and the user bubble. */
+  color?: string;
   /** True when `messages` reach back to the start of the topic. */
   complete?: boolean;
   messages: readonly Message[];
@@ -85,8 +87,20 @@ export function useDisplayConversation(input: {
   const display = useStartupDisplay();
   const set = display?.setConversation;
   const settled = display?.setHistorySettled;
-  const { botId, groupId, topicId, name, bot, bots, complete, messages, ready, failed, visible } =
-    input;
+  const {
+    botId,
+    groupId,
+    topicId,
+    name,
+    bot,
+    bots,
+    color,
+    complete,
+    messages,
+    ready,
+    failed,
+    visible,
+  } = input;
   useEffect(() => {
     if (!set || !visible || (!ready && !failed)) return;
     settled?.(true);
@@ -102,7 +116,11 @@ export function useDisplayConversation(input: {
       groupId,
       topicId,
       name: name.slice(0, 200),
-      ...(groupId ? snapshotMembers(bots ?? []) : bot ? { avatar: snapshotLook(bot) } : {}),
+      ...(groupId
+        ? { ...snapshotMembers(bots ?? []), ...(color ? { color } : {}) }
+        : bot
+          ? { avatar: snapshotLook(bot) }
+          : {}),
       complete: !!complete && shown.length <= 20,
       messages: shown.slice(-20).map((message) => {
         const sender = groupId && message.botId ? senders.get(message.botId) : undefined;
@@ -127,6 +145,7 @@ export function useDisplayConversation(input: {
     name,
     bot,
     bots,
+    color,
     complete,
     messages,
     ready,

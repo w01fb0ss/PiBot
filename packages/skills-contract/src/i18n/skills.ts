@@ -143,6 +143,7 @@ export const skillsZh = {
   "skills.import": "导入文件",
   "skills.importFolder": "导入文件夹",
   "skills.note": "在聊天里说一声就会用；停用的技能不会出现在{bot}的提示里。",
+  "skills.alsoEnabled": "它要用到的这些技能也一起打开了：{names}",
   "skills.empty": "还没有技能。可以教它做一次、从连接选择，或者在聊天里让{bot}把做过的事存成技能。",
   "skills.failed": "技能没能读取。",
   "skills.more": "更多技能",
@@ -366,6 +367,8 @@ export const skillsZh = {
   "skills.error.skill_bot_unavailable": "这个 Bot 已归档，不能修改技能。",
   "skills.error.skill_import_invalid":
     "文件里没有可用的技能：需要一个 SKILL.md，开头写好 name 和 description，下面写步骤。",
+  "skills.error.skill_installation_template":
+    "这是安装模板。请先安装它的程序，再导入程序生成的技能。",
   "skills.error.skill_import_unsupported":
     "只能导入 SKILL.md（或其他 .md、.txt 文本）、.zip 技能包，或一个技能文件夹。",
   "skills.error.skill_import_too_large": `技能包总共超过 ${mb(SKILL_IMPORT_MAX_BYTES)}。`,
@@ -443,6 +446,94 @@ export const skillsZh = {
   "skills.preview.largestValue": "{name} · {size}",
   "skills.preview.storage": "导入后保存到 Pi Bot 数据目录，只给分配给它的 Bot 用。",
   "skills.preview.runtime": "运行环境",
+  "skills.preview.moreDetails": "详细信息",
+  "skills.tools.offer": "这台电脑上还没有 {name}（{source} 上的 {package}），Pi Bot 可以替你装好。",
+  "skills.tools.install": "让 Pi Bot 安装",
+  "skills.tools.myself": "我自己装",
+  "skills.tools.back": "返回",
+  "skills.tools.copy": "复制命令",
+  "skills.tools.cardTitle": "安装 {name}",
+  "skills.tools.cardBody":
+    "「{skill}」要用 {name}。Pi Bot 会从 {site} 下载 {package} {version}，就这个版本，不会自动升级。",
+  "skills.tools.cardWhere":
+    "它会装进 Pi Bot 自己的文件夹，不改动系统，也不放进你的终端；只有用这个技能的 Bot 运行命令时能用到它。随时可以移除。",
+  "skills.tools.cardScripts":
+    "安装时它会运行自带的安装步骤（比如下载它的程序文件）。这一步在隔离环境里进行，只能写它自己的文件夹，只能连软件源和 GitHub 下载地址。",
+  "skills.tools.cardWindows":
+    "Windows 上安装过程不在隔离环境里运行，所以 Pi Bot 不会运行它自带的安装步骤，只放入它本身的文件。",
+  "skills.tools.cardWindowsScripts":
+    "Windows 上安装过程不在隔离环境里运行。这个包安装时要运行它自带的安装步骤，下一步会再请你确认一次。",
+  "skills.tools.scriptsTitle": "再确认一次：{name} 的安装步骤不在隔离环境里",
+  "skills.tools.scriptsBody":
+    "{package} 自带的安装步骤会在这台 Windows 电脑上直接运行，不受隔离：它可以联网，也能改动你的账户能改的文件。Pi Bot 会把这一次记进活动记录。只在你信任这个包时继续；不确定就取消，改为自己安装。",
+  "skills.tools.scriptsConfirm": "仍然安装",
+  "skills.tools.confirm": "安装",
+  "skills.tools.notNow": "先不装",
+  "skills.tools.installing": "正在安装 {name}，通常要一两分钟…",
+  "skills.tools.installed": "{name} {version} 装好了。用这个技能的 Bot 现在可以直接运行它。",
+  "skills.tools.managed": "{name} 已由 Pi Bot 安装（版本 {version}）。",
+  "skills.tools.found": "{name} 已在这台电脑上找到。",
+  "skills.tools.recheck": "我装好了，再查一次",
+  "skills.tools.stillMissing": "还是没找到 {name}。装好后可能要重新打开终端或 Pi Bot 才能找到。",
+  "skills.tools.systemCopy":
+    "{name} 是系统程序，Pi Bot 不会替你安装。可以复制下面的命令，在终端里自己装：",
+  "skills.tools.systemNoCommand":
+    "{name} 需要你自己安装，请按它官网的说明来。装好后点「我装好了，再查一次」。",
+  "skills.tools.manualIntro": "也可以自己在终端里运行这条命令安装：",
+  "skills.tools.advanced": "高级",
+  "skills.tools.advanced.manager": "软件源",
+  "skills.tools.advanced.network": "允许连接",
+  "skills.tools.advanced.networkAll": "不受限（Windows 上没有隔离）",
+  "skills.tools.advanced.folder": "安装位置",
+  "skills.tools.advanced.command": "执行的命令",
+  "skills.tools.unused": "已经没有技能在用 {names} 了。要把它从 Pi Bot 的文件夹里一起移除吗？",
+  "skills.tools.remove": "移除",
+  "skills.tools.keep": "留着",
+  "skills.tools.removeFailed": "没能移除，可能正有命令在用它。稍后再试。",
+  "skills.tools.reason.install_failed": "{name} 没装上。可以重试，或者自己用下面的命令装。",
+  "skills.tools.reason.install_network_failed":
+    "连不上软件源，{name} 没装上。检查网络或代理后重试。",
+  "skills.tools.reason.install_package_missing": "软件源里找不到这个安装包或版本。",
+  "skills.tools.reason.install_wheel_missing":
+    "这个 Python 程序没有现成的安装文件，Pi Bot 不在你的电脑上编译它。请自己安装。",
+  "skills.tools.reason.install_timed_out": "安装太久没完成，已停止。可以重试。",
+  "skills.tools.reason.program_not_in_package":
+    "这个安装包里没有名为 {name} 的程序，Pi Bot 不会装一个名字相似的包。请按技能来源的说明自己安装。",
+  "skills.tools.reason.program_missing_after_install":
+    "安装完成了，但没找到 {name} 程序。可以重试，或者自己安装。",
+  "skills.tools.reason.registry_unavailable": "软件源暂时没给出可用的版本信息。稍后重试。",
+  "skills.tools.reason.isolation_unavailable":
+    "这台电脑上现在用不了隔离环境，为了安全没有安装。请自己安装。",
+  "skills.tools.reason.node_not_found": "Pi Bot 自带的 Node.js 不可用，没法安装这个程序。",
+  "skills.tools.reason.platform_unsupported": "这个系统上 Pi Bot 还不能替你安装程序。请自己安装。",
+  "skills.tools.reason.uv_unsupported_platform":
+    "这个系统上 Pi Bot 还不能安装 Python 程序。请自己安装。",
+  "skills.tools.reason.uv_download_failed": "没能下载 Python 程序安装工具。检查网络后重试。",
+  "skills.tools.reason.uv_checksum_mismatch":
+    "下载的安装工具校验不一致，为了安全已丢弃。稍后重试。",
+  "skills.tools.reason.uv_network_failed": "连不上下载地址。检查网络或代理后重试。",
+  "skills.tools.reason.windows_proxy_credentials":
+    "代理需要账号密码，Pi Bot 不会把它交给安装程序。请换成不需要密码的代理，或自己安装。",
+  "skills.tools.reason.cancelled": "安装已取消。",
+  "skills.tools.reason.plan_changed": "信息已经过期，请重新点一次「让 Pi Bot 安装」。",
+  "skills.preview.cli.title": "需要的程序",
+  "skills.preview.cli.refresh": "重新检查",
+  "skills.preview.cli.template":
+    "这是安装模板，还不能直接导入。请先安装 {names}，让程序生成可用的技能，再从这台电脑上带过来。",
+  "skills.preview.cli.templateShort": "安装模板（需要先安装程序）",
+  "skills.preview.cli.templateUnknown":
+    "这是安装模板，还不能直接导入。请按照来源项目的安装说明，让程序生成可用的技能，再从这台电脑上带过来。",
+  "skills.preview.cli.instructions": "请查看技能来源的安装说明，安装后再使用。",
+  "skills.preview.cli.openPermissions": "打开 Bot 权限",
+  "skills.preview.cli.found": "需要 {name}，已在这台电脑上找到。",
+  "skills.preview.cli.missing": "这个技能要用 {name} 程序，这台电脑上还没有找到。",
+  "skills.preview.cli.unknown": "这个技能要用 {name} 程序，目前无法确认是否已安装。",
+  "skills.preview.cli.install":
+    "来源文档提供了安装命令。请先核对来源和安装内容；Pi Bot 不会替你运行它。",
+  "skills.preview.cli.copy": "复制安装命令",
+  "skills.preview.cli.copied": "已复制",
+  "skills.preview.cli.configFolder":
+    "技能文档提到了 {path}。如果程序需要写入这里，请在 Bot 的权限里单独允许这个文件夹。",
   "skills.preview.runtimeValue": "{name} {version}",
   "skills.preview.packages": "依赖：{names}",
   "skills.preview.environment": "可能读取的环境变量（仅名称）：{names}",
@@ -450,6 +541,7 @@ export const skillsZh = {
   "skills.preview.licenseWarn": "这些文件带 GPL / AGPL 许可，使用前要先确认：{files}",
   "skills.preview.licenseOk": "未发现 GPL / AGPL 许可文件。",
   "skills.preview.assign": "分配给",
+  "skills.preview.startsOff": "带过来后先关着，不给任何 Bot 用；之后点「给 Bot 用」选谁来用。",
   "skills.preview.uncertain":
     "「{name}」的导入结果未知：可能已经成功。请关闭后重新检查技能列表，不要重复导入。",
   "skills.preview.progress": "已复制 {done}/{total} 个文件",
@@ -477,6 +569,16 @@ export const skillsZh = {
   "skills.audit.created": "新建了技能「{name}」",
   "skills.audit.imported": "导入了技能「{name}」",
   "skills.audit.importedPackage": "导入了技能「{name}」（{files} 个文件，其中 {scripts} 个脚本）",
+  "skills.audit.assigned": "把技能「{name}」给了{bot}",
+  "skills.audit.unassigned": "不再让{bot}用技能「{name}」",
+  "skills.audit.tool.requested": "提议为技能「{skill}」安装{program}（{package}）",
+  "skills.audit.tool.approved": "确认为技能「{skill}」安装{program}（{package}）",
+  "skills.audit.tool.approvedScripts":
+    "确认为技能「{skill}」安装{program}（{package}），它的安装步骤在 Windows 上不经隔离运行",
+  "skills.audit.tool.declined": "没有为技能「{skill}」安装{program}",
+  "skills.audit.tool.installed": "为技能「{skill}」安装了{program}（{package}）",
+  "skills.audit.tool.failed": "为技能「{skill}」安装{program}没有成功",
+  "skills.audit.tool.removed": "移除了 Pi Bot 安装的{program}（{package}）",
   "skills.detail.files": "附带文件 · {count}",
   "skills.detail.loadFiles": "查看附带文件",
   "skills.detail.filesNote": "这些文件{bot}只能读、不能改；运行其中的脚本照常要经过审批。",
@@ -661,6 +763,7 @@ export const skillsEn: { [K in keyof typeof skillsZh]: string } = {
   "skills.import": "Import file",
   "skills.importFolder": "Import folder",
   "skills.note": "Mention it in chat and it is used; disabled skills stay out of {bot}'s prompt.",
+  "skills.alsoEnabled": "Also turned on the skills it relies on: {names}",
   "skills.empty":
     "No skills yet. Teach it once, choose one from connections, or ask {bot} in chat to save what it did as a skill.",
   "skills.failed": "Skills could not be loaded.",
@@ -907,6 +1010,8 @@ export const skillsEn: { [K in keyof typeof skillsZh]: string } = {
   "skills.error.skill_bot_unavailable": "This Bot is archived; its skills cannot be changed.",
   "skills.error.skill_import_invalid":
     "No usable skill in this file: it needs a SKILL.md starting with name and description, followed by the steps.",
+  "skills.error.skill_installation_template":
+    "This is an installation template. Install its program first, then import the generated skill.",
   "skills.error.skill_import_unsupported":
     "Only a SKILL.md (or another .md or .txt text file), a .zip skill package or a skill folder can be imported.",
   "skills.error.skill_import_too_large": `The skill package is larger than ${mb(SKILL_IMPORT_MAX_BYTES)} in total.`,
@@ -992,6 +1097,106 @@ export const skillsEn: { [K in keyof typeof skillsZh]: string } = {
   "skills.preview.storage":
     "Saved into Pi Bot's data folder and usable only by the Bot it is assigned to.",
   "skills.preview.runtime": "Runtime",
+  "skills.preview.moreDetails": "Details",
+  "skills.tools.offer":
+    "{name} ({package} from {source}) isn’t on this computer yet; Pi Bot can install it for you.",
+  "skills.tools.install": "Let Pi Bot install it",
+  "skills.tools.myself": "I’ll install it myself",
+  "skills.tools.back": "Back",
+  "skills.tools.copy": "Copy command",
+  "skills.tools.cardTitle": "Install {name}",
+  "skills.tools.cardBody":
+    "“{skill}” uses {name}. Pi Bot will download {package} {version} from {site} — exactly this version, never upgraded on its own.",
+  "skills.tools.cardWhere":
+    "It goes into Pi Bot’s own folder, not your system or your terminal, and only Bots that use this skill can run it. You can remove it any time.",
+  "skills.tools.cardScripts":
+    "While installing it runs its own setup step (for example, downloading its program file). That runs isolated: it can write only its own folder and reach only the package registry and GitHub downloads.",
+  "skills.tools.cardWindows":
+    "On Windows the install does not run isolated, so Pi Bot skips the package’s own setup step and only puts its files in place.",
+  "skills.tools.cardWindowsScripts":
+    "On Windows the install does not run isolated. This package runs its own setup step while installing, so you will be asked once more.",
+  "skills.tools.scriptsTitle": "Confirm again: {name}’s setup step will not run isolated",
+  "skills.tools.scriptsBody":
+    "{package}’s own setup step runs directly on this Windows computer, without isolation: it can reach the network and change any file your account can. Pi Bot records this in the activity log. Continue only if you trust this package; if unsure, cancel and install it yourself.",
+  "skills.tools.scriptsConfirm": "Install anyway",
+  "skills.tools.confirm": "Install",
+  "skills.tools.notNow": "Not now",
+  "skills.tools.installing": "Installing {name}; this usually takes a minute or two…",
+  "skills.tools.installed":
+    "{name} {version} is installed. Bots that use this skill can run it now.",
+  "skills.tools.managed": "{name} was installed by Pi Bot (version {version}).",
+  "skills.tools.found": "{name} is on this computer.",
+  "skills.tools.recheck": "I installed it, check again",
+  "skills.tools.stillMissing":
+    "{name} still isn’t found. After installing, you may need to reopen your terminal or Pi Bot.",
+  "skills.tools.systemCopy":
+    "{name} is a system program; Pi Bot doesn’t install those. Copy this command and run it in your terminal:",
+  "skills.tools.systemNoCommand":
+    "{name} needs to be installed by you; follow its official instructions, then choose “I installed it, check again”.",
+  "skills.tools.manualIntro": "You can also install it yourself by running this in a terminal:",
+  "skills.tools.advanced": "Advanced",
+  "skills.tools.advanced.manager": "Registry",
+  "skills.tools.advanced.network": "Allowed connections",
+  "skills.tools.advanced.networkAll": "Unrestricted (no isolation on Windows)",
+  "skills.tools.advanced.folder": "Install location",
+  "skills.tools.advanced.command": "Command run",
+  "skills.tools.unused": "No skill uses {names} any more. Remove it from Pi Bot’s folder too?",
+  "skills.tools.remove": "Remove",
+  "skills.tools.keep": "Keep",
+  "skills.tools.removeFailed": "Couldn’t remove it; a command may be using it. Try again later.",
+  "skills.tools.reason.install_failed":
+    "{name} didn’t install. Try again, or install it yourself with the command below.",
+  "skills.tools.reason.install_network_failed":
+    "Couldn’t reach the package registry, so {name} didn’t install. Check your network or proxy and try again.",
+  "skills.tools.reason.install_package_missing":
+    "The registry doesn’t have this package or version.",
+  "skills.tools.reason.install_wheel_missing":
+    "This Python program has no ready-made install file, and Pi Bot doesn’t compile it on your computer. Please install it yourself.",
+  "skills.tools.reason.install_timed_out": "The install took too long and was stopped. Try again.",
+  "skills.tools.reason.program_not_in_package":
+    "This package doesn’t contain a program called {name}, and Pi Bot won’t install a lookalike. Follow the skill source’s instructions to install it yourself.",
+  "skills.tools.reason.program_missing_after_install":
+    "The install finished but {name} wasn’t found. Try again, or install it yourself.",
+  "skills.tools.reason.registry_unavailable":
+    "The registry didn’t return usable version details right now. Try again later.",
+  "skills.tools.reason.isolation_unavailable":
+    "Isolation isn’t available on this computer right now, so nothing was installed. Please install it yourself.",
+  "skills.tools.reason.node_not_found":
+    "Pi Bot’s built-in Node.js isn’t available, so this program can’t be installed.",
+  "skills.tools.reason.platform_unsupported":
+    "Pi Bot can’t install programs on this system yet. Please install it yourself.",
+  "skills.tools.reason.uv_unsupported_platform":
+    "Pi Bot can’t install Python programs on this system yet. Please install it yourself.",
+  "skills.tools.reason.uv_download_failed":
+    "Couldn’t download the Python install tool. Check your network and try again.",
+  "skills.tools.reason.uv_checksum_mismatch":
+    "The downloaded install tool didn’t match its checksum and was discarded. Try again later.",
+  "skills.tools.reason.uv_network_failed":
+    "Couldn’t reach the download site. Check your network or proxy and try again.",
+  "skills.tools.reason.windows_proxy_credentials":
+    "Your proxy needs a username and password, which Pi Bot won’t hand to an installer. Use a proxy without one, or install it yourself.",
+  "skills.tools.reason.cancelled": "The install was cancelled.",
+  "skills.tools.reason.plan_changed":
+    "These details are out of date. Choose “Let Pi Bot install it” again.",
+  "skills.preview.cli.title": "Required programs",
+  "skills.preview.cli.refresh": "Check again",
+  "skills.preview.cli.template":
+    "This is an installation template, not a ready-to-use skill. Install {names} first so it can generate the skill, then bring it over from this computer.",
+  "skills.preview.cli.templateShort": "Installation template (install its program first)",
+  "skills.preview.cli.templateUnknown":
+    "This is an installation template, not a ready-to-use skill. Follow the source project's installation instructions to generate the skill, then bring it over from this computer.",
+  "skills.preview.cli.instructions":
+    "Check the skill source's installation instructions and install the program before using it.",
+  "skills.preview.cli.openPermissions": "Open Bot permissions",
+  "skills.preview.cli.found": "Needs {name}; found on this computer.",
+  "skills.preview.cli.missing": "This skill needs {name}, which was not found on this computer.",
+  "skills.preview.cli.unknown": "This skill needs {name}; its installation could not be checked.",
+  "skills.preview.cli.install":
+    "The source documents provide an installation command. Review the source and what it installs first; Pi Bot will not run it for you.",
+  "skills.preview.cli.copy": "Copy installation command",
+  "skills.preview.cli.copied": "Copied",
+  "skills.preview.cli.configFolder":
+    "The skill documents mention {path}. If the program needs to write there, grant that folder separately in the Bot’s permissions.",
   "skills.preview.runtimeValue": "{name} {version}",
   "skills.preview.packages": "Needs: {names}",
   "skills.preview.environment": "Environment variables it may read (names only): {names}",
@@ -999,6 +1204,8 @@ export const skillsEn: { [K in keyof typeof skillsZh]: string } = {
   "skills.preview.licenseWarn": "These files carry GPL / AGPL licences; check before use: {files}",
   "skills.preview.licenseOk": "No GPL / AGPL licence files found.",
   "skills.preview.assign": "Assigned to",
+  "skills.preview.startsOff":
+    'Comes over turned off and given to no Bot; choose who uses it afterwards with "Give to a Bot".',
   "skills.preview.uncertain":
     "「{name}」 may or may not have been imported. Close this and check the skill list before importing again.",
   "skills.preview.progress": "Copied {done}/{total} files",
@@ -1026,6 +1233,17 @@ export const skillsEn: { [K in keyof typeof skillsZh]: string } = {
   "skills.audit.imported": 'Imported the skill "{name}"',
   "skills.audit.importedPackage":
     'Imported the skill "{name}" ({files} files, {scripts} of them scripts)',
+  "skills.audit.assigned": 'Gave the skill "{name}" to {bot}',
+  "skills.audit.unassigned": 'Took the skill "{name}" away from {bot}',
+  "skills.audit.tool.requested": 'Offered to install {program} ({package}) for the skill "{skill}"',
+  "skills.audit.tool.approved":
+    'Confirmed installing {program} ({package}) for the skill "{skill}"',
+  "skills.audit.tool.approvedScripts":
+    'Confirmed installing {program} ({package}) for the skill "{skill}"; its install steps run without isolation on Windows',
+  "skills.audit.tool.declined": 'Did not install {program} for the skill "{skill}"',
+  "skills.audit.tool.installed": 'Installed {program} ({package}) for the skill "{skill}"',
+  "skills.audit.tool.failed": 'Installing {program} for the skill "{skill}" failed',
+  "skills.audit.tool.removed": "Removed {program} ({package}), which Pi Bot had installed",
   "skills.detail.files": "Bundled files · {count}",
   "skills.detail.loadFiles": "View supporting files",
   "skills.detail.filesNote":

@@ -35,6 +35,9 @@ export function createLinuxDriver(options: {
   }).driver;
   return {
     ...base,
+    async bringToFront() {
+      throw new ComputerError("unsupported", "window_activation_unsupported");
+    },
     async keys(window, step, signal) {
       // biome-ignore lint/suspicious/noControlCharactersInRegex: printable ASCII range check
       if (step.text !== undefined && /[^\x09\x0a\x0d\x20-\x7e]/.test(step.text))

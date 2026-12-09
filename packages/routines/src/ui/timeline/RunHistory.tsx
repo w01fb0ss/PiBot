@@ -9,6 +9,8 @@ import { useRoutinesPorts } from "../shell/ports.tsx";
 import { useRoutineAction, useRoutineRefresh } from "../shell/remote.ts";
 import styles from "../shell/routines.module.css";
 import { routineSummary } from "../shell/summary.ts";
+import { BlockedStepsList } from "./BlockedStepsList.tsx";
+import { FirstRunPromotion } from "./FirstRunPromotion.tsx";
 import { RunLedger } from "./RunLedger.tsx";
 
 export type RunView = MethodResults["routines.trialResult"];
@@ -32,7 +34,7 @@ function runDot(status: RunView["status"]): DotState {
   if (status === "scheduled") return "queued";
   return "stopped";
 }
-export function RunRow({ run }: { run: RunView }) {
+export function RunRow({ run, onChanged }: { run: RunView; onChanged?(): void }) {
   const { t, language } = useSettings();
   const { peer } = useRpc();
   const { navigate, closeSettings } = useNavigation();
@@ -53,6 +55,12 @@ export function RunRow({ run }: { run: RunView }) {
       </div>
       {run.summary && <p className={styles.note}>{routineSummary(run.summary)}</p>}
       {run.errorCode && <p className={styles.error}>{t(runFailureKey(run.errorCode))}</p>}
+      {run.blockedSteps && run.blockedSteps.length > 0 && (
+        <BlockedStepsList routineRunId={run.id} steps={run.blockedSteps} onChanged={onChanged} />
+      )}
+      {run.isFirstRun && !run.trialPromotedAt && !activeRun(run) && run.routineId && (
+        <FirstRunPromotion routineRunId={run.id} onChanged={onChanged} />
+      )}
       {!activeRun(run) && run.runId && <RunReceipt runId={run.runId} />}
       <p className={styles.note}>
         {t("routines.elapsed", {
@@ -127,7 +135,7 @@ export function RunHistory({ routineId, botId }: { routineId: string; botId: str
     <section className={styles.formCard} data-mark="orange">
       <h2>{t("routines.history")}</h2>
       {page.rows.map((run) => (
-        <RunRow key={run.id} run={run} />
+        <RunRow key={run.id} run={run} onChanged={page.refresh} />
       ))}
       {!page.loading && !page.error && !page.rows.length && (
         <p className={styles.note}>{t("routines.none")}</p>

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { IdSchema } from "../core/ids.ts";
 import { PageSchema } from "../core/page.ts";
 import { DefaultModelSchema } from "../providers/providers.ts";
+import { MemoryLayerSchema } from "./memory-layer.ts";
 
 /** Shared with the phone's offline snapshot; whole notes must fit this bound. */
 export const USER_MEMORY_MAX_CHARS = 12_000;
@@ -22,6 +23,30 @@ const scopeFields = {
 };
 export const MemoryCategorySchema = z.enum(["about_you", "work", "how_to"]);
 export const MemoryKindSchema = z.enum(["preference", "method", "project", "decision"]);
+export const MemoryTypeSchema = z.enum([
+  "preference",
+  "semantic",
+  "episodic",
+  "procedural",
+  "constraint",
+]);
+export type MemoryType = z.infer<typeof MemoryTypeSchema>;
+export const MemorySourceSchema = z.enum(["explicit", "inferred", "execution", "dream"]);
+export type MemorySource = z.infer<typeof MemorySourceSchema>;
+export const MemoryEvidenceRefSchema = z.strictObject({
+  kind: z.enum(["message", "run", "audit"]),
+  id: IdSchema,
+});
+export type MemoryEvidenceRef = z.infer<typeof MemoryEvidenceRefSchema>;
+export const MemoryPermissionSuggestionSchema = z.enum([
+  "run_command",
+  "write_file",
+  "web",
+  "computer",
+  "send_out",
+  "general",
+]);
+export type MemoryPermissionSuggestion = z.infer<typeof MemoryPermissionSuggestionSchema>;
 // Optional context around a note. Bound by characters, not bytes, so 300 Chinese
 // characters fit as well as 300 Latin ones; NULL/absent means the note has none.
 export const MemoryNoteSchema = z
@@ -35,6 +60,9 @@ export const MemoryRecallMetricsSchema = z.strictObject({
   usedCount: z.number().int().nonnegative(),
   measuredSince: time,
   lastUsedAt: time.nullable(),
+  appliedCount: z.number().int().nonnegative().optional(),
+  positiveCount: z.number().int().nonnegative().optional(),
+  negativeCount: z.number().int().nonnegative().optional(),
 });
 export interface MemoryRecallSnapshot {
   memoryId: string;
@@ -42,6 +70,9 @@ export interface MemoryRecallSnapshot {
   usedCount: number | null;
   lastUsedAt: string | null;
   measuredSince: string | null;
+  appliedCount?: number | null;
+  positiveCount?: number | null;
+  negativeCount?: number | null;
 }
 export const MemorySchema = z.strictObject({
   ...scopeFields,
@@ -55,6 +86,13 @@ export const MemorySchema = z.strictObject({
     .refine((v) => !v.includes("\0") && Array.from(v).length <= 8000, "Invalid memory text"),
   category: MemoryCategorySchema.nullable(),
   kind: MemoryKindSchema.nullable().optional(),
+  memoryType: MemoryTypeSchema.nullable().optional(),
+  source: MemorySourceSchema.nullable().optional(),
+  evidence: z.array(MemoryEvidenceRefSchema).max(5).optional(),
+  confidence: z.number().min(0).max(1).nullable().optional(),
+  supersedesId: IdSchema.nullable().optional(),
+  supersededById: IdSchema.nullable().optional(),
+  conditionNote: MemoryNoteSchema.nullable().optional(),
   why: MemoryNoteSchema.nullable().optional(),
   how: MemoryNoteSchema.nullable().optional(),
   sourceMessageId: IdSchema.nullable(),
@@ -66,6 +104,11 @@ export const MemorySchema = z.strictObject({
   archivedAt: time.nullable().optional(),
   lastUsedAt: time.nullable().optional(),
   useCount: z.number().int().nonnegative().optional(),
+  /**
+   * Present only on reference notes; absent means resident. Kept off resident notes so stored
+   * snapshots and older readers see the shape they already parse.
+   */
+  layer: MemoryLayerSchema.optional(),
 });
 export const MemoryPatchSchema = z
   .strictObject({
@@ -82,6 +125,25 @@ export const MemoryPatchSchema = z
       v.how !== undefined,
     "Provide text, category, why or how",
   );
+export const MemoryProposalDestinationSchema = z.enum([
+  "user",
+  "bot",
+  "group",
+  "project_db",
+  "project_agents_md",
+]);
+export type MemoryProposalDestination = z.infer<typeof MemoryProposalDestinationSchema>;
+export const MemoryProposalFileChangeSchema = z.strictObject({
+  path: z.string().max(4096),
+  diff: z.string().max(16000),
+  fileName: z.string().max(256),
+});
+export const MemoryProposalCardSchema = z.strictObject({
+  summary: z.string().max(1000),
+  destination: MemoryProposalDestinationSchema,
+  fileChange: MemoryProposalFileChangeSchema.nullable().optional(),
+});
+export type MemoryProposalCard = z.infer<typeof MemoryProposalCardSchema>;
 export const MemoryProposalSchema = z.strictObject({
   ...scopeFields,
   id: IdSchema,
@@ -116,6 +178,20 @@ export const MemoryProposalSchema = z.strictObject({
     .regex(/^[a-f0-9]{64}$/)
     .nullable()
     .optional(),
+  memoryType: MemoryTypeSchema.nullable().optional(),
+  source: MemorySourceSchema.nullable().optional(),
+  evidence: z.array(MemoryEvidenceRefSchema).max(5).optional(),
+  confidence: z.number().min(0).max(1).nullable().optional(),
+  supersedesId: IdSchema.nullable().optional(),
+  permissionSuggestion: MemoryPermissionSuggestionSchema.nullable().optional(),
+  comparison: z
+    .strictObject({
+      id: IdSchema,
+      text: MemorySchema.shape.text,
+      conflict: z.boolean(),
+    })
+    .optional(),
+  card: MemoryProposalCardSchema.optional(),
 });
 export type Memory = z.infer<typeof MemorySchema>;
 export type MemoryProposal = z.infer<typeof MemoryProposalSchema>;
@@ -157,6 +233,12 @@ const manageChange = z.discriminatedUnion("action", [
     expected: MemorySchema,
     archived: z.boolean(),
   }),
+  z.strictObject({
+    action: z.literal("layer"),
+    id: IdSchema,
+    expected: MemorySchema,
+    layer: MemoryLayerSchema,
+  }),
   z.strictObject({ action: z.literal("undo"), proposalId: IdSchema }),
   z.strictObject({ action: z.literal("clear"), expectedRevision: z.number().int().nonnegative() }),
 ]);
@@ -165,6 +247,8 @@ const memoryStatus = z.strictObject({
   archivedCount: z.number().int().nonnegative(),
   unusedCount: z.number().int().nonnegative(),
   needsOrganization: z.boolean(),
+  /** Active reference notes, part of `activeCount`. */
+  referenceCount: z.number().int().nonnegative().optional(),
 });
 const memoryModelRef = DefaultModelSchema.pick({ provider: true, id: true });
 export const MemoryModelFallbackSchema = z.strictObject({
@@ -182,6 +266,8 @@ export const MemoryFailureReasonSchema = z.enum([
   "configuration",
   "budget_exhausted",
   "draft_invalid",
+  "memory_full",
+  "not_saved",
   "failed",
 ]);
 export type MemoryFailureReason = z.infer<typeof MemoryFailureReasonSchema>;
@@ -222,6 +308,9 @@ export function memoryFailureReason(reason: unknown, localOnly = false): MemoryF
       return "configuration";
     case "candidates_invalid":
       return "draft_invalid";
+    // Found notes that every write refused (conflict, target gone): not an unknown fault.
+    case "candidates_not_applied":
+      return "not_saved";
     default:
       return MemoryFailureReasonSchema.safeParse(reason).data ?? "failed";
   }
@@ -240,6 +329,8 @@ export const MemoryMaintenanceIssueSchema = z.strictObject({
   reason: MemoryFailureReasonSchema,
   count: z.number().int().positive(),
   task: z.enum(["extraction", "organization"]),
+  /** The Bot whose maintenance failed: 关于你 shows every Bot's issue and opens that notebook. */
+  botId: IdSchema.optional(),
 });
 export const MemoryMaintenanceStatusSchema = z.strictObject({
   lastExtractionAt: time.nullable(),
@@ -319,7 +410,10 @@ export const MemoryMethods = {
       proposalsBefore: IdSchema.optional(),
       undoBefore: IdSchema.optional(),
       expectedRevision: z.number().int().nonnegative().optional(),
-      state: z.enum(["active", "archived", "all"]),
+      /** `reference` and `resident` list only the active notes of that layer. */
+      state: z.enum(["active", "archived", "all", "reference", "resident"]),
+      /** Words to find in this notebook (both layers); results are not paged. */
+      query: z.string().trim().max(200).optional(),
     }),
     result: z.strictObject({
       items: z.array(MemorySchema).max(50),
@@ -342,6 +436,7 @@ export const MemoryMethods = {
       archivedCount: z.number().int().nonnegative(),
       unusedCount: z.number().int().nonnegative(),
       needsOrganization: z.boolean(),
+      referenceCount: z.number().int().nonnegative().optional(),
     }),
   },
   "memory.details": {
@@ -361,6 +456,16 @@ export const MemoryMethods = {
         )
         .max(100),
       history: z.array(MemoryRevisionSchema).max(20),
+      lineage: z
+        .strictObject({
+          supersedes: z
+            .array(z.strictObject({ id: IdSchema, text: z.string().max(8000), updatedAt: time }))
+            .max(10),
+          supersededBy: z
+            .strictObject({ id: IdSchema, text: z.string().max(8000), updatedAt: time })
+            .nullable(),
+        })
+        .optional(),
     }),
   },
   // Which project (if any) a working folder has; reading never creates one.
@@ -406,6 +511,15 @@ export const MemoryMethods = {
   "memory.resolve": {
     params: z.strictObject({ proposalId: IdSchema, accept: z.boolean() }),
     result: z.strictObject({ proposal: MemoryProposalSchema, memory: MemorySchema.nullable() }),
+  },
+  /**
+   * The one note a pending suggestion changes, read from the suggestion's own notebook. A review
+   * card cannot find it in a list page once a notebook holds hundreds of notes in two layers.
+   * `null` means the note is gone; an archived note comes back with `archivedAt` set.
+   */
+  "memory.proposalTarget": {
+    params: z.strictObject({ proposalId: IdSchema }),
+    result: z.strictObject({ memory: MemorySchema.nullable() }),
   },
 } as const;
 export const MemoryEvents = {

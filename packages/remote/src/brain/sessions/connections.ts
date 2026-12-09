@@ -444,6 +444,7 @@ export class RemoteConnections {
               lanAddresses: link.lanAddresses?.(roomSecret) ?? [],
               ...(session.keepalive ? { linkKeepalive: 1 as const } : {}),
               relayReason: 1 as const,
+              routineProposals: 1 as const,
               eventStream: { id: buffer.id, seq: buffer.seq },
               interactive: this.interactive(),
             }),

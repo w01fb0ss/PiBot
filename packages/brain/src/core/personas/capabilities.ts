@@ -53,6 +53,7 @@ export function capabilityPrompt(language: "zh" | "en", facts: CapabilityFacts):
     brave: "Brave Search",
     tavily: "Tavily",
     keenable: "Keenable",
+    you: "You.com",
     searxng: "SearXNG",
   };
   const search = facts.search
@@ -126,7 +127,7 @@ export function capabilityPrompt(language: "zh" | "en", facts: CapabilityFacts):
         : "Use this run's group role/permissions, never another member's authority",
     ),
     describe(
-      ["memory_add", "memory_update", "memory_remove", "memory_search", "memory_read"],
+      ["memory_add", "memory_update", "memory_remove", "memory_search", "memory_get"],
       zh ? "记忆" : "Memory",
       !facts.group && facts.memoryMode === "ask" ? "ask" : "always",
       facts.group

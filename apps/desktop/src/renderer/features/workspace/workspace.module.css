@@ -198,7 +198,7 @@ fieldset.form {
   min-width: 0;
   margin: 0;
 }
-.memoryNotices .item button:not(.memoryLink) {
+.memoryNotices .item button:not(.memoryLink):not(.memoryFileToggle) {
   min-height: 28px;
   padding: 2px 11px;
   font-size: 12.5px;
@@ -230,6 +230,78 @@ fieldset.form {
     opacity: 0;
     transform: translateY(4px);
   }
+}
+/* Plain-language memory card: the note itself leads, the rest is quieter context. */
+.memoryQuote {
+  margin: 8px 0 0;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--tert);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.memoryLabel.memoryLabel,
+.memoryCurrent.memoryCurrent,
+.memoryWhere.memoryWhere {
+  margin: 6px 0 0;
+  color: var(--text2);
+  font-size: 12.5px;
+}
+.memoryCurrent > span {
+  color: var(--text2);
+}
+.memoryCurrent {
+  overflow-wrap: anywhere;
+}
+.memoryFile {
+  margin-top: 6px;
+  min-width: 0;
+}
+.memoryFile .memoryFileToggle.memoryFileToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--chat-ink, var(--accent));
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.memoryFileToggle > span {
+  font-size: 10px;
+}
+/* The decision buttons sit a little apart from the quieter context lines above them. */
+.memoryWhere + .actions,
+.memoryFile + .actions {
+  margin-top: 8px;
+}
+.memoryFile .memoryFileToggle:focus-visible {
+  outline: 2px solid var(--chat-ink, var(--accent));
+  outline-offset: 2px;
+}
+.memoryFile p {
+  margin: 6px 0 0;
+  color: var(--text2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.memoryFile pre {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--tert);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
 }
 .memoryLink {
   padding: 0;

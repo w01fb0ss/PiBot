@@ -76,6 +76,7 @@ const resolve = z
     approvalId: IdSchema,
     action: z.enum(["send", "discard"]),
     content: DraftContentSchema.optional(),
+    reviewedDigest: DraftMetadataSchema.shape.contentDigest.optional(),
     rememberTarget: z.boolean().optional(),
     rememberTool: z.boolean().optional(),
   })

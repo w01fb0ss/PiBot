@@ -10,23 +10,38 @@ import {
   useRef,
   useState,
 } from "react";
+import type { SlashEntry } from "./SkillCommands.tsx";
 import styles from "./skill-commands.module.css";
 
 type Command = AgentSessionOptions["commands"][number];
+type PiBotSection = {
+  kind: "skill" | "app" | "mcp";
+  icon: "puzzle" | "box" | "plug";
+  tone: "violet" | "blue";
+  entries: SlashEntry[];
+};
+type Row = { kind: "command"; command: Command } | { kind: "piBot"; entry: SlashEntry };
 /** OpenCode lists every skill it has as a command; past this, typing narrows the list. */
 const SHOWN = 80;
 
 /**
  * The composer's "/" menu in an external agent's topic. It lists the agent's own commands
- * (ACP `available_commands_update`, kept live by `externalAgents.optionsChanged`) instead of Pi Bot
- * skills, which the agent cannot use. Choosing one only edits the draft to `/name `; the message
- * goes to the agent unchanged and the agent runs the command itself. Same return shape as
+ * (ACP `available_commands_update`, kept live by `externalAgents.optionsChanged`) below the Pi Bot
+ * apps, MCP and skills this Bot may use, which the agent reaches through Pi Bot's bridged
+ * `connector_call` / `skill_read` tools (maintainers 2026-12-05). Choosing one only edits the
+ * draft to `/name `; the message goes to the agent unchanged. A Pi Bot entry named like one of
+ * the agent's commands is left out: the agent would run its own command. Same return shape as
  * `useSkillCommands`, so the composer treats both menus alike.
  */
 export function useAgentCommandMenu(options: {
   enabled: boolean;
   agentName: string;
   commands: readonly Command[] | undefined;
+  piBot?: {
+    sections: readonly PiBotSection[];
+    loading: boolean;
+    commandText(entry: SlashEntry): string;
+  };
   text: string;
   edit(text: string): void;
   disabled: boolean;
@@ -54,7 +69,29 @@ export function useAgentCommandMenu(options: {
       ]
     : all;
   const entries = matches.slice(0, SHOWN);
-  const active = Math.min(selected, Math.max(0, entries.length - 1));
+  const agentNames = new Set(all.map((command) => command.name.toLocaleLowerCase()));
+  const piBotSections = (options.enabled ? (options.piBot?.sections ?? []) : [])
+    .map((section) => ({
+      ...section,
+      entries: section.entries.filter(
+        (entry) =>
+          !agentNames.has(
+            (entry.kind === "skill"
+              ? entry.skill.name
+              : entry.connection.token
+            ).toLocaleLowerCase(),
+          ),
+      ),
+    }))
+    .filter((section) => section.entries.length);
+  const rows: Row[] = [
+    ...piBotSections.flatMap((section) =>
+      section.entries.map((entry): Row => ({ kind: "piBot", entry })),
+    ),
+    ...entries.map((command): Row => ({ kind: "command", command })),
+  ];
+  const piBotCount = rows.length - entries.length;
+  const active = Math.min(selected, Math.max(0, rows.length - 1));
   // After a pick, the draft is `/name ` and the agent's input hint says what to type next.
   const picked = /^\/(\S+) $/u.exec(options.text)?.[1];
   const hint =
@@ -79,8 +116,11 @@ export function useAgentCommandMenu(options: {
       });
   }, [open, active, id]);
 
-  const pick = (command: Command) => {
-    const text = `/${command.name} `;
+  const pick = (row: Row) => {
+    const text =
+      row.kind === "command"
+        ? `/${row.command.name} `
+        : `${options.piBot?.commandText(row.entry) ?? ""} `;
     caret.current = text;
     options.edit(text);
     setDismissed(options.text);
@@ -100,17 +140,16 @@ export function useAgentCommandMenu(options: {
       return false;
     if (!["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(event.key)) return false;
     // With nothing to pick, Enter sends what was typed: the agent may know commands it never listed.
-    if ((event.key === "Tab" || event.key === "Enter") && !entries.length) return false;
+    if ((event.key === "Tab" || event.key === "Enter") && !rows.length) return false;
     event.preventDefault();
     if (event.key === "Escape") setDismissed(options.text);
     else if (event.key === "Enter" || event.key === "Tab") {
-      const entry = entries[active];
-      if (entry) pick(entry);
+      const row = rows[active];
+      if (row) pick(row);
     } else
       setSelected(
         (value) =>
-          (value + (event.key === "ArrowDown" ? 1 : -1) + entries.length) %
-          Math.max(1, entries.length),
+          (value + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % Math.max(1, rows.length),
       );
     return true;
   };
@@ -118,19 +157,50 @@ export function useAgentCommandMenu(options: {
   const popup = open ? (
     <div className={styles.anchor}>
       <div className={styles.menu} ref={list}>
-        <p className={styles.heading}>{title}</p>
         <div id={id} role="listbox" aria-label={title}>
-          {entries.map((command, index) => (
+          {piBotSections.map((section) => (
+            <fieldset key={section.kind} className={styles.section}>
+              <legend className={styles.heading}>
+                {t(`skillCommands.piBot.${section.kind}` as const)}
+              </legend>
+              {section.entries.map((entry) => {
+                const index = rows.findIndex((row) => row.kind === "piBot" && row.entry === entry);
+                const [key, name, detail] =
+                  entry.kind === "skill"
+                    ? [entry.skill.id, entry.skill.name, entry.skill.description]
+                    : [entry.connection.id, entry.connection.name, `/${entry.connection.token}`];
+                return (
+                  <button
+                    type="button"
+                    role="option"
+                    tabIndex={-1}
+                    id={`${id}-${index}`}
+                    key={key}
+                    aria-selected={index === active}
+                    className={styles.option}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => pick({ kind: "piBot", entry })}
+                  >
+                    <IconTile icon={section.icon} tone={section.tone} className={styles.tile} />
+                    <span>{name}</span>
+                    <small>{detail}</small>
+                  </button>
+                );
+              })}
+            </fieldset>
+          ))}
+          {(entries.length > 0 || !piBotCount) && <p className={styles.heading}>{title}</p>}
+          {entries.map((command, commandIndex) => (
             <button
               type="button"
               role="option"
               tabIndex={-1}
-              id={`${id}-${index}`}
+              id={`${id}-${piBotCount + commandIndex}`}
               key={command.name}
-              aria-selected={index === active}
+              aria-selected={piBotCount + commandIndex === active}
               className={styles.option}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => pick(command)}
+              onClick={() => pick({ kind: "command", command })}
             >
               <IconTile icon="terminal" tone="blue" className={styles.tile} />
               <span>
@@ -148,7 +218,8 @@ export function useAgentCommandMenu(options: {
             {t("externalAgents.commands.more", { count: matches.length - SHOWN })}
           </p>
         )}
-        {!entries.length &&
+        {!rows.length &&
+          !options.piBot?.loading &&
           (query ? (
             <p className={styles.empty}>
               {t("externalAgents.commands.noMatch", {
@@ -174,5 +245,5 @@ export function useAgentCommandMenu(options: {
       </p>
     </div>
   ) : null;
-  return { popup, onKeyDown, open, id, activeId: entries.length ? `${id}-${active}` : undefined };
+  return { popup, onKeyDown, open, id, activeId: rows.length ? `${id}-${active}` : undefined };
 }

@@ -627,21 +627,20 @@ export class MobileSession {
       active.throwIfAborted();
       const admissionAt = Date.now();
       const attach = { closed: active, overflow: () => closed.abort() };
-      // The stream this phone was on is asked for what it missed while the identity is checked
-      // (one round trip instead of two). Nothing it returns is delivered before the identity is
-      // confirmed and the desktop names the same stream (resumeOrOpen).
+      // The stream this phone was on can be resumed if the computer confirms the same identity.
       const prior = this.stream?.computerId === computer.id ? this.stream : undefined;
       const guess =
         prior && (prior.epoch.startsWith("stream:") || (!!next.epoch && prior.epoch === next.epoch))
           ? prior
           : undefined;
+      // Attaching the business stream flushes requests held during the path switch. Wait for
+      // identity and feature negotiation first, including compatibility retries. Events emitted
+      // during this round trip are recovered from the stream's previous cursor.
+      const self = SelfSchema.parse(await next.self(active));
+      if (self.id !== computer.id) throw new Error("credential_identity_changed");
       if (guess) guess.port.attach(next.port, attach);
-      // Send the identity request first so a concurrent replay gets this phone's wire format.
-      const identity = next.self(active);
       const missed = guess ? this.missed(guess, guess.port.seq(), active) : undefined;
       void missed?.catch(() => undefined);
-      const self = SelfSchema.parse(await identity);
-      if (self.id !== computer.id) throw new Error("credential_identity_changed");
       if (self.directMode) directMode = self.directMode;
       reportLinkEvent("connect_stage", { stage: "identity_ready", ms: Date.now() - admissionAt });
       const replayAt = Date.now();

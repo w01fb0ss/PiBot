@@ -72,7 +72,7 @@ export class GroupBudgetGuard {
   }
 
   /** One notice per cycle; stopping and its explanation commit together, before cancellation. */
-  stop(root: string, reason: string, runId = root, language: "zh" | "en" = "en") {
+  stop(root: string, reason: string, _runId = root, language: "zh" | "en" = "en") {
     const scope = this.scope(root);
     if (!scope) return undefined;
     return transaction(this.db, () => {
@@ -84,6 +84,16 @@ export class GroupBudgetGuard {
       cycles.limit(scope.group.id, scope.cycleId);
       const zh = language === "zh";
       const labels: Record<string, [string, string]> = {
+        tokens: ["群模型用量（Token 数）已到上限", "Group token limit reached"],
+        rounds: ["群自动协作轮次已到上限", "Group collaboration round limit reached"],
+        time: ["群执行时间已到上限", "Group execution time limit reached"],
+        tool_calls: ["群工具调用次数已到上限", "Group tool call limit reached"],
+        child_tasks: ["群子任务数量已到上限", "Group child task limit reached"],
+        child_depth: ["群子任务层级已到上限", "Group child task depth limit reached"],
+        cost_unknown: [
+          "无法确认已产生的费用，群预算已停止",
+          "Unable to confirm incurred cost; group budget stopped",
+        ],
         model_requests: ["群总请求次数已到上限", "Group request limit reached"],
         cost: ["群总费用已到上限", "Group cost limit reached"],
         active_time: ["群活跃执行时间已到上限", "Group active time limit reached"],
@@ -104,8 +114,8 @@ export class GroupBudgetGuard {
         botId: scope.group.coordinatorBotId,
         role: "assistant",
         status: "done",
-        // IDs identify the stopped work without copying a prompt, path, or member-provided title.
-        content: `${summary}\nReason: ${reason}\nRun: ${runId}\nBudget root: ${root}\n${zh ? "请检查该运行的收据与未完成步骤后再继续；已完成文件保留。" : "Review this run's receipt and unfinished steps before continuing; completed files are kept."}`,
+        // The ledger and run receipt retain the stop reason and identities; the chat is for people.
+        content: `${summary}\n${zh ? "已完成文件保留。可在群设置调整预算；有继续按钮时可直接继续，否则发新消息安排剩余工作。" : "Completed files are kept. Adjust the budget in group settings; use Continue if offered, or send a new message to arrange the remaining work."}`,
         usage: { executionPause: { reason: "checkpoint", summary }, systemEvent: true },
       });
       return scope.group.id;

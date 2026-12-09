@@ -75,7 +75,7 @@ const details: [prefix: string, text: string][] = [
   ],
   [
     "target_app_not_frontmost",
-    "目标应用不在最前面，未发送按键。请用户将目标应用置前后再继续 / The target app is not frontmost; no keys were sent. Ask the user to bring it forward before continuing",
+    "目标应用没能切到最前面，这一步没有发出去（不是用户打断，操作授权仍然有效）。可以再试一次，或请用户把目标应用点到最前面后再继续 / The target app could not be brought to the front, so nothing was sent (not interrupted by the user; the computer grant is still active). Try again, or ask the user to bring it to the front",
   ],
   [
     "system_shortcut_not_allowed",
@@ -171,6 +171,10 @@ const details: [prefix: string, text: string][] = [
     "无法确认键盘焦点在哪个输入框（目标窗口在后台或焦点不在文本框里），没有发送按键。改用带 elementId 的 ui_action setValue 写入，或带 elementId 的 keys；也可以把窗口放到前台后重试 / Which input has the keyboard could not be verified (the window is in the background or the focus is not a text box), so no keys were sent. Write with ui_action setValue and an elementId instead, or pass elementId to keys; alternatively bring the window to the front and retry",
   ],
   [
+    "password_check_unavailable_for_element",
+    "无法确认这个元素不是密码框，所以没有发送任何输入。不要重试同样的调用：先用 ui_action 的 focus 或 press 让它获得焦点，再用不带 elementId 的 keys 输入；还不行就请用户把窗口放到前面后重试，或请用户自己输入 / Whether this element is a password field could not be confirmed, so nothing was typed. Do not retry the same call: give it focus first with ui_action focus or press, then send keys without elementId; if that still fails, ask the user to bring the window to the front and retry, or to type it themselves",
+  ],
+  [
     "element_value_not_settable",
     "这个元素的值不能直接设置；先 press 或 focus 它，再用 keys 输入 / The element's value cannot be set directly; press or focus it, then type with keys",
   ],
@@ -209,8 +213,28 @@ const details: [prefix: string, text: string][] = [
   [
     // The vaguer window_not_found text left the model retrying instead of telling the user.
     "window_on_other_space",
-    "这个窗口在另一个桌面（空间）上，或当前桌面是一个全屏应用，Pi Bot 看不到也操作不了它。不要重试同样的调用，也不要自己切换桌面：直接告诉用户切换到这个窗口所在的桌面，或先退出全屏，然后再继续 / " +
-      "The window is on another desktop (Space), or the current desktop is a full-screen app, so Pi Bot can neither see nor operate it. Do not retry the same call or switch desktops yourself: tell the user plainly to switch to the desktop that window is on, or exit full screen, then continue",
+    "这个窗口现在不在屏幕上：可能收在台前调度的侧边条带里、在另一个桌面（空间）上，或当前桌面是一个全屏应用，Pi Bot 看不到也操作不了它。不要重试同样的调用，也不要自己切换：直接告诉用户把这个窗口点到前面（台前调度里点侧边的它，或切到它所在的桌面、退出全屏），然后再继续 / " +
+      "The window is not on screen: it may sit in Stage Manager's side strip, on another desktop (Space), or the current desktop is a full-screen app, so Pi Bot can neither see nor operate it. Do not retry the same call or switch yourself: tell the user plainly to bring that window forward (click it in Stage Manager's strip, or switch to its desktop or exit full screen), then continue",
+  ],
+  [
+    "foreground_retry_unavailable",
+    "窗口已经拉到前面，但原步骤仍无法执行。不要重试；请告诉用户手动完成这一步 / The window has been brought to the front, but the original step still cannot be performed. Do not retry; ask the user to complete it manually",
+  ],
+  [
+    "window_minimized_stale_screenshot",
+    "窗口已最小化，后台截到的画面是旧的或空的，未作为有效截图返回。不要重试同样的截图；请把窗口拉到前面后再截，或改用 ui_tree 读取界面 / The window is minimized, so the background screenshot was stale or empty and was rejected. Do not retry the same screenshot; bring the window to the front first, or read it with ui_tree",
+  ],
+  [
+    "window_minimized",
+    "窗口已最小化。不要重试同样的调用；请告诉用户还原窗口，再继续 / The window is minimized. Do not retry the same call; ask the user to restore the window before continuing",
+  ],
+  [
+    "window_screenshot_empty",
+    "后台截图拿到的是空白画面，未作为有效截图返回。改用 ui_tree 读界面，或请用户把窗口放到前面后再试 / The background screenshot returned a blank image and was rejected. Read the window with ui_tree, or ask the user to bring the window to the front before retrying",
+  ],
+  [
+    "window_hidden",
+    "窗口当前未显示。不要重试同样的调用；请告诉用户把窗口拉到前面，再继续 / The window is hidden. Do not retry the same call; ask the user to bring the window forward before continuing",
   ],
   [
     "window_not_capturable",

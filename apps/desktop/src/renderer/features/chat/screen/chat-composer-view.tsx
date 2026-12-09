@@ -167,7 +167,11 @@ export function renderChatComposer(screen: ChatScreenModel) {
           />
         ) : (
           <Card className={styles.error} role="alert">
-            <p>{t(requestKey, { name })}</p>
+            <p>
+              {state.requestError === "image_unsupported" && state.bot?.kind === "agent"
+                ? t("errors.agentImageUnsupported", { agent: state.bot.name })
+                : t(requestKey, { name })}
+            </p>
             <div className={styles.actions}>
               {state.retryText !== undefined &&
                 !state.appendUncertain &&
@@ -190,8 +194,9 @@ export function renderChatComposer(screen: ChatScreenModel) {
                 )}
               {(state.requestError === "no_model" ||
                 state.requestError === "quota_exhausted" ||
-                state.requestError === "image_unsupported" ||
-                state.requestError === "scanned_pdf_unsupported") && (
+                (state.requestError === "image_unsupported" && state.bot?.kind !== "agent") ||
+                state.requestError === "scanned_pdf_unsupported" ||
+                state.requestError === "attachment_context_full") && (
                 <Button variant="ghost" onClick={modelsSettings}>
                   {t(
                     state.requestError === "quota_exhausted"

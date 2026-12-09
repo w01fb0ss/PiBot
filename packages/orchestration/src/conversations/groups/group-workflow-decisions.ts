@@ -15,6 +15,7 @@ import {
 import { planStepTitles } from "./group-plan-summary.ts";
 import { assertPlanWorkplace } from "./group-plan-workplace.ts";
 import { contextFullReading, stepFailureReason } from "./group-step-failure.ts";
+import { stepAcceptanceUnverified } from "./group-verdict-evidence.ts";
 import { confirmationRequired } from "./group-workflow-brief.ts";
 import { decisionText } from "./group-workflow-decision-text.ts";
 import {
@@ -205,9 +206,13 @@ export class GroupWorkflowDecisions {
           },
         );
       }
-      repo.rebindCycle(
-        record.id,
-        service.cycles.get(group.id).cycleId ?? service.cycles.reset(group.id),
+      const cycleId = service.cycles.get(group.id).cycleId ?? service.cycles.reset(group.id);
+      repo.rebindCycle(record.id, cycleId);
+      service.wakes.record(
+        group.id,
+        cycleId,
+        "decision",
+        message?.id ?? `${record.id}:${latest.stepId}:${latest.attempt}`,
       );
       repo.updateRun(record.id, held.length ? "waiting" : "running");
       if (message && decision) {
@@ -253,6 +258,7 @@ export class GroupWorkflowDecisions {
           { actor: "user", stepId: params.stepId, reasonCode: "verdict_fix_skipped" },
         );
     });
+    service.wakes.schedule();
     if (current.taskId) {
       const task = service.tasks.get(current.taskId);
       if (task) service.taskChanged(task);
@@ -370,8 +376,12 @@ export class GroupWorkflowDecisions {
       service.runs.hasActiveForTask(current.taskId, current.executionRunId)
     )
       return false;
-    const result = service.handoffs.repo.get(current.taskId)?.result;
-    return !!result && !result.items.some((item) => item.status === "fail");
+    const handoff = service.handoffs.repo.get(current.taskId);
+    return (
+      !!handoff?.result &&
+      !stepAcceptanceUnverified(service, current) &&
+      !handoff.result.items.some((item) => item.status === "fail")
+    );
   }
 
   createDecision(
@@ -390,7 +400,8 @@ export class GroupWorkflowDecisions {
         !latestRun ||
         !["running", "waiting"].includes(latestRun.status) ||
         current?.status !== "blocked" ||
-        current.attempt !== attempt
+        current.attempt !== attempt ||
+        stepAcceptanceUnverified(service, current)
       )
         return false;
       const code = reasonCode ?? this.reason(current);

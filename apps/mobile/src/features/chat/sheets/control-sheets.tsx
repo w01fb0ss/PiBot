@@ -383,7 +383,11 @@ export function YoloSheet({ page, onClose }: { page: ChatPage; onClose: () => vo
         size="lg"
         variant="prim"
         icon="face"
-        title={t("yoloTurnOn")}
+        title={
+          windows && windowsDirectRun === "needs_consent"
+            ? shared("yolo.confirmWithoutConsent")
+            : t("yoloTurnOn")
+        }
         disabled={disabled}
         onPress={() => void change(true)}
       />

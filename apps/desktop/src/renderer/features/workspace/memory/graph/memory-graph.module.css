@@ -1,0 +1,250 @@
+.graph {
+  display: grid;
+  gap: 10px;
+}
+.toolbar,
+.filters,
+.scope,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.toolbar {
+  justify-content: space-between;
+}
+.toolbar button {
+  height: 30px;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+.toolbar button[aria-pressed="false"] {
+  opacity: 0.55;
+}
+.scope {
+  color: var(--text2);
+  font-size: 12px;
+}
+.scope select {
+  max-width: 160px;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--b2);
+  border-radius: var(--radius-pill);
+  padding: 5px 8px;
+  font: inherit;
+}
+.stage {
+  position: relative;
+  min-height: 340px;
+  border: 1px solid var(--b1);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  background: var(--side);
+}
+.plotScroll {
+  height: min(60dvh, 650px);
+  overflow: auto;
+}
+.plot {
+  display: block;
+  min-height: 100%;
+}
+.line {
+  stroke: var(--text2);
+  stroke-width: 1.5;
+}
+.connection[data-kind="source"] .line {
+  stroke-dasharray: 2 4;
+}
+.connection[data-kind="co_used"] .line {
+  stroke: color-mix(in srgb, var(--avatar-violet) 44%, transparent);
+  stroke-width: 4;
+}
+.connection[data-kind="ownership"] .line {
+  stroke: var(--b2);
+}
+.connection[data-kind="lexical"] .line {
+  stroke: var(--avatar-teal);
+  stroke-dasharray: 2 4;
+}
+.connection[data-kind="semantic"] .line {
+  stroke: var(--avatar-blue);
+  stroke-dasharray: 6 4;
+}
+.connection[data-kind="conflict"] .line {
+  stroke: var(--danger);
+  stroke-dasharray: 5 4;
+}
+.edgeHit {
+  stroke: transparent;
+  stroke-width: 13;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.community {
+  fill: color-mix(in srgb, var(--card) 28%, transparent);
+  stroke: var(--b2);
+  stroke-dasharray: 3 5;
+}
+.communityLabel,
+.node text {
+  fill: var(--text);
+  text-anchor: middle;
+  font-size: 12px;
+}
+.communityLabel {
+  fill: var(--text2);
+  font-weight: 650;
+  cursor: pointer;
+}
+.node {
+  cursor: pointer;
+}
+.node circle,
+.dot {
+  fill: var(--node-tone);
+}
+.node circle {
+  stroke: var(--side);
+  stroke-width: 2;
+}
+/* Reference notes: the same type colour, hollowed and dashed so resident notes read first. */
+.node[data-reference] circle {
+  fill: color-mix(in srgb, var(--node-tone) 30%, var(--side));
+  stroke: var(--node-tone);
+  stroke-dasharray: 3 2;
+}
+.dot[data-reference] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text2);
+}
+.node[data-active] circle {
+  stroke: var(--text);
+  stroke-width: 3;
+}
+.node:focus-visible,
+.communityLabel:focus-visible,
+.edgeHit:focus-visible {
+  outline: 2px solid var(--text);
+}
+.dot {
+  display: inline-block;
+  background: var(--node-tone);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.node[data-tone="pink"],
+.dot[data-tone="pink"] {
+  --node-tone: var(--avatar-pink);
+}
+.node[data-tone="blue"],
+.dot[data-tone="blue"] {
+  --node-tone: var(--avatar-blue);
+}
+.node[data-tone="teal"],
+.dot[data-tone="teal"] {
+  --node-tone: var(--avatar-teal);
+}
+.node[data-tone="orange"],
+.dot[data-tone="orange"] {
+  --node-tone: var(--avatar-orange);
+}
+.node[data-tone="violet"],
+.dot[data-tone="violet"] {
+  --node-tone: var(--avatar-violet);
+}
+
+.detail {
+  width: min(340px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  overflow: auto;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--b2);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.detailHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.detailHeader h2 {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 16px;
+}
+.detailHeader h2 span {
+  align-self: flex-start;
+  margin-top: 5px;
+}
+.detail dl {
+  display: grid;
+  grid-template-columns: minmax(60px, max-content) 1fr;
+  gap: 8px;
+}
+.detail dt {
+  color: var(--text2);
+}
+.detail dd {
+  margin: 0;
+}
+.relation {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  padding: 0;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+}
+.relation:hover {
+  text-decoration: underline;
+}
+.danger {
+  color: var(--danger);
+}
+.notice {
+  padding: 8px 10px;
+  border-radius: var(--radius-row);
+  background: color-mix(in srgb, var(--avatar-amber) 13%, var(--card));
+  color: var(--text2);
+  margin-block: 8px;
+}
+.confirmation {
+  display: grid;
+  gap: 8px;
+  margin-block: 8px;
+}
+.confirmation textarea,
+.confirmation input {
+  width: 100%;
+  border: 1px solid var(--b2);
+  border-radius: var(--radius-row);
+  padding: 8px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.message {
+  padding: 0 14px;
+}
+.footnote {
+  color: var(--text2);
+  font-size: 12px;
+  margin: 0;
+}

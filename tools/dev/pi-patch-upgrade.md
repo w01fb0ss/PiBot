@@ -24,7 +24,7 @@ Pi Bot applies three upgrade-related patches. The `pi-coding-agent` patch is **a
    `pnpm check:changed main`. Run `pnpm verify` in the integration phase. Re-run the existing
    `google-stream-error.test.ts` against the same patched GenAI version that pi-ai resolves.
 6. Re-check the startup module graph: importing `packages/agent/src/index.ts` must not load
-   `typebox`, `highlight.js`, `@earendil-works/pi-tui` or pi-coding-agent beyond `version`/`truncate`.
+   `typebox`, `highlight.js`, `@earendil-works/pi-tui` or pi-coding-agent beyond the narrow `version`, `truncate` and `context-helpers` entries.
 
 If upstream ships a headless entry, switch
 `packages/agent/src/runtime/pi-sdk.ts` to it and drop the patch.
@@ -46,7 +46,7 @@ JSON record and SDK migration/indexing can still run synchronously.
 
 ## 无状态 context-helpers 的生成出处
 
-`packages/agent/scripts/pi-context-helpers.ts` 从锁定 pi-coding-agent 1.7.0 的三个原 dist 文件逐字抽取 12 个纯函数（241 行）和一个不可变数值常量，只改变辅助函数的 export 可见性，不改函数体。生成代码零 import / I/O / 环境读取 / 可变模块状态；类型重导出原 API。原 SDK 文件与完整入口不改。不要把它或 ./sdk 入口称为完全 headless，动态 SDK 的 core 仍可能引入 theme/TUI。
+`packages/agent/scripts/pi-context-helpers.ts` 从锁定 pi-coding-agent 1.8.0 的三个原 dist 文件逐字抽取 12 个纯函数（241 行）和一个不可变数值常量，只改变辅助函数的 export 可见性，不改函数体。生成代码零 import / I/O / 环境读取 / 可变模块状态；类型重导出原 API。原 SDK 文件与完整入口不改。不要把它或 ./sdk 入口称为完全 headless，动态 SDK 的 core 仍可能引入 theme/TUI。
 
 生成命令（先用当前工作区精确安装包路径）：
 

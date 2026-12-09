@@ -28,6 +28,7 @@ import { ToolSteps } from "../../chat/messages/ToolSteps.tsx";
 import { useConversations } from "../../conversations/conversations-context.tsx";
 import { Attachments } from "../../files/Attachments.tsx";
 import { runState } from "../TaskRows.tsx";
+import { BlockedRoutineSteps } from "./BlockedRoutineSteps.tsx";
 import { type TaskItemRef, TaskParamsSchema, useTaskDetail } from "./use-task-detail.ts";
 
 export function TaskDetailScreen() {
@@ -160,6 +161,9 @@ function TaskDetail({ item }: { item: TaskItemRef }) {
           <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
             <Banner tone="warn" icon="warning" text={record.run.attentionReason} />
           </View>
+        )}
+        {record.kind === "routine" && !!record.run.blockedSteps?.length && (
+          <BlockedRoutineSteps run={record.run} />
         )}
         {record.kind === "routine" && !!record.run.summary && (
           <Section title={t("taskSummary")}>

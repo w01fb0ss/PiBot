@@ -1,3 +1,4 @@
+import { runErrorText } from "@pibot/i18n";
 import type { GroupTask, Message, MethodResults } from "@pibot/protocol";
 import { botAvatarLook, useT } from "@pibot/renderer-kit";
 import { Chip, type Tone } from "@pibot/ui";
@@ -75,6 +76,7 @@ export function GroupAssignments({
       {collaborations?.map((item) => {
         const target = bots.find((bot) => bot.id === item.targetBotId);
         const color = target ? memberTone(botAvatarLook(target).color) : "blue";
+        const queueStop = runErrorText(item.queueStop, t);
         return (
           <button
             type="button"
@@ -86,6 +88,7 @@ export function GroupAssignments({
               {t("group.collaborationThread", { target: target?.name ?? t("group.member") })}
             </span>
             <Chip
+              className={queueStop ? styles.assignmentQueueStop : undefined}
               tone={
                 item.status === "done"
                   ? "ok"
@@ -98,17 +101,18 @@ export function GroupAssignments({
                         : color
               }
             >
-              {t(
-                item.status === "done"
-                  ? "group.taskState.done"
-                  : item.status === "aborted"
-                    ? "group.taskState.paused"
-                    : item.status === "error"
-                      ? "group.taskError"
-                      : item.status === "queued"
-                        ? "group.taskState.waiting"
-                        : "group.taskState.running",
-              )}
+              {queueStop ??
+                t(
+                  item.status === "done"
+                    ? "group.taskState.done"
+                    : item.status === "aborted"
+                      ? "group.taskState.paused"
+                      : item.status === "error"
+                        ? "group.taskError"
+                        : item.status === "queued"
+                          ? "group.taskState.waiting"
+                          : "group.taskState.running",
+                )}
             </Chip>
             <span className={styles.assignmentOpen}>{t("group.viewThreadMore")}</span>
           </button>

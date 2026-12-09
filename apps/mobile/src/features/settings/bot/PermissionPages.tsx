@@ -244,7 +244,9 @@ export function ConnectorsPage({ state }: Props) {
                   strong
                   title={connector.name}
                   subtitle={`${shared(`connectors.access.${access.mode}`)} · ${shared(
-                    `connectors.status.${connector.status}`,
+                    connector.signInStatus
+                      ? `connectors.signIn.status.${connector.signInStatus}`
+                      : `connectors.status.${connector.status}`,
                   )}`}
                   right={
                     // "Ask first" has no per-Bot narrowing; that choice stays on the computer.

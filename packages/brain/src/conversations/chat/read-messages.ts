@@ -6,6 +6,7 @@ import {
   ReadMessagesResultSchema,
 } from "@pibot/protocol-base";
 import { ReadMessagesRepo } from "@pibot/storage";
+import { externalRequest } from "../../core/external-request.ts";
 import type { PreparedTool, ToolRunContext } from "../../core/local-types.ts";
 import type { LocalService } from "../../local-service.ts";
 import { searchMessages } from "./chat-search.ts";
@@ -18,8 +19,11 @@ export function messageScope(
 ): string | undefined {
   const repo = new ReadMessagesRepo(local.deps.db);
   if (
+    context.authorizedPerson ||
     context.executionTaskId ||
     !context.conversationId ||
+    (externalRequest(local, context) &&
+      (input.mode !== "messages" || input.conversationId !== context.conversationId)) ||
     !repo.caller(
       context.botId,
       context.runId,

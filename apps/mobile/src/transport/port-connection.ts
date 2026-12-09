@@ -33,6 +33,8 @@ export function portConnection(input: {
 }): LinkConnection {
   let modern = false;
   let supportsRelayReason = false;
+  let supportsGroupEvidence = false;
+  let supportsRoutineProposals = false;
   let lastSession: { foreground: boolean; language: "zh" | "en" } | undefined;
   let pendingDirectSkip: "lan_only" | null | undefined;
   // Set once on unpair: no phone read on this connection may be admitted again, whatever
@@ -113,6 +115,8 @@ export function portConnection(input: {
   input.closed.addEventListener("abort", retire, { once: true });
   return {
     supportsEndpointCapabilities: () => modern,
+    supportsGroupEvidence: () => supportsGroupEvidence,
+    supportsRoutineProposals: () => supportsRoutineProposals,
     port: split.port,
     path: input.path ?? "relay",
     ...(input.path === "direct" && (input.pathKind === "lan" || input.pathKind === "punched")
@@ -132,16 +136,26 @@ export function portConnection(input: {
     },
     async self(requestSignal) {
       const options = { signal: signal(requestSignal), timeoutMs: 10_000 };
-      // Older desktops strictly validate the empty identity request. Only retry that rejection.
+      // Older desktops validate identity params strictly. Drop optional features in version order.
+      const fallback = (params: MethodParams["devices.self"]) => (error: unknown) => {
+        if (!(error instanceof RpcError) || error.code !== RpcErrorCodes.invalidParams) throw error;
+        return metadata.call("devices.self", params, options);
+      };
       const value = await metadata
-        .call("devices.self", { extendedThinking: 1 }, options)
-        .catch((error) => {
-          if (!(error instanceof RpcError) || error.code !== RpcErrorCodes.invalidParams)
-            throw error;
-          return metadata.call("devices.self", undefined, options);
-        });
+        .call(
+          "devices.self",
+          { extendedThinking: 1, runOrigin: 2, groupEvidence: 1, memoryLayers: 1 },
+          options,
+        )
+        .catch(fallback({ extendedThinking: 1, runOrigin: 2, groupEvidence: 1 }))
+        .catch(fallback({ extendedThinking: 1, runOrigin: 1, groupEvidence: 1 }))
+        .catch(fallback({ extendedThinking: 1, runOrigin: 1 }))
+        .catch(fallback({ extendedThinking: 1 }))
+        .catch(fallback(undefined));
       modern = value.endpointCapabilities === 1;
       supportsRelayReason = value.relayReason === 1;
+      supportsGroupEvidence = value.groupEvidence === 1;
+      supportsRoutineProposals = value.routineProposals === 1;
       input.onDirectSettings?.(value.direct);
       if (value.linkKeepalive === 1) input.onKeepalive?.();
       notifyInteractive(value.interactive ?? "available");

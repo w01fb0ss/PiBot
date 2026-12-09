@@ -4,6 +4,15 @@ import { RpcError, toRoutineRunView } from "@pibot/protocol";
 import { resolveOnceTime } from "@pibot/scheduler";
 import { PowerEventsRepo, transaction } from "@pibot/storage";
 import { RoutinePreauthRepo } from "../store/index.ts";
+import {
+  addRoutinePreauth,
+  firstRunSummary,
+  getAutoApprove,
+  getPermissionsSummary,
+  promoteFirstRun,
+  rerunBlockedStep,
+  setAutoApprove,
+} from "./preauth/permissions-service.ts";
 import { dateWindow } from "./schedule/date.ts";
 import type { RoutineService } from "./service.ts";
 import { calendarList, triggerSources } from "./triggers/trigger-sources.ts";
@@ -91,7 +100,7 @@ export function registerRoutineRpc(handle: RegisterRpc, s: RoutineService) {
     s.require(id);
     return s.runs.list(id, page).map(toRoutineRunView);
   });
-  handle("routines.history", async (query) => routineHistory(s, query));
+  handle("routines.history", async (query, { phone }) => routineHistory(s, query, !phone));
   handle("routines.history.count", async (query) => s.runs.historyCount(query));
   handle("routines.settings.get", async () => s.settings.get());
   handle("routines.settings.set", (patch) =>
@@ -105,16 +114,23 @@ export function registerRoutineRpc(handle: RegisterRpc, s: RoutineService) {
     if (!s.proposals) throw new RpcError(-32019, "routine_proposal_unavailable");
     return s.proposals.list(query);
   });
-  handle("routines.proposal.resolve", (params) =>
+  // A paired phone answers the card as proposed (its gateway refuses edits and answers); its
+  // device goes into the receipt so the computer shows where the decision was made.
+  handle("routines.proposal.resolve", (params, { origin }) =>
     mutate(async () => {
       if (!s.proposals) throw new RpcError(-32019, "routine_proposal_unavailable");
-      return s.proposals.resolve(params);
+      return s.proposals.resolve(params, origin?.origin === "phone" ? origin : undefined);
     }),
   );
   handle("routines.preauth.list", async ({ routineId, botId, ...page }) =>
     s.authorization.annotations(
       new RoutinePreauthRepo(s.deps.db).list({ routineId, botId }, page),
       botId,
+    ),
+  );
+  handle("routines.preauth.add", ({ routineId, operation }, { signal }) =>
+    mutate(() =>
+      addRoutinePreauth(s, routineId, operation, AbortSignal.any([signal, s.lifetime.signal])),
     ),
   );
   handle("routines.preauth.revoke", ({ id }) =>
@@ -129,6 +145,24 @@ export function registerRoutineRpc(handle: RegisterRpc, s: RoutineService) {
       s.changed();
       return { ok: true as const };
     }),
+  );
+  handle("routines.permissions.get", ({ id }, { signal }) =>
+    getPermissionsSummary(s, id, AbortSignal.any([signal, s.lifetime.signal])),
+  );
+  handle("routines.autoApprove.get", ({ id }, { signal }) =>
+    getAutoApprove(s, id, AbortSignal.any([signal, s.lifetime.signal])),
+  );
+  handle("routines.autoApprove.set", (params, { signal }) =>
+    mutate(() => setAutoApprove(s, params, AbortSignal.any([signal, s.lifetime.signal]))),
+  );
+  handle("routines.rerunBlockedStep", (params, { signal }) =>
+    mutate(() => rerunBlockedStep(s, params, AbortSignal.any([signal, s.lifetime.signal]))),
+  );
+  handle("routines.firstRun.summary", (query, { signal }) =>
+    firstRunSummary(s, query, AbortSignal.any([signal, s.lifetime.signal])),
+  );
+  handle("routines.firstRun.promote", (params, { signal }) =>
+    mutate(() => promoteFirstRun(s, params, AbortSignal.any([signal, s.lifetime.signal]))),
   );
   handle("routines.pauseAll", ({ until }) =>
     mutate(async () => {

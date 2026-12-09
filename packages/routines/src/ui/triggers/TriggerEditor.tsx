@@ -62,7 +62,7 @@ export function TriggerEditor({
     change(values.map((v, i) => (i === index ? next : v)));
   return (
     <section className={styles.formCard} data-mark="orange">
-      <h2>{t("routines.triggers")}</h2>
+      <h2>{t("routines.section.when")}</h2>
       {values.map((value, index) => (
         <div className={styles.card} key={ids[index] ?? index}>
           <div className={styles.row}>

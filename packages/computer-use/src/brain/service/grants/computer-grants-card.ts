@@ -29,7 +29,7 @@ export interface PendingCard {
   hash: string;
   offered: ComputerApp[];
   previous?: RunGrant;
-  chosen?: GrantOptions & { always: boolean };
+  chosen?: GrantOptions & { always: boolean; preauthorize: boolean };
   row?: ComputerGrant;
   /** Answered because the conversation turned YOLO on, not by the user's click. */
   yolo?: boolean;
@@ -89,9 +89,18 @@ export function chooseOnCard(
   card: PendingCard,
   params: Extract<ComputerGrantResolve, { decision: "allow" }>,
   names: (id: string) => string,
-): GrantOptions & { always: boolean } {
+): GrantOptions & { always: boolean; preauthorize: boolean } {
+  if (card.context.externalRequest && (params.always || params.preauthorize))
+    throw new RpcError(-32602, "external_request_owner_only");
   if (new AppBlocklistRepo(local.deps.db).blockedAmong(params.apps).size)
     throw new RpcError(-32602, "computer_app_blocked");
+  if (params.preauthorize === true) {
+    if (card.context.routineSource !== "routine" || !card.context.routineRunId)
+      throw new RpcError(-32602, "Invalid routine consent");
+    // Unrestricted computer use (coordinates) can never be pre-authorized on a routine.
+    if (params.allowCoordinates)
+      throw new RpcError(-32602, "Routine computer preauthorization cannot include coordinates");
+  }
   const apps = params.apps.map(
     (id) =>
       card.offered.find((app) => sameAppId(app.id, id)) ?? { id, name: names(id).slice(0, 200) },
@@ -102,6 +111,7 @@ export function chooseOnCard(
     foregroundAsk: params.foregroundAsk,
     allowCoordinates: params.allowCoordinates,
     always: params.always === true,
+    preauthorize: params.preauthorize === true,
   };
 }
 
@@ -112,7 +122,7 @@ export function chooseOnCard(
  */
 export function commitCard(local: ComputerContext, card: PendingCard): void {
   if (!card.chosen) throw new RpcError(-32602, "computer_grant_resolve_required");
-  const { always, ...options } = card.chosen;
+  const { always, preauthorize, ...options } = card.chosen;
   card.row = createGrantRow(local.deps.db, local.approvals.audit, {
     context: card.context,
     options,
@@ -122,6 +132,13 @@ export function commitCard(local: ComputerContext, card: PendingCard): void {
     actor: card.yolo ? "system" : "user",
     reasonCode: card.yolo ? "yolo" : "computer_card",
   });
+  if (preauthorize && card.approvalId) {
+    local.rememberPreauth?.(
+      card.context,
+      options.apps.map((app) => app.id),
+      card.approvalId,
+    );
+  }
   if (always) {
     const groupId = local.permissionScope(card.context);
     const apps = groupId

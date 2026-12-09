@@ -30,6 +30,7 @@ export const ConnectionUseSchema = z.strictObject({
    */
   outcome: z.enum(["done", "failed", "denied", "pending", "running"]),
   reasonCode: code.nullable(),
+  outsideSandbox: z.literal(true).optional(),
 });
 export type ConnectionUse = z.output<typeof ConnectionUseSchema>;
 export const ConnectionDataCategorySchema = z.enum([

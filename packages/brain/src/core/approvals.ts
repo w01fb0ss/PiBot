@@ -21,6 +21,8 @@ import {
   credentialSiteLabel,
   isPiManagerCategory,
   type LoginApprovalRequest,
+  type RoutineNonRememberableReason,
+  type RoutinePreauthInput,
   RpcError,
   type ToolTiming,
 } from "@pibot/protocol-base";
@@ -33,6 +35,7 @@ import {
   GrantsRepo,
   MessagesRepo,
   PermissionsRepo,
+  RunsRepo,
   SettingsRepo,
   SidebarRepo,
   ToolCallsRepo,
@@ -47,6 +50,7 @@ import type {
 import { approvalNotification } from "./approval-notification.ts";
 import { approvalCallHash, approvalFactsHash } from "./approval-pause.ts";
 import { auditLeaf, auditText, auditToolFields } from "./audit-fields.ts";
+import { isolationView } from "./isolation-view.ts";
 import type { LocalDependencies, ToolRunContext } from "./local-types.ts";
 import { resolvePersonaLanguage } from "./personas/language.ts";
 import { redactValue } from "./privacy.ts";
@@ -103,6 +107,9 @@ export type ResolvedBy = "user" | "yolo" | "task" | "acp";
 export const RUN_ALLOWABLE = "run_allowable";
 
 export class ApprovalService {
+  private isExternalRequest(context: ToolRunContext): boolean {
+    return context.externalRequest ?? new RunsRepo(this.deps.db).externalRequest(context.runId);
+  }
   /** Tells clients a Bot's permission levels changed (set by the kernel after startup). */
   levelChanged?: (botId: string) => void;
   parkedResolve?: (
@@ -172,8 +179,21 @@ export class ApprovalService {
   private readonly runCategories = new Map<string, Set<string>>();
   /** Dispatch cards the person allowed with "auto-approve this task"; taken once by the dispatch. */
   private readonly taskAutoApproved = new Set<string>();
+  /**
+   * Runs whose "allow this round" was answered on an ordinary Windows command card. Only that
+   * answer lets the run's later ordinary commands run directly; a round taken on a read card
+   * covers reads and leaves commands asking.
+   */
+  private readonly runDirect = new Set<string>();
+  runAllowsDirect(context: ToolRunContext): boolean {
+    return !this.isExternalRequest(context) && this.runDirect.has(context.runId);
+  }
   runAllows(context: ToolRunContext, category: string | undefined): boolean {
-    return !!category && !!this.runCategories.get(context.runId)?.has(category);
+    return (
+      !!category &&
+      !this.isExternalRequest(context) &&
+      !!this.runCategories.get(context.runId)?.has(category)
+    );
   }
   /**
    * The category a card shows and "allow this round" records. Most policy results (commands
@@ -196,6 +216,7 @@ export class ApprovalService {
   ): boolean {
     return (
       plain &&
+      !this.isExternalRequest(context) &&
       !context.routineRunId &&
       !context.routineSource &&
       !context.executionTaskId &&
@@ -205,11 +226,15 @@ export class ApprovalService {
       // An external agent's unmapped request has no policy to judge later calls by.
       result.reason !== "external_agent_request" &&
       !result.secretUses?.length &&
-      applyYolo(result, true).decision === "allow"
+      // An ordinary Windows command is offered the round too: unlike the conversation switch it
+      // needs no device consent, because the person answers this run's own card.
+      applyYolo(result, true, { unisolatedCommands: result.reason === "windows_unisolated" })
+        .decision === "allow"
     );
   }
   clearWebDomains() {
     this.runCategories.clear();
+    this.runDirect.clear();
     this.conversationSites.clear();
     this.taskWebScopes.clear();
     this.editorSessions.clear();
@@ -330,7 +355,12 @@ export class ApprovalService {
       resuming?(choice: unknown): void;
       resumedApproval?(id: string): void;
     },
-    consent?: { available: boolean; allow(approval: Approval): void },
+    consent?: {
+      available: boolean;
+      allow(approval: Approval): void;
+      scope?: RoutinePreauthInput;
+      nonRememberableReason?: RoutineNonRememberableReason;
+    },
     // The "operate your computer" card carries its own payload and title; the
     // first-login card its site and account choices; a connection tool card its trusted names.
     card?: {
@@ -360,6 +390,7 @@ export class ApprovalService {
   ): Promise<ApprovalFinalStatus> {
     context.signal.throwIfAborted();
     const { deps } = this;
+    const guest = this.isExternalRequest(context);
     const fileRead =
       result.reason === WINDOWS_FILE_READ_CONFIRMATION &&
       (result.category === "list_dir" || result.category === "read_file")
@@ -381,11 +412,11 @@ export class ApprovalService {
       });
     if (resumed) return Promise.resolve(resumed);
     const taskWebScope =
-      call.tool === "web_fetch" && result.taskWebReadAvailable
+      !guest && call.tool === "web_fetch" && result.taskWebReadAvailable
         ? this.taskScope(context)
         : undefined;
     const editorSessionShape =
-      call.tool === "run_command" && result.risk === "normal" && this.webScope(context)
+      !guest && call.tool === "run_command" && result.risk === "normal" && this.webScope(context)
         ? result.editorSessionShape
         : undefined;
     const botName = auditText(this.bots.get(context.botId)?.name ?? "Bot", deps.redactor);
@@ -578,6 +609,19 @@ export class ApprovalService {
           : (context.routineSource ?? context.auditSource ?? ("chat" as const)),
       ...(context.routineRunId ? { routineRunId: context.routineRunId } : {}),
     };
+    const roundAllowable = this.runAllowable(
+      context,
+      result,
+      !card?.computer &&
+        !card?.login &&
+        !card?.connectorNetworkSite &&
+        !connector &&
+        !card?.modelOptions?.length,
+      this.cardCategory(call, result),
+    );
+    // This computer runs Windows and has not agreed to run ordinary commands directly.
+    const windowsWithoutConsent =
+      deps.platform === "win32" && this.settings.get().yoloUnisolatedCommands !== true;
     const input = {
       botId: context.botId,
       runId: context.runId,
@@ -599,7 +643,8 @@ export class ApprovalService {
         },
       },
       ...(searchDisclosure ? { searchDisclosure } : {}),
-      ...(call.tool === "web_fetch" &&
+      ...(!guest &&
+      call.tool === "web_fetch" &&
       result.risk === "normal" &&
       result.conversationWebDomain &&
       this.webScope(context)
@@ -609,8 +654,20 @@ export class ApprovalService {
       ...(editorSessionShape ? { editorSession: true as const } : {}),
       ...(result.reason === ACP_CREATE_CONFIRM ? { pibotConfirmation: true as const } : {}),
       // Routines run unattended in their own topic, which never takes YOLO.
-      ...(card?.text?.("en").taskAutoApprove && !context.routineRunId
-        ? { taskAutoApprove: true as const }
+      ...(!guest && card?.text?.("en").taskAutoApprove && !context.routineRunId
+        ? {
+            taskAutoApprove: true as const,
+            ...(windowsWithoutConsent ? { windowsCommandsAsk: true as const } : {}),
+          }
+        : {}),
+      // Offered with the round consent it comes with, so only where "allow this round" is.
+      ...(!guest &&
+      windowsWithoutConsent &&
+      isolation.reason === "windows_unisolated" &&
+      result.reason === "windows_unisolated" &&
+      result.risk === "normal" &&
+      roundAllowable
+        ? { windowsConsentOffer: true as const }
         : {}),
       ...(card?.computer ? { computer: card.computer } : {}),
       ...(card?.login ? { login: card.login } : {}),
@@ -628,20 +685,14 @@ export class ApprovalService {
       facts,
       ...(result.videoModel ? { videoModel: result.videoModel } : {}),
       ...(card?.modelOptions ? { modelOptions: card.modelOptions } : {}),
-      explanation: this.runAllowable(
-        context,
-        result,
-        !card?.computer &&
-          !card?.login &&
-          !card?.connectorNetworkSite &&
-          !connector &&
-          !card?.modelOptions?.length,
-        this.cardCategory(call, result),
-      )
+      explanation: roundAllowable
         ? [...(result.explanation ?? []), { axis: "grant", code: RUN_ALLOWABLE, effect: "info" }]
         : result.explanation,
-      ...(result.canRemember && result.grantScope ? { grantScope: result.grantScope } : {}),
-      ...(result.canRemember &&
+      ...(!guest && result.canRemember && result.grantScope
+        ? { grantScope: result.grantScope }
+        : {}),
+      ...(!guest &&
+      result.canRemember &&
       result.grantScope?.kind === "paid_image" &&
       providerLabel(result.grantScope.provider) !== result.grantScope.provider
         ? { grantScopeProviderName: providerLabel(result.grantScope.provider) }
@@ -650,11 +701,11 @@ export class ApprovalService {
         ? {
             secretUses: result.secretUses,
             rememberOnly: "secrets" as const,
-            canRememberSecrets: result.canRememberSecrets === true,
+            canRememberSecrets: !guest && result.canRememberSecrets === true,
           }
         : {}),
-      canRemember: context.routineRunId ? false : result.canRemember,
-      ...(card?.directRunRemember !== undefined
+      canRemember: !guest && !context.routineRunId && result.canRemember,
+      ...(!guest && card?.directRunRemember !== undefined
         ? {
             directRunRemember: card.directRunRemember && {
               program: card.directRunRemember.program,
@@ -664,6 +715,15 @@ export class ApprovalService {
         : {}),
       ...(folderChange ? { canAddWritableFolder: true } : {}),
       canPreauthorize: context.routineSource === "routine" && !!consent?.available,
+      ...(context.routineSource === "routine" && consent?.available
+        ? {
+            preauthorizeDefault: true as const,
+            ...(consent.scope ? { preauthorizeScope: consent.scope } : {}),
+          }
+        : {}),
+      ...(context.routineRunId && !consent?.available && consent?.nonRememberableReason
+        ? { nonPreauthorizableReason: consent.nonRememberableReason }
+        : {}),
       ...(context.routineRunId
         ? { routineRunId: context.routineRunId, source: context.routineSource ?? "routine" }
         : {}),
@@ -675,10 +735,10 @@ export class ApprovalService {
       isolation:
         isolation.reason === "windows_unisolated"
           ? {
-              ...isolation,
+              ...isolationView(isolation),
               windowsYoloConsent: this.settings.get().yoloUnisolatedCommands === true,
             }
-          : isolation,
+          : isolationView(isolation),
       ...(result.command && !fileRead ? { command: result.command } : {}),
       ...(result.url ? { url: result.url } : {}),
       ...(result.domain ? { domain: result.domain } : {}),
@@ -1160,6 +1220,29 @@ export class ApprovalService {
     autoApproveTask = false,
   ): Promise<{ ok: true; superseded?: true }> {
     const waiter = this.waiting.get(id);
+    const request = waiter?.approval ?? this.repo.get(id);
+    if (
+      request &&
+      (waiter
+        ? this.isExternalRequest(waiter.context)
+        : new RunsRepo(this.deps.db).externalRequest(request.runId))
+    ) {
+      if (by === "yolo" || by === "task") return { ok: true };
+      if (
+        by !== "user" ||
+        remember ||
+        preauthorize ||
+        rememberSecrets.length ||
+        (connectorConsent && connectorConsent !== "once") ||
+        allowConversation ||
+        allowTaskWeb ||
+        allowSession ||
+        rememberDirectRun ||
+        allowRun ||
+        autoApproveTask
+      )
+        throw new RpcError(-32602, "external_request_owner_only");
+    }
     if (autoApproveTask) {
       if (
         !(waiter?.approval ?? this.repo.get(id))?.taskAutoApprove ||
@@ -1472,6 +1555,15 @@ export class ApprovalService {
         const categories = this.runCategories.get(runId) ?? new Set<string>();
         categories.add(waiter.approval.category);
         this.runCategories.set(runId, categories);
+        if (
+          waiter.approval.isolation.reason === "windows_unisolated" &&
+          waiter.approval.explanation?.some((step) => step.code === "windows_ordinary_command")
+        ) {
+          const first = this.runDirect.values().next().value;
+          if (!this.runDirect.has(runId) && this.runDirect.size >= 512 && first)
+            this.runDirect.delete(first);
+          this.runDirect.add(runId);
+        }
       }
       const sessionKey = allowSession ? this.webScope(waiter.context) : undefined;
       if (sessionKey && waiter.editorSessionShape) {

@@ -16,11 +16,27 @@ const HOST_PORT = /^\[?[A-Za-z0-9.:-]{1,253}\]?(?::\d{1,5})?$/;
 const SERVICE = /^[A-Za-z0-9._-]{1,128}$/;
 // SRT's own monitor drops these as noise every program makes (name resolution, diagnostics).
 // `kern.iossupportversion` is read by every process at start (measured: bash, adb, nc).
+// Apple's command-line shims (/usr/bin/python3 and other xcrun tools) look up coreservicesd at
+// start and run fine without it; blamed for an unrelated failure it offered a "run outside the
+// sandbox" card for a plain file read (Mac acceptance 2026-12-06). containermanagerd is asked
+// the same way by Python's Foundation bridge; an external agent's successful python3 heredoc left
+// a "blocked a connection to another system service" notice for it.
 const NOISE =
-  /mDNSResponder|com\.apple\.(?:diagnosticd|analyticsd)|sysctl-read kern\.iossupportversion/;
+  /mDNSResponder|com\.apple\.(?:diagnosticd|analyticsd|CoreServices\.coreservicesd|containermanagerd)\b|sysctl-read kern\.iossupportversion/;
 // Security.framework talks to these for the login keychain (gh, git-credential-osxkeychain, aws
 // SSO caches); a refusal there reads to the tool like "no saved login".
 const KEYCHAIN = /^com\.apple\.(?:SecurityServer|securityd(?:\..+)?|security\..+|secd)$/;
+/**
+ * lsof and fuser stat every open file of every process they list, so each run is refused metadata
+ * of whatever other apps keep open in protected locations (browser profiles, Pi Bot's own data,
+ * gpg's keyboxd socket in ~/.gnupg, other apps' temp folders). The refusal stays; reporting it only
+ * told the Bot its check was incomplete and offered no way on (Mac, 2026-12-06: a cleanup the user
+ * had approved ended with nothing deleted). A program merely named lsof gains nothing either: the
+ * read is still refused, only the note about it is dropped.
+ */
+const OPEN_FILE_LISTERS = new Set(["lsof", "fuser"]);
+/** pgrep, pkill and ps-like tools ask sysmond for the process list; refused, they see nothing. */
+const PROCESS_LIST_SERVICE = "com.apple.sysmond";
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 function isLocalService(target: string) {
   const value = target.replace(/^\[/, "").replace(/\]$/, "");
@@ -94,6 +110,8 @@ function seatbelt(detail: string, context: ViolationContext): ViolationItem | un
   const target = (match[3] ?? "").trim();
   if (operation.startsWith("file-read")) {
     if (!isAbsolute(target)) return undefined;
+    if (operation === "file-read-metadata" && OPEN_FILE_LISTERS.has((match[1] ?? "").trim()))
+      return undefined;
     // Security.framework probes this file's metadata on completed agy/Codex turns. Keep
     // data denials, other Keychain paths, and startup/failure diagnostics visible.
     if (
@@ -109,6 +127,16 @@ function seatbelt(detail: string, context: ViolationContext): ViolationItem | un
   }
   if (operation.startsWith("file-write")) {
     if (!isAbsolute(target)) return undefined;
+    // zsh writes its completion dump and session files on every login shell an agent starts
+    // (Codex runs commands through `zsh -l`); the write stays refused, but a notice after every
+    // command about a file the person never asked for only teaches them to ignore notices.
+    const name = target.split(sep).at(-1) ?? "";
+    if (name.startsWith(".zcompdump") || target.split(sep).includes(".zsh_sessions"))
+      return undefined;
+    // The login record a shell tries to update (Codex's `zsh -l`): no command needs it, and as a
+    // system-folder write it made Pi Bot refuse every "run once outside the sandbox" of that
+    // command (Mac acceptance 2026-12-06).
+    if (target === "/private/var/run/utmpx" || target === "/var/run/utmpx") return undefined;
     if (target === "/dev" || target.startsWith(`/dev${sep}`))
       return {
         item: { kind: "system_service", rule: "dev_write", target: "/dev" },
@@ -123,6 +151,9 @@ function seatbelt(detail: string, context: ViolationContext): ViolationItem | un
   }
   if (operation === "mach-lookup") {
     if (!SERVICE.test(target)) return undefined;
+    // Strong: `pgrep node | wc -l` exits 0 and prints 0, which reads as "nothing is running".
+    if (target === PROCESS_LIST_SERVICE)
+      return { item: { kind: "system_service", rule: "process_list", target }, strong: true };
     if (KEYCHAIN.test(target))
       return { item: { kind: "system_service", rule: "keychain", target }, strong: true };
     if (target.startsWith("com.apple.pasteboard"))

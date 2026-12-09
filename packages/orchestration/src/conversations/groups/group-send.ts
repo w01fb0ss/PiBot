@@ -304,8 +304,23 @@ export class GroupSender {
               ? { budgetWorkflow: { contract: template.contract }, enforceBudgetCost: true }
               : {}),
             ...(workflow && bot.id === workflow.botId ? { workflow: workflow.run } : {}),
+            ...(display?.runOrigin ? { origin: display.runOrigin } : {}),
           };
-          const record = this.service.deps.chat.queue.insert(input);
+          let record: ReturnType<typeof this.service.deps.chat.queue.insert>;
+          if (
+            confirmation &&
+            display?.questionAnswerText !== undefined &&
+            params.replyToMessageId
+          ) {
+            const factId = `${params.replyToMessageId}:${bot.id}`;
+            record = this.service.wakes.admit(groupId, cycleId, "decision", factId, input, {
+              questionReplyId: params.replyToMessageId,
+              note: bot.id === group.coordinatorBotId && !workflow ? supplement?.note : undefined,
+              attachmentIds: files.items.map((item) => item.metadata.id),
+            });
+          } else {
+            record = this.service.deps.chat.queue.insert(input);
+          }
           afterRunId = record.id;
           return { input, record, task: direct };
         });
@@ -325,7 +340,9 @@ export class GroupSender {
         this.service.deps.chat.queue.publish(e.record, e.input);
         if (e.task) this.service.taskChanged(e.task);
       }
-      this.service.deps.chat.openConversation(conversationId);
+      if (display?.questionAnswerText !== undefined) this.service.wakes.schedule();
+      if (display?.channel?.role !== "authorized")
+        this.service.deps.chat.openConversation(conversationId);
       this.service.changed(groupId, "updated");
       const first = result.entries[0];
       if (!first) throw new RpcError(-32603, "Missing first run");

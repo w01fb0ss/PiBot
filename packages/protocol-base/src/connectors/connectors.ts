@@ -46,7 +46,7 @@ const configValue = z
   .max(4096)
   .refine((value) => !value.includes("\0"));
 const serverAuth = z.strictObject({
-  kind: z.enum(["none", "bearer", "oauth", "system"]),
+  kind: z.enum(["none", "bearer", "oauth", "system", "plugin"]),
   secretNames: z.array(secretName).max(64).default([]),
 });
 const commonServer = {
@@ -192,6 +192,8 @@ export const ConnectorSchema = z.strictObject({
    * intent only; starting it that way also needs the confirmation receipt for this configuration.
    */
   outsideSandbox: z.boolean().default(false),
+  /** Account sign-in state for `auth: "plugin"` connectors; safe to display on desktop & mobile. */
+  signInStatus: z.enum(["signed_in", "signed_out", "reauth_required"]).optional(),
   appId: serverId.optional(),
   name: plain,
   enabled: z.boolean(),
@@ -252,8 +254,11 @@ export const ConnectorStartFailureSchema = z.strictObject({
 });
 export type ConnectorStartFailure = z.output<typeof ConnectorStartFailureSchema>;
 export const ConnectorDiagnosticsSchema = z.strictObject({
-  /** `available`: macOS / Linux user-imported stdio MCP; Windows always runs them unisolated. */
-  outsideSandbox: z.enum(["available", "windows", "unavailable"]),
+  /**
+   * `available`: macOS / Linux user-imported stdio MCP; `windows`: Windows runs stdio unisolated;
+   * `always`: built-in pinned checksum-verified plugin running outside the sandbox by default.
+   */
+  outsideSandbox: z.enum(["available", "windows", "always", "unavailable"]),
   /** The switch is on but the configuration changed since the person confirmed it. */
   needsReconfirm: z.boolean(),
   /** Why the detail panel suggests the switch; never turns it on by itself. */

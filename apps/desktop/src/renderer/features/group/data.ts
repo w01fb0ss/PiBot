@@ -342,6 +342,7 @@ export class GroupData {
               before: this.state.tasks.at(-1)?.id,
               limit: 50,
               includeBackgroundStatus: true,
+              includeQueueStop: true,
             },
             { signal },
           ),

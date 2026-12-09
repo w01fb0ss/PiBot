@@ -72,6 +72,8 @@ export function declinedKey(message: ComputerHandoffMessage, app: ComputerApp) {
 
 interface Waiter {
   context: ComputerRunContext;
+  appId: string;
+  message: ComputerHandoffMessage;
   settle(answer: HandoffAnswer): void;
 }
 
@@ -187,7 +189,12 @@ export class ComputerHandoffService {
         const abort = () => settle("cancelled");
         const timer = setTimeout(() => settle("timeout"), wait);
         signal.addEventListener("abort", abort, { once: true });
-        this.waiting.set(notice.id, { context, settle });
+        this.waiting.set(notice.id, {
+          context,
+          appId: input.app.id.toLowerCase(),
+          message: input.message,
+          settle,
+        });
         const source = context.executionTaskId ? this.local.source(context) : context;
         unsubscribe = this.local.onYoloEnabled(source.conversationId ?? conversation.id, () => {
           if (this.local.isYolo(context)) settle("cancelled");
@@ -215,6 +222,18 @@ export class ComputerHandoffService {
   cancelRun(runId: string) {
     for (const waiter of [...this.waiting.values()])
       if (waiter.context.runId === runId) waiter.settle("cancelled");
+  }
+
+  /** Collapses any open visibility handoff card for the same run and app once another card settled. */
+  dismissVisibility(runId: string, appId: string) {
+    const target = appId.toLowerCase();
+    for (const waiter of [...this.waiting.values()])
+      if (
+        waiter.context.runId === runId &&
+        waiter.appId === target &&
+        ["window_minimized", "window_other_space", "window_other"].includes(waiter.message)
+      )
+        waiter.settle("cancelled");
   }
 
   dispose() {

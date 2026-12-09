@@ -114,7 +114,7 @@ try {
   syncBuiltinESMExports();
 
   const pi = await import("@earendil-works/pi-coding-agent");
-  assert.equal(pi.VERSION, "1.7.0");
+  assert.equal(pi.VERSION, "1.8.0");
   assert.equal("AuthStorage" in pi, false);
   assert.equal("inMemory" in pi.ModelRegistry, false);
   const piDist = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")));
@@ -402,7 +402,8 @@ try {
   const sessionFile = diskSession.getSessionFile();
   assert(sessionFile);
   assert.equal(dirname(sessionFile), sessionDir);
-  // create is lazy: use a local JSONL header to confirm open without any model request.
+  // SessionManager creates the directory on first persistence, which this fixture bypasses.
+  fs.mkdirSync(sessionDir, { recursive: true });
   fs.writeFileSync(sessionFile, `${JSON.stringify(diskSession.getHeader())}\n`);
   const reopened = pi.SessionManager.open(sessionFile, sessionDir);
   assert.equal(reopened.getSessionFile(), sessionFile);

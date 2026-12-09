@@ -1,5 +1,6 @@
 // Assembles the Simplified Chinese strings for the shared interface.
 import { botBrowserZh, browserDebugZh } from "@pibot/browser-contract/i18n";
+import { channelsZh } from "@pibot/channels-contract/i18n";
 import {
   computerGuardZh,
   computerHandoffZh,
@@ -30,6 +31,7 @@ import { videoZh } from "@pibot/videos-contract/i18n";
 import { changesZh, managedResourcesZh } from "@pibot/workspaces-contract/i18n";
 import { mergeTranslations } from "./merge-translations.ts";
 import { activityZh } from "./sections/activity.ts";
+import { activityPlainZh } from "./sections/activity-plain.ts";
 import { agentReviewZh } from "./sections/agent-review.ts";
 import { agentWorkZh } from "./sections/agent-work.ts";
 import { appMenuZh } from "./sections/app-menu.ts";
@@ -50,6 +52,8 @@ import { independentBackgroundZh } from "./sections/independent-background.ts";
 import { keychainZh } from "./sections/keychain.ts";
 import { linuxStartupZh } from "./sections/linux-startup.ts";
 import { liveIslandZh } from "./sections/live-island.ts";
+import { memoryGraphZh } from "./sections/memory-graph.ts";
+import { memoryLocalZh } from "./sections/memory-local-model.ts";
 import { memorySettingsZh } from "./sections/memory-settings.ts";
 import { messageActionsZh } from "./sections/message-actions.ts";
 import { networkZh } from "./sections/network.ts";
@@ -182,6 +186,10 @@ const common = {
   "suggestion.write": "帮我起草一封邮件",
   "suggestion.learn": "用简单的话解释一个概念",
   "suggestion.brainstorm": "和我一起想几个点子",
+  "suggestion.image.poster": "画一张简洁的活动海报，主题是周末市集",
+  "suggestion.image.illustration": "画一只水彩风格的橘猫趴在窗台上",
+  "suggestion.image.product": "给一个白色陶瓷杯拍一张干净的产品图",
+  "suggestion.image.avatar": "画一个扁平风格的卡通头像",
   "sidebar.chats": "会话",
   "sidebar.mainBot": "主 Bot",
   "sidebar.piLabel": "Pi · 你的主 Bot",
@@ -197,6 +205,9 @@ const common = {
   "startup.refreshing": "正在更新界面…",
   "startup.readonly": "连接完成前无法发送、审批或修改设置。缓存不代表已发送。",
   "startup.clearFailed": "界面缓存未能清除，旧预览可能仍在磁盘上。请重试；运行历史尚未清理。",
+  "startup.installIncomplete":
+    "Pi Bot 的安装不完整，缺了一部分程序文件（常见原因是更新时安装被打断）。重新下载安装包覆盖安装就能恢复，聊天、Bot 和设置都在，不会丢。",
+  "startup.installDownload": "下载安装包",
   "startup.newerData":
     "此数据由更新版本的 Pi Bot 创建，当前版本无法打开。请升级 Pi Bot 后重试；不要删除数据。",
   "startup.clear": "清除启动快速预览",
@@ -363,6 +374,8 @@ const common = {
 
 export const zhSections = {
   linuxStartup: linuxStartupZh,
+  memoryGraphZh,
+  memoryLocalZh,
   memorySettingsZh,
   toolNamesZh,
   topicFolderAudit: {
@@ -404,6 +417,7 @@ export const zhSections = {
   mediaZh,
   videoZh,
   externalAgentsZh,
+  channelsZh,
   routineProposalsZh,
   routinesZh,
   runtimeZh,
@@ -415,6 +429,7 @@ export const zhSections = {
   piHealthZh,
   builtinZh,
   activityZh,
+  activityPlainZh,
   providerAuthZh,
   providerImportZh,
   receiptZh,

@@ -3,6 +3,8 @@ import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  EVIDENCE_SCREENSHOT_MAX_EDGE,
+  EVIDENCE_SCREENSHOT_MAX_PIXELS,
   HostMethods,
   type HostParams,
   type HostResults,
@@ -222,6 +224,27 @@ export function createAttachmentHost(options: {
     // Operation-step screenshots live beside, not inside, the attachment store.
     stepThumbnail: async ({ botId, file }: HostParams["host.attachments.stepThumbnail"]) =>
       thumbnailOf(await ownedFile(botId, file, "computer", "screenshots"), file),
+    async evidencePng(input: HostParams["host.attachments.evidencePng"]) {
+      // The brain checked the encoded dimensions before sending this screenshot for conversion.
+      const image = nativeImage.createFromBuffer(Buffer.from(input.data, "base64"));
+      const { width, height } = image.getSize();
+      if (image.isEmpty())
+        throw new RpcError(RpcErrorCodes.unsupported, "group_evidence_format_unavailable");
+      if (
+        width > EVIDENCE_SCREENSHOT_MAX_EDGE ||
+        height > EVIDENCE_SCREENSHOT_MAX_EDGE ||
+        width * height > EVIDENCE_SCREENSHOT_MAX_PIXELS
+      )
+        throw new RpcError(RpcErrorCodes.invalidParams, "group_evidence_too_large");
+      const bytes = image.toPNG();
+      if (!bytes.length || bytes.length > IMAGE_LIMIT)
+        throw new RpcError(RpcErrorCodes.invalidParams, "group_evidence_too_large");
+      return {
+        type: "image" as const,
+        data: bytes.toString("base64"),
+        mimeType: "image/png" as const,
+      };
+    },
     // An image-diff side that brain staged briefly (and deletes after this call).
     changeThumbnail: async ({ botId, file }: HostParams["host.attachments.changeThumbnail"]) =>
       thumbnailOf(await ownedFile(botId, file, "changes", "previews"), file),

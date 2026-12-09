@@ -32,6 +32,7 @@ import {
   type Peer,
   RpcError,
   type Run,
+  type RunOriginRecord,
   type RunStopCause,
   type RuntimeHealth,
 } from "@pibot/protocol-base";
@@ -182,6 +183,11 @@ export class RunQueue {
   guard?: (record: Run) => boolean | undefined;
   available?: () => void;
   settled?: (record: Run, input: QueueInput) => Promise<void>;
+  /**
+   * Every run this queue ends, however it ended (finished, cancelled while queued, reclaimed),
+   * once its row is final. Synchronous bookkeeping only; a throw is logged and ignored.
+   */
+  ended?: (record: Run) => void;
   beforeUser?: (botId: string, conversationId: string) => Promise<void>;
   interactive = true;
   constructor(
@@ -195,6 +201,8 @@ export class RunQueue {
       local?: LocalService;
       language(): "zh" | "en";
       isOpen(conversationId: string): boolean;
+      requestOrigin?: () => RunOriginRecord | undefined;
+      runDetached?: (action: () => void) => void;
     },
   ) {
     this.repo = new RunsRepo(deps.db);
@@ -292,6 +300,14 @@ export class RunQueue {
       return false;
     return (await entry.run.session.append?.(requestId, "steer", text)) ?? false;
   }
+  hasPendingMemberReply(runId: string): boolean {
+    if (!this.entries.get(runId)?.acceptedReply) return false;
+    return [...this.entries.values()].some(({ record, input }) => {
+      if (input.replyToRunId !== runId) return false;
+      const status = this.repo.get(record.id)?.status;
+      return status === "queued" || status === "running";
+    });
+  }
   pendingTaskReplies(taskId: string, runId: string) {
     // Cancelling a queued question cannot turn its source's receipt into a final delivery.
     if (this.entries.get(runId)?.acceptedReply) return true;
@@ -330,6 +346,15 @@ export class RunQueue {
       runId: id,
       markUnread: false,
     });
+    const resolvedOrigin = this.resolveOrigin(input);
+    const originLabel = resolvedOrigin?.originLabel
+      ? this.deps.redactor
+          .redact(resolvedOrigin.originLabel)
+          .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+          .replace(/\s+/gu, " ")
+          .trim()
+          .slice(0, 200) || undefined
+      : undefined;
     const record = this.repo.create({
       id,
       botId: input.bot.id,
@@ -345,7 +370,43 @@ export class RunQueue {
       afterRunId: input.afterRunId ?? null,
       ancestry: input.ancestry ?? [],
       triggerKey: input.triggerKey ?? null,
+      ...(resolvedOrigin?.origin ? { origin: resolvedOrigin.origin } : {}),
+      ...(resolvedOrigin?.origin === "channel" && resolvedOrigin.originChannel
+        ? { originChannel: resolvedOrigin.originChannel }
+        : {}),
+      ...(resolvedOrigin?.originDeviceId ? { originDeviceId: resolvedOrigin.originDeviceId } : {}),
+      ...(originLabel ? { originLabel } : {}),
+      ...(resolvedOrigin?.originBotId ? { originBotId: resolvedOrigin.originBotId } : {}),
+      ...(resolvedOrigin?.originRoutineId
+        ? { originRoutineId: resolvedOrigin.originRoutineId }
+        : {}),
     });
+    const source = input.userMessageId
+      ? new MessagesRepo(this.deps.db).get(input.userMessageId)
+      : undefined;
+    const usage = source?.usage;
+    const externalTopic = !!this.deps.db
+      .prepare(
+        `SELECT 1 FROM channel_group_scopes WHERE group_id=?
+         UNION ALL SELECT 1 FROM channel_guest_topics WHERE pibot_conversation_id=? LIMIT 1`,
+      )
+      .get(input.groupId ?? null, input.conversationId);
+    if (
+      externalTopic ||
+      (source?.role === "user" &&
+        usage &&
+        typeof usage === "object" &&
+        !Array.isArray(usage) &&
+        usage.inputOrigin === "channel" &&
+        typeof usage.channel === "object" &&
+        usage.channel !== null &&
+        "role" in usage.channel &&
+        usage.channel.role === "authorized") ||
+      [input.parentRunId, input.replyToRunId, input.resume?.fromRunId, input.budgetRootRunId].some(
+        (sourceId) => !!sourceId && this.repo.externalRequest(sourceId),
+      )
+    )
+      this.repo.markExternalRequest(record.id);
     this.supersedeEarlierPauses(record, input.resume?.fromRunId);
     // In the same transaction as the run row, so a restart finds what it needs.
     if (input.workflow || input.resume || input.budgetRootRunId)
@@ -420,6 +481,7 @@ export class RunQueue {
     if (source) source.acceptedReply = true;
     const controller = new AbortController();
     const run: ChatRun = {
+      externalRequest: this.repo.externalRequest(record.id),
       backgroundResults: input.backgroundResults,
       worktreeReview: input.worktreeReview,
       executionTaskId: input.executionTaskId,
@@ -522,8 +584,18 @@ export class RunQueue {
         : {}),
     });
   }
+  private resolveOrigin(input: QueueInput): RunOriginRecord | undefined {
+    if (input.origin) return input.origin;
+    if (input.kind === "routine" || input.routine) return { origin: "routine" };
+    const ambient = this.deps.requestOrigin?.();
+    if (ambient && !input.automatic) return ambient;
+    if (input.automatic) return { origin: "system" };
+    return ambient;
+  }
   private pump(): void {
-    pumpStep.call(this.operationContext());
+    // Background run execution must never inherit an unrelated RPC caller's AsyncLocalStorage origin.
+    if (this.deps.runDetached) this.deps.runDetached(() => pumpStep.call(this.operationContext()));
+    else pumpStep.call(this.operationContext());
   }
   // generateRun certifies SDK idle before this runs. Only then may a continuation acquire its topic.
   private complete(entry: Entry): Promise<void> {
@@ -549,6 +621,7 @@ export class RunQueue {
     if (this.entries.has(record.id)) return;
     const reclaimed = transaction(this.deps.db, () => this.repo.abandonQueued(record.id, reason));
     if (!reclaimed) return;
+    this.notifyEnded(record.id);
     this.deps.peer.emit("chat.error", {
       botId: record.botId,
       conversationId: record.conversationId,
@@ -560,6 +633,16 @@ export class RunQueue {
       message: "aborted",
     });
     this.status(record, "idle");
+  }
+  private notifyEnded(id: string) {
+    const record = this.ended && this.repo.get(id);
+    if (!record) return;
+    try {
+      this.ended?.(record);
+    } catch {
+      // Bookkeeping for a run that already ended; the run itself is unaffected.
+      this.deps.logger.warn(JSON.stringify({ module: "runs", event: "run_ended_hook_failed" }));
+    }
   }
   /** Whether a queue entry (a queued, running or draining worker) owns this run right now. */
   owns(id: string): boolean {
@@ -748,6 +831,7 @@ export class RunQueue {
       set settled(value: RunQueue["settled"]) {
         owner.settled = value;
       },
+      notifyEnded: owner.notifyEnded.bind(owner),
       get settling() {
         return owner.settling;
       },

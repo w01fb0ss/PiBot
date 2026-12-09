@@ -14,6 +14,21 @@ export function errorKey(error: unknown): MobileKey {
   };
   const folderError = error instanceof Error ? folderErrors[error.message] : undefined;
   if (folderError) return folderError;
+  // Routine proposal answers: the brain's codes plus the phone's own re-read before sending.
+  // Checked before the generic invalid-params "stale", which would hide what happened.
+  const proposalErrors: Record<string, MobileKey> = {
+    routine_proposal_expired: "rpExpired",
+    routine_proposal_handled: "rpHandled",
+    routine_proposal_unavailable: "rpChanged",
+    routine_proposal_permission_changed: "rpPermissionChanged",
+    routine_proposal_missing: "rpMissing",
+    routine_proposal_group_thread_unsupported: "rpGroupThread",
+  };
+  const proposalError =
+    error instanceof Error && Object.hasOwn(proposalErrors, error.message)
+      ? proposalErrors[error.message]
+      : undefined;
+  if (proposalError) return proposalError;
   if (error instanceof RpcError) {
     if (error.code === RpcErrorCodes.busy) return "busy";
     if (error.code === RpcErrorCodes.botNameTaken) return "nameTaken";

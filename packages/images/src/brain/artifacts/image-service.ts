@@ -200,6 +200,7 @@ export class ImageAuthorization {
       this.models.map((model) =>
         policy.evaluate({
           botId: bot.id,
+          externalRequest: context.externalRequest,
           request: {
             category: "image_generation",
             recipient: model.recipient,

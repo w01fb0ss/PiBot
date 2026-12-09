@@ -10,6 +10,12 @@ export function memoryErrorKey(error: unknown) {
     return "memorySettings.moveCopyRequired" as const;
   if (error instanceof RpcError && error.message === "memory_move_restore_required")
     return "memorySettings.moveRestoreRequired" as const;
+  if (error instanceof RpcError && error.message === "memory_quota")
+    return "memorySettings.residentFull" as const;
+  if (error instanceof RpcError && error.message === "memory_full")
+    return "memorySettings.notebookFull" as const;
+  if (error instanceof RpcError && error.message === "memory_unavailable")
+    return "memorySettings.unavailable" as const;
   if (error instanceof RpcError && error.message === "memory_conflict")
     return "memorySettings.conflict" as const;
   if (error instanceof Error && error.message === "memory_export_changed")

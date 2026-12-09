@@ -4,7 +4,12 @@ import type { SettingsSectionId } from "./settings-sections.ts";
 
 export type { SettingsSectionId } from "./settings-sections.ts";
 /** Where to scroll inside a page: the default-model card, or the saved-passwords section. */
-export type SettingsTarget = "pi-model" | "passwords" | "network-proxy" | "direct-runs";
+export type SettingsTarget =
+  | "pi-model"
+  | "passwords"
+  | "network-proxy"
+  | "direct-runs"
+  | "messaging";
 /** `agent`: an external agent Bot's settings, program and sandbox; not in navigation events. */
 export type BotPanelTab = "details" | "agent" | "topics" | "memory" | "permissions";
 export interface MessageFocus {

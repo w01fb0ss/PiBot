@@ -2,6 +2,7 @@ import type { RegisterRpc } from "@pibot/brain/kit";
 import { RpcError, RpcErrorCodes } from "@pibot/skills-contract/full";
 import type { SkillRuntimeService, SkillRuntimeTarget } from "./skill-runtime.ts";
 import type { SkillService } from "./skill-service.ts";
+import type { SkillToolService } from "./skill-tools.ts";
 
 /** The optional scope selects a separate repository; a missing scope always means DM. */
 export function registerSkillRpc(
@@ -9,6 +10,8 @@ export function registerSkillRpc(
   owner: {
     skills: SkillService;
     runtime: SkillRuntimeService;
+    tools: SkillToolService;
+    usedPrograms(signal: AbortSignal): Promise<Set<string> | undefined>;
     skillsFor(groupId?: string): SkillService;
     effectiveFor(botId: string, groupId?: string): SkillService;
     idempotentWrite<T>(
@@ -109,9 +112,6 @@ export function registerSkillRpc(
     ),
   );
   handle("skills.delete", ({ groupId, skillId }) => owner.skillsFor(groupId).remove(skillId));
-  handle("skills.setEnabled", async ({ groupId, skillId, enabled }) =>
-    owner.skillsFor(groupId).setEnabled(skillId, enabled),
-  );
   /**
    * A picker or a first copy runs before any preview id exists, so a dialog that stops
    * during this call has nothing to cancel by. The caller names the batch before dispatch and
@@ -269,4 +269,60 @@ export function registerSkillRpc(
   handle("skills.runtime.log", ({ groupId, skillId, runtime }) =>
     owner.runtime.log(runtimeTarget(groupId, skillId), runtime),
   );
+  // Installing a program is the person's decision on this computer's card: another agent
+  // speaking over ACP can neither plan nor confirm one.
+  const local = (source: string | undefined) => {
+    if (source === "acp")
+      throw new RpcError(RpcErrorCodes.invalidParams, "skill_tool_confirmation_required");
+  };
+  handle("skills.tools.plan", ({ botId, groupId, skillName, program, offer }, context) => {
+    local(context.source);
+    owner.skillsFor(groupId).activeBot(botId);
+    return owner.tools.plan(
+      { botId, skillName, program, offer },
+      AbortSignal.any([signal, context.signal]),
+    );
+  });
+  handle(
+    "skills.tools.install",
+    ({ requestId, planHash, confirmWithoutIsolation, confirmScripts }, context) => {
+      local(context.source);
+      return owner.idempotentWrite(
+        requestId,
+        { method: "skills.tools.install", planHash, confirmWithoutIsolation, confirmScripts },
+        context.signal,
+        (queueSignal) =>
+          owner.tools.install(
+            planHash,
+            confirmWithoutIsolation === true,
+            AbortSignal.any([signal, queueSignal]),
+            confirmScripts === true,
+          ),
+      );
+    },
+  );
+  handle("skills.tools.decline", async ({ planHash }, context) => {
+    local(context.source);
+    owner.tools.decline(planHash);
+    return { ok: true };
+  });
+  handle("skills.tools.check", async ({ program }, context) => ({
+    status: await owner.tools.check(program, AbortSignal.any([signal, context.signal])),
+  }));
+  handle("skills.tools.unused", async (_params, context) => {
+    const used = await owner.usedPrograms(
+      AbortSignal.any([signal, context.signal, AbortSignal.timeout(50_000)]),
+    );
+    return { tools: used ? await owner.tools.unused(used) : [] };
+  });
+  handle("skills.tools.remove", async ({ toolId, botId }, context) => {
+    local(context.source);
+    owner.skillsFor().activeBot(botId);
+    // Checked again here: a skill saved since the card appeared may need the program after all.
+    const used = await owner.usedPrograms(AbortSignal.any([signal, context.signal]));
+    if (!used || !(await owner.tools.unused(used)).some((tool) => tool.toolId === toolId))
+      throw new RpcError(RpcErrorCodes.invalidParams, "skill_tool_in_use");
+    await owner.tools.remove(toolId, botId);
+    return { ok: true as const };
+  });
 }

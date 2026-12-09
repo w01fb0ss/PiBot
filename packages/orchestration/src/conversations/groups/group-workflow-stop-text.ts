@@ -23,6 +23,7 @@ export function workflowStopText(
         no_progress: "没有新增进展",
         replan_limit: "重新规划次数用尽",
         verdict_failed: "测试或审查结论不通过",
+        acceptance_unverified: "步骤缺少本轮可核验的凭证",
         verdict_recheck_skipped: "复验已跳过但没有用户接受记录",
         verdict_repair_owner_missing: "无法从失败步骤的依赖找到原实现者",
       }
@@ -35,6 +36,7 @@ export function workflowStopText(
         no_progress: "no new progress",
         replan_limit: "replanning limit reached",
         verdict_failed: "test or review verdict failed",
+        acceptance_unverified: "a step remains unverified without evidence from its run",
         verdict_recheck_skipped: "recheck skipped without user acceptance",
         verdict_repair_owner_missing:
           "original implementer unavailable in failed step dependencies",

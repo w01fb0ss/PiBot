@@ -9,6 +9,8 @@ import {
   plainText,
 } from "./apps.ts";
 
+import { ComputerWindowVisibilitySchema } from "./host.ts";
+
 export * from "./apps.ts";
 
 const time = z.iso.datetime();
@@ -104,6 +106,32 @@ export const ComputerStepPageSchema = z.strictObject({
   url: z.string().max(2048).refine(plainText),
   title: z.string().max(500).refine(plainText),
 });
+/** Known, localizable step facts. Raw driver details are never persisted here. */
+export const ComputerStepReasonSchema = z.union([
+  ComputerWindowVisibilitySchema,
+  z.enum(["brought_to_front", "window_covered", "window_not_capturable"]),
+  // Plain causes of the remaining failures, so a failed row says why. Older readers drop a
+  // reason they do not know (storage parses it on its own) and keep the row.
+  z.enum([
+    "app_still_starting",
+    "app_not_running",
+    "window_not_found",
+    "screenshot_expired",
+    "ui_changed",
+    "timed_out",
+    "driver_error",
+    // Keys / a value were not sent: the target could not be confirmed as not a password field.
+    "input_unverified",
+    // The window was brought to the front, but the step still had no way to run there.
+    "still_failing_in_front",
+    // Activation did not leave the target window frontmost, so no foreground input was sent.
+    "not_frontmost",
+    // Background screenshot returned an empty or stale surface (e.g. a minimized window).
+    "screenshot_stale",
+  ]),
+]);
+export type ComputerStepReason = z.infer<typeof ComputerStepReasonSchema>;
+
 /**
  * One recorded action. Screenshots are referenced, never inlined: the renderer fetches the
  * thumbnail with `computer.screenshot.thumbnail` only when the step is on screen.
@@ -124,6 +152,7 @@ export const ComputerStepSchema = z.strictObject({
   action: ComputerStepActionSchema.optional(),
   page: ComputerStepPageSchema.optional(),
   handoff: ComputerStepHandoffSchema.optional(),
+  reason: ComputerStepReasonSchema.optional(),
 });
 /** A foreground step waiting on its conditions (ask, user idle, screen unlocked, foreground lock). */
 export const ComputerForegroundSchema = z.strictObject({
@@ -132,6 +161,7 @@ export const ComputerForegroundSchema = z.strictObject({
   action: z.string().trim().min(1).max(200).refine(plainText),
   status: z.enum(["asking", "queued", "waiting_idle", "waiting_unlock", "running"]),
   queuePosition: z.number().int().positive().optional(),
+  visibilityReason: ComputerWindowVisibilitySchema.optional(),
 });
 export const ComputerRunStateSchema = z.enum([
   "idle",
@@ -206,6 +236,8 @@ export const ComputerGrantResolveSchema = z.discriminatedUnion("decision", [
     allowCoordinates: z.boolean(),
     // "don't ask again" adds the apps to the Bot's always-list (never coordinates).
     always: z.boolean().optional(),
+    // Routine card: remember these specific apps into this routine's pre-authorizations (never coordinates).
+    preauthorize: z.boolean().optional(),
   }),
   z.strictObject({ approvalId: IdSchema, decision: z.literal("deny") }),
 ]);

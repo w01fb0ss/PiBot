@@ -106,6 +106,7 @@ export interface ToolResult {
     backgroundStatus?: "running" | "exited" | "stopped" | "failed";
     /** Program metadata only; never extracted from a text result. */
     errorCode?: string;
+    settingsAction?: import("@pibot/protocol-base").ToolSettingsAction;
     resultCount?: number | null;
     fallback?: "browser";
     fallbackReason?: "http_status" | "anti_bot_page" | "js_required";
@@ -288,6 +289,7 @@ export interface ToolRuntime {
    */
   commandPrivateHosts?(): readonly string[];
   commandSkillPackageIds?(): readonly string[] | undefined;
+  commandSkillToolIds?(signal: AbortSignal): Promise<readonly string[] | undefined>;
   watchCommandRoots(prepared: PreparedToolView, serial?: boolean): Promise<void>;
   clearCommandChecks(): void;
   beginCommandCheck(
@@ -302,6 +304,12 @@ export interface ToolRuntime {
     signal: AbortSignal,
   ): Promise<void>;
   assertDockerDispatch(prepared: PreparedToolView): void;
+  missingSkillCli?(
+    program: string,
+    signal: AbortSignal,
+  ): Promise<
+    Extract<import("@pibot/protocol-base").ToolSettingsAction, { kind: "open_skill" }> | undefined
+  >;
   commandFailureGuidance(
     literal: CommandLiteralView | undefined,
     output: string,
@@ -319,6 +327,8 @@ export interface ToolRuntime {
   commandReadGuidance(literal: CommandLiteralView | undefined): string | undefined;
   /** One hint after a successful system-browser command. */
   commandBrowserOpenGuidance(literal: CommandLiteralView | undefined): string | undefined;
+  /** One hint per run that a sandboxed process check's result can be trusted (macOS lsof/fuser). */
+  commandProcessGuidance?(programs: readonly string[]): string | undefined;
   /** Remember a block of this call; true when running outside the sandbox may be offered. */
   retrySandboxWebsite?(
     prepared: PreparedToolView,
@@ -409,6 +419,8 @@ export interface ToolRuntime {
   postWrite(call: ToolCallView, signal: AbortSignal): Promise<string | undefined>;
   afterEdit(root: string, path: string, signal: AbortSignal): Promise<unknown>;
   markSkillUsed(path: string): string | undefined;
+  /** Pi Bot's note for an enabled skill's SKILL.md read (sibling folders, programs); never throws. */
+  skillReadNote?(path: string, signal: AbortSignal): Promise<string | undefined>;
   redactAiConfig(path: string, text: string): { ok: true; text: string } | { ok: false };
   extractPdf(
     bytes: Uint8Array,

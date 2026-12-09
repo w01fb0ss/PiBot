@@ -1,7 +1,7 @@
 import type { ChatPeer } from "@pibot/client-core";
 import { GroupConversation, type GroupTarget, groupTimeline, replyCards } from "@pibot/client-core";
-import { KeychainErrorCard, useNavigation, useT } from "@pibot/renderer-kit";
-import { Button } from "@pibot/ui";
+import { BotAvatar, groupColor, KeychainErrorCard, useNavigation, useT } from "@pibot/renderer-kit";
+import { Button, GroupAvatar } from "@pibot/ui";
 import {
   Fragment,
   type MutableRefObject,
@@ -20,6 +20,7 @@ import { useTimelineDay } from "../../chat/messages/MessageTime.tsx";
 import { useMessageFocus } from "../../chat/messages/use-message-focus.ts";
 import { useMessageScroll } from "../../chat/messages/use-message-scroll.ts";
 import { userBubbleStyle } from "../../chat/messages/user-bubble.ts";
+import { StarterCards } from "../../chat/screen/StarterCards.tsx";
 import { ChatNoticeLines, usePlacedNotices } from "../../chat/status/ChatNotices.tsx";
 import { SandboxNoticesProvider } from "../../chat/status/SandboxNotices.tsx";
 import { AgentStepsContext, agentStepDetails } from "../../chat/tools/agent-steps.ts";
@@ -38,6 +39,7 @@ import { GroupMessageRow } from "./GroupMessageRow.tsx";
 import { GroupRuns } from "./RunList.tsx";
 import { useGroupActivities } from "./use-activities.ts";
 import { useGroupApprovals } from "./use-group-approvals.ts";
+import { useGroupStarters } from "./use-group-starters.ts";
 
 export function GroupConversationView({
   peer,
@@ -90,8 +92,12 @@ export function GroupConversationView({
     controller.getSnapshot,
     controller.getSnapshot,
   );
+  const coordinatorColor = data.bots.find(
+    (bot) => bot.id === data.group?.coordinatorBotId,
+  )?.avatarColor;
   useDisplayConversation({
     groupId: target.groupId,
+    color: groupColor({ avatarColor: coordinatorColor }),
     topicId: target.conversationId,
     name: data.group?.name ?? "Pi Bot",
     bots: data.bots,
@@ -306,12 +312,29 @@ export function GroupConversationView({
   const threadTask = target.threadId
     ? data.tasks.find((task) => task.threadConversationId === target.threadId)
     : undefined;
+  const emptyTopic = !state.loading && !state.error && !timeline.length && !target.threadId;
+  const composerDisabled =
+    state.loading ||
+    !state.confirmed ||
+    !data.identityReady ||
+    !data.membersReady ||
+    state.error ||
+    state.sending ||
+    state.requestError === "uncertain" ||
+    data.error ||
+    data.bots.length !== data.group?.members.length;
+  const groupStarters = useGroupStarters({
+    peer,
+    group: data.group,
+    bots: data.bots,
+    active: emptyTopic && !readonly && data.identityReady,
+  });
   let messageIndex = 0;
   const content = (
     <div
       data-sandbox-scope
       className={target.threadId ? styles.threadConversation : chatStyles.chatColumn}
-      style={userBubbleStyle(undefined, "group")}
+      style={userBubbleStyle(coordinatorColor, "group")}
     >
       {messageFocus.notice && (
         <p className={chatStyles.focusNotice} role="status">
@@ -332,7 +355,7 @@ export function GroupConversationView({
           <div
             ref={messageContent}
             className={target.threadId ? styles.threadMessages : chatStyles.messages}
-            style={userBubbleStyle(undefined, "group")}
+            style={userBubbleStyle(coordinatorColor, "group")}
           >
             {target.threadId && (
               // The thread opens with its title card.
@@ -363,8 +386,27 @@ export function GroupConversationView({
                 {t("chat.loadEarlier")}
               </Button>
             )}
-            {!state.loading && !state.error && !timeline.length && !target.threadId && (
-              <p className={styles.note}>{t("group.empty")}</p>
+            {emptyTopic && (
+              <section className={chatStyles.empty}>
+                {data.bots.length > 0 ? (
+                  <GroupAvatar size={88}>
+                    {data.bots.map((bot) => (
+                      <BotAvatar key={bot.id} bot={bot} label={bot.name} size={52} />
+                    ))}
+                  </GroupAvatar>
+                ) : (
+                  <span aria-hidden="true" style={{ width: 88, height: 88 }} />
+                )}
+                {data.group && <h1>{t("group.hello", { name: data.group.name })}</h1>}
+                <p>{t("group.empty")}</p>
+                {!readonly && groupStarters.length > 0 && (
+                  <StarterCards
+                    items={groupStarters}
+                    disabled={composerDisabled}
+                    onPick={fillComposer}
+                  />
+                )}
+              </section>
             )}
             {timeline.map(({ id, message, approval }) => {
               if (approval)
@@ -518,17 +560,7 @@ export function GroupConversationView({
           notices={notices.all}
           members={data.bots}
           images={images}
-          disabled={
-            state.loading ||
-            !state.confirmed ||
-            !data.identityReady ||
-            !data.membersReady ||
-            state.error ||
-            state.sending ||
-            state.requestError === "uncertain" ||
-            data.error ||
-            data.bots.length !== data.group?.members.length
-          }
+          disabled={composerDisabled}
           thread={!!target.threadId}
           beforeSend={messageFocus.cancel}
           accepted={() => {

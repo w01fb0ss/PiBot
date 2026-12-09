@@ -20,6 +20,7 @@ import type {
   WindowCapture,
   WindowInfo,
 } from "../core/types.ts";
+import { offscreenDetail } from "../core/window-visibility.ts";
 import { type CuaArgs, type CuaClient, createCuaClient } from "../cua/client.ts";
 import type { Cua } from "../cua/loader.ts";
 import { assertAppShortcut, normalizedKeys } from "../guard/foreground.ts";
@@ -61,6 +62,19 @@ export function runningAppRows(
     .map((a) => ({ id: appId(a, apps), name: a.name, pid: a.pid, active: a.active }));
 }
 
+/**
+ * Win32 parks a minimized window at (-32000, -32000); frame-bounds readings land a few pixels
+ * off it, and no display reaches that far. Cua's Windows rows document `minimized`, but the
+ * position is Windows' own answer and costs nothing, so a row that leaves the flag out is not
+ * taken for a visible window.
+ */
+const PARKED_AT_OR_BELOW = -31_900;
+
+/** Whether a rectangle sits where Win32 parks a minimized window (nothing on screen reaches it). */
+export function parkedRect(rect: { x: number; y: number }): boolean {
+  return rect.x <= PARKED_AT_OR_BELOW && rect.y <= PARKED_AT_OR_BELOW;
+}
+
 function windowOf(w: CuaWindowInfo): WindowInfo {
   return {
     id: w.windowId.toString(),
@@ -68,7 +82,7 @@ function windowOf(w: CuaWindowInfo): WindowInfo {
     title: w.title,
     bounds: { x: w.bounds.x, y: w.bounds.y, width: w.bounds.width, height: w.bounds.height },
     onScreen: w.isOnScreen,
-    minimized: w.minimized ?? false,
+    minimized: w.minimized === true || parkedRect(w.bounds),
     onCurrentSpace: w.onCurrentSpace ?? w.isOnScreen,
     layer: w.layer ?? 0,
     ...(w.zIndex == null ? {} : { z: Number(w.zIndex) }),
@@ -101,10 +115,7 @@ function degraded(reason: string): ComputerError {
  * owner's Notes screenshots failed this way as an opaque driver_error.
  */
 function uncapturable(window: WindowInfo): string {
-  if (window.minimized) return "window_minimized_restore_or_open_a_window";
-  if (!window.onCurrentSpace) return "window_on_other_space_or_full_screen";
-  if (!window.onScreen) return "window_hidden_or_closed_open_a_window";
-  return "window_not_capturable";
+  return offscreenDetail(window) ?? "window_not_capturable";
 }
 
 function decodeBase64(data: string): Uint8Array {
@@ -184,18 +195,35 @@ export function createCuaComputerDriver(options: CuaDriverOptions) {
         signal,
       );
     } catch (error) {
-      if (error instanceof ComputerError && error.code === "window_not_found")
-        throw new ComputerError("window_not_found", uncapturable(window), error.diagnostic);
+      if (
+        error instanceof ComputerError &&
+        (!error.disposition || error.disposition.retry === "safe") &&
+        !/drain_unconfirmed|client_retired/.test(error.detail ?? "") &&
+        (error.code === "window_not_found" ||
+          (offscreenDetail(window) &&
+            ["needs_foreground", "driver_error", "target_moved"].includes(error.code)))
+      )
+        throw notDelivered("window_not_found", uncapturable(window), error.diagnostic);
       throw error;
     }
     const image = state.images[0];
-    if (!image || !state.screenshotWidth || !state.screenshotHeight)
-      throw new ComputerError(
+    if (
+      !image?.dataBase64 ||
+      !state.screenshotWidth ||
+      !state.screenshotHeight ||
+      state.screenshotWidth < 2 ||
+      state.screenshotHeight < 2
+    )
+      throw notDelivered(
         "window_not_found",
         uncapturable(window),
         `cua degraded: ${(state.degradedReason ?? "no_image").replace(/[^a-z0-9_ ]/gi, "").slice(0, 80)}`,
       );
     const bounds = state.windowBounds ?? window.bounds;
+    // A minimized window parked off screen (e.g. Win32 -32000,-32000) cannot yield live clickable
+    // coordinates or a fresh surface; reject after attempting capture so recovery can restore it.
+    if (parkedRect(bounds) || bounds.width < 2 || bounds.height < 2)
+      throw notDelivered("window_not_found", "window_minimized_stale_screenshot");
     remember({ ...window, bounds }, state.screenshotWidth);
     return {
       bytes: decodeBase64(image.dataBase64),
@@ -212,6 +240,69 @@ export function createCuaComputerDriver(options: CuaDriverOptions) {
       scale = scales.get(window.id) ?? 1;
     }
     return { x: (at.x - window.bounds.x) * scale, y: (at.y - window.bounds.y) * scale };
+  }
+
+  /** One window-local pointer step through Cua, in the pixels of its last capture. */
+  async function sendPointer(
+    c: CuaClient,
+    window: WindowInfo,
+    step: PointerStep,
+    mode: "background",
+    signal?: AbortSignal,
+  ): Promise<"background"> {
+    const at = await localPixel(window, step.at, signal);
+    const base = {
+      target: { kind: "window", ...target(window) },
+      x: at.x,
+      y: at.y,
+      delivery_mode: mode,
+    };
+    switch (step.kind) {
+      case "click":
+      case "doubleClick":
+      case "rightClick":
+        await c.click(
+          {
+            target: { pid: window.hostPid ?? window.pid, windowId: BigInt(window.id) },
+            position: at,
+            delivery: mode,
+            count: step.kind === "doubleClick" ? 2 : 1,
+            button: step.kind === "rightClick" ? "right" : "left",
+          },
+          signal,
+        );
+        break;
+      case "drag": {
+        if (!step.to) throw notDelivered("driver_error", "drag_needs_to");
+        const to = await localPixel(window, step.to, signal);
+        await c.tool(
+          "drag",
+          {
+            target: { kind: "window", ...target(window) },
+            from_x: at.x,
+            from_y: at.y,
+            to_x: to.x,
+            to_y: to.y,
+            delivery_mode: mode,
+          },
+          signal,
+        );
+        break;
+      }
+      case "scroll": {
+        const dy = step.dy ?? 0;
+        const dx = step.dx ?? 0;
+        const vertical = Math.abs(dy) >= Math.abs(dx);
+        const amount = Math.max(1, Math.min(50, Math.abs(vertical ? dy : dx) || 3));
+        const direction = vertical ? (dy < 0 ? "up" : "down") : dx < 0 ? "left" : "right";
+        await c.tool("scroll", { ...base, direction, amount }, signal);
+        break;
+      }
+      case "move":
+        // Cua's move_cursor drives its overlay cursor, not a hover; nothing useful to offer.
+        throw new ComputerError("unsupported", "move_unsupported");
+    }
+    return mode;
   }
 
   const driver: ComputerDriver = {
@@ -285,7 +376,25 @@ export function createCuaComputerDriver(options: CuaDriverOptions) {
             signal,
           ),
         );
-      let state = await readState();
+      const read = async () => {
+        try {
+          return await readState();
+        } catch (error) {
+          const detail = offscreenDetail(window);
+          if (
+            detail &&
+            error instanceof ComputerError &&
+            (!error.disposition || error.disposition.retry === "safe") &&
+            !/drain_unconfirmed|client_retired/.test(error.detail ?? "") &&
+            ["window_not_found", "needs_foreground", "driver_error", "target_moved"].includes(
+              error.code,
+            )
+          )
+            throw notDelivered("window_not_found", detail, error.diagnostic);
+          throw error;
+        }
+      };
+      let state = await read();
       // Task asks about a window Cua cannot find yet (ax_window_unresolved). A window that was just
       // created is registered with the window server before Accessibility, and answers a moment
       // later; only a window in Stage Manager's side strip keeps failing. One short retry tells the
@@ -294,10 +403,22 @@ export function createCuaComputerDriver(options: CuaDriverOptions) {
         // Cancellable: this wait sits inside an action the user can stop, and a bare timer would
         // keep the read alive for another 400 ms after that.
         await setTimeout(400, undefined, { signal });
-        state = await readState();
+        state = await read();
       }
-      const elements = (state.elements ?? []).map(
-        (e): RawElement => ({
+      let hadParkedFrame = false;
+      const elements = (state.elements ?? []).map((e): RawElement => {
+        const rawFrame = e.frame && {
+          x: e.frame.x,
+          y: e.frame.y,
+          width: e.frame.w,
+          height: e.frame.h,
+        };
+        // Minimized classic Win32 windows can still expose readable text while parking every
+        // element near (-32000, -32000). Keep the text for the model, but drop parked coordinates
+        // so nothing treats them as clickable screen positions.
+        const parked = !!rawFrame && parkedRect(rawFrame);
+        if (parked) hadParkedFrame = true;
+        return {
           token: e.elementToken,
           index: Number(e.elementIndex),
           parentIndex: e.parentIndex === undefined ? undefined : Number(e.parentIndex),
@@ -309,10 +430,37 @@ export function createCuaComputerDriver(options: CuaDriverOptions) {
           enabled: e.enabled,
           selected: e.selected,
           actions: e.actions ?? [],
-          frame: e.frame && { x: e.frame.x, y: e.frame.y, width: e.frame.w, height: e.frame.h },
-        }),
+          frame: parked ? undefined : rawFrame,
+        };
+      });
+      if (!elements.length && state.degradedReason) {
+        const error = degraded(state.degradedReason);
+        const detail = offscreenDetail(window);
+        // Cua on Windows answers an empty tree from a window that is not shown with a "launching"
+        // reason. For a window known to be minimized or hidden that is not a start-up the app will
+        // finish on its own; naming the real cause lets the user bring it forward.
+        if (
+          detail &&
+          (error.code === "needs_foreground" ||
+            error.code === "window_not_found" ||
+            error.detail === "app_launching_retry")
+        )
+          throw notDelivered("window_not_found", detail);
+        throw error;
+      }
+      if (!elements.length) {
+        const detail = offscreenDetail(window);
+        if (detail) throw notDelivered("window_not_found", detail);
+      }
+      // If every coordinate was parked off screen and the tree holds no readable content either,
+      // treat the read as unusable rather than handing an empty shell back as success.
+      const hasReadableContent = elements.some((e) =>
+        Boolean(
+          e.value?.trim() || (e.depth > 0 && (e.label?.trim() || e.valueDescription?.trim())),
+        ),
       );
-      if (!elements.length && state.degradedReason) throw degraded(state.degradedReason);
+      if (hadParkedFrame && !hasReadableContent && !elements.some((e) => e.frame))
+        throw notDelivered("window_not_found", offscreenDetail({ ...window, minimized: true }));
       const truncated = state.truncated === true || state.elementsComplete === false;
       const total = state.totalElementCount === undefined ? NaN : Number(state.totalElementCount);
       return {
@@ -398,59 +546,18 @@ export function createCuaComputerDriver(options: CuaDriverOptions) {
       if (mode === "foreground")
         throw new ComputerError("unsupported", "foreground_occlusion_check_unavailable");
       const c = await cua();
-      const at = await localPixel(window, step.at, signal);
-      const base = {
-        target: { kind: "window", ...target(window) },
-        x: at.x,
-        y: at.y,
-        delivery_mode: mode,
-      };
-      switch (step.kind) {
-        case "click":
-        case "doubleClick":
-        case "rightClick":
-          await c.click(
-            {
-              target: { pid: window.hostPid ?? window.pid, windowId: BigInt(window.id) },
-              position: at,
-              delivery: mode,
-              count: step.kind === "doubleClick" ? 2 : 1,
-              button: step.kind === "rightClick" ? "right" : "left",
-            },
-            signal,
-          );
-          break;
-        case "drag": {
-          if (!step.to) throw notDelivered("driver_error", "drag_needs_to");
-          const to = await localPixel(window, step.to, signal);
-          await c.tool(
-            "drag",
-            {
-              target: { kind: "window", ...target(window) },
-              from_x: at.x,
-              from_y: at.y,
-              to_x: to.x,
-              to_y: to.y,
-              delivery_mode: mode,
-            },
-            signal,
-          );
-          break;
-        }
-        case "scroll": {
-          const dy = step.dy ?? 0;
-          const dx = step.dx ?? 0;
-          const vertical = Math.abs(dy) >= Math.abs(dx);
-          const amount = Math.max(1, Math.min(50, Math.abs(vertical ? dy : dx) || 3));
-          const direction = vertical ? (dy < 0 ? "up" : "down") : dx < 0 ? "left" : "right";
-          await c.tool("scroll", { ...base, direction, amount }, signal);
-          break;
-        }
-        case "move":
-          // Cua's move_cursor drives its overlay cursor, not a hover; nothing useful to offer.
-          throw new ComputerError("unsupported", "move_unsupported");
+      try {
+        return await sendPointer(c, window, step, mode, signal);
+      } catch (error) {
+        // Cua 0.71 places coordinates against its own latest screenshot of the window and refuses
+        // when that snapshot has no picture (seen on Windows after a tree read of the window).
+        // The refusal comes before any input is sent, so one fresh capture and one retry are
+        // safe; a second refusal reaches the model as "take a new screenshot".
+        if (!(error instanceof ComputerError) || error.detail !== "screenshot_context_missing")
+          throw error;
+        await captureWindow(window, signal);
+        return await sendPointer(c, window, step, mode, signal);
       }
-      return mode;
     },
     async keys(window, step: KeysStep, signal) {
       const c = await cua();

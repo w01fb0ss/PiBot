@@ -10,6 +10,7 @@ import { BotsRepo } from "@pibot/storage";
 import { RoutinesRepo } from "../../store/index.ts";
 import { safeErrorDetails } from "../safe-error.ts";
 import { paidImageMatchesBot } from "../validation/validation.ts";
+import { describePreauthOperation } from "./summary.ts";
 
 async function annotateRoutineGroup(
   local: LocalService,
@@ -107,7 +108,8 @@ async function annotateRoutineGroup(
                 isolated,
               )
             : (unavailable ?? "workspace");
-        results.push({ ...record, ...(invalidReason ? { invalidReason } : {}) });
+        const summary = describePreauthOperation(record.operation, local.deps.redactor);
+        results.push({ ...record, summary, ...(invalidReason ? { invalidReason } : {}) });
       } catch (error) {
         // A cancelled RPC must not manufacture an invalidation result or keep scanning.
         outer.throwIfAborted();
@@ -124,7 +126,8 @@ async function annotateRoutineGroup(
             ...safeErrorDetails(error),
           }),
         );
-        results.push({ ...record, invalidReason: "validation" });
+        const summary = describePreauthOperation(record.operation, local.deps.redactor);
+        results.push({ ...record, summary, invalidReason: "validation" });
       }
     }
     return results;

@@ -51,6 +51,25 @@
 .card p.error {
   color: var(--danger);
 }
+.outputFolder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 4px 0;
+  color: var(--text2);
+  font-size: 13px;
+}
+.outputFolderButton {
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.outputFolderError {
+  color: var(--danger);
+  font-size: 12px;
+}
 .note {
   margin: 4px 0;
   color: var(--text2);
@@ -221,4 +240,87 @@
 .embedded .actions,
 .actions.choiceActions {
   justify-content: flex-start;
+}
+
+.decisionQueue,
+.decision {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.decision {
+  padding: 12px;
+  border: 1px solid var(--b1);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-soft);
+  overflow-wrap: anywhere;
+}
+
+.decision header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.decisionCategory,
+.evidenceStatus {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 99px;
+  color: var(--warn);
+  background: var(--warnBg);
+}
+
+.taskStepTitle {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text);
+}
+
+.taskStepTitle small {
+  flex: none;
+  font-weight: normal;
+  color: var(--text2);
+}
+
+.progress > [data-nonpassing] {
+  background: var(--dangerBg);
+}
+
+.stepEvidence > button {
+  color: var(--accent);
+  padding: 2px 0;
+  font: inherit;
+}
+
+.evidenceBox {
+  margin-top: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--b1);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.evidenceBox ul {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 6px 0;
+  list-style: none;
+}
+
+.evidenceStatus[data-state="pass"] {
+  color: var(--ok);
+  background: var(--okBg);
+}
+
+.evidenceStatus[data-state="fail"] {
+  color: var(--danger);
+  background: var(--dangerBg);
 }

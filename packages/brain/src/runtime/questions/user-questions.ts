@@ -83,7 +83,7 @@ export function registerUserQuestionRpc(
         };
         assertCurrent();
         const text = `${initial.pause.question.prompt}\n${answer}${option ? `\n${option.description}` : ""}`;
-        const display = { questionAnswerText: answer };
+        const display = { questionAnswerText: answer, questionMessageId: sourceId };
         const continuationSignal = AbortSignal.any([
           signal,
           local.shutdown.signal,

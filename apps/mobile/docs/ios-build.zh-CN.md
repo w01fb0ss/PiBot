@@ -30,7 +30,7 @@ EXPO_NO_TELEMETRY=1 npx expo prebuild --platform ios --clean
 |---|---|---|
 | `PIBOT_IOS_PUSH=1` | 关 | 加上推送权限，App 在后台也能收到通知。需要付费账号和 APNs 密钥。关闭时设备页会说明后台推送需要付费账号。 |
 | `PIBOT_IOS_SHARE_EXTENSION=1` | 关 | 加上分享扩展，系统分享面板里出现「Pi Bot」。需要 App Group，也就是付费账号。 |
-| `EXPO_PUBLIC_IOS_APP_GROUP` | `group.space.pibot.mobile` | App 和分享扩展共用的 App Group。 |
+| `EXPO_PUBLIC_IOS_APP_GROUP` | `group.space.pibot.app` | App 和分享扩展共用的 App Group。 |
 
 改了变量后要重新运行 `expo prebuild --clean`。
 
@@ -49,7 +49,7 @@ npx expo run:ios
 1. Xcode › Settings › Accounts 登录你的 Apple ID，会出现 **Personal Team**。
 2. 打开 `apps/mobile/ios/PiBot.xcworkspace`，选中 **PiBot** target › Signing & Capabilities：
    - 勾选 **Automatically manage signing**，Team 选 Personal Team；
-   - 如果提示 Bundle Identifier 已被占用，在本机工程里改成你自己的，例如 `space.pibot.mobile.yourname`
+   - 如果提示 Bundle Identifier 已被占用，在本机工程里改成你自己的，例如 `space.pibot.app.yourname`
      （不要改 `app.config.ts`）；
    - 如果看到 Push Notifications 或 App Groups，说明上面的开关开着，关掉后重新 prebuild。
 3. 用数据线把 iPhone 连到 Mac，并信任这台电脑。

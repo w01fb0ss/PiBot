@@ -9,6 +9,7 @@ import { type GroupTask, RpcError } from "@pibot/protocol-base";
 import type { HandoffRecord } from "@pibot/storage";
 import { assertPlanWorkplace, PlanWorkplaceSchema } from "./group-plan-workplace.ts";
 import type { GroupService } from "./group-service.ts";
+import { groupVerdictEvidence } from "./group-verdict-evidence.ts";
 import { workflowOf } from "./group-workflow-snapshot.ts";
 import { stepProvenance } from "./group-workflow-sources.ts";
 
@@ -37,10 +38,8 @@ export async function prepareHandoffCheck(
   if (plan) assertPlanWorkplace(service, plan.id);
   const snapshot = plan ? workflowOf(plan)?.workplace : undefined;
   const frozen = snapshot ? { ...group, ...PlanWorkplaceSchema.parse(snapshot) } : group;
-  const access = workspaceFiles(
-    service.deps.local,
-    (await groupWorkplace(service.deps.local, task.assigneeBotId, frozen, signal)).boundary,
-  );
+  const { boundary } = await groupWorkplace(service.deps.local, task.assigneeBotId, frozen, signal);
+  const access = workspaceFiles(service.deps.local, boundary);
   const expected = record.spec.deliveryLocation;
   if (
     (expected?.location || access.remote) &&
@@ -60,7 +59,27 @@ export async function prepareHandoffCheck(
     judged.spec.deliveryLocation?.workspaceRoot,
     access,
   );
-  return { record: judged, sources };
+  const { links, verifyVerdict, verifyScreenshot } = await groupVerdictEvidence(
+    service,
+    finished,
+    record,
+    signal,
+  );
+  return {
+    record: judged,
+    sources: { ...sources, verifyVerdict, verifyScreenshot },
+    links,
+    ...(plan && step
+      ? {
+          exportScope: {
+            boundary,
+            planId: plan.id,
+            stepId: step.stepId,
+            folder: workflowOf(plan).folder,
+          },
+        }
+      : {}),
+  };
 }
 
 /**

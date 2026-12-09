@@ -27,6 +27,8 @@ export { KeychainErrorCard } from "./widgets/KeychainErrorCard.tsx";
 export {
   isKeychainError,
   isKeychainErrorKey,
+  isKeychainTimeoutError,
+  isKeychainTimeoutKey,
   type KeychainPlatform,
   keychainPlatform,
   keychainShortKey,

@@ -7,6 +7,7 @@ import { createCompactionOperations } from "../src/runtime/runtime-parts/runtime
 import { sessionPaths } from "../src/runtime/runtime-parts/runtime-shared.ts";
 
 vi.mock("../src/runtime/runtime-parts/runtime-shared.ts", () => ({ sessionPaths: vi.fn() }));
+vi.mock("../src/runtime/pi-sdk.ts", () => ({ piSdkLoaded: () => true }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return { ...actual, stat: vi.fn(actual.stat) };

@@ -43,3 +43,16 @@ export function commandFailure(
     // A diagnostic sink must never replace the original failure or alter cleanup ownership.
   }
 }
+
+/** Process snapshots contain no command data; keep the diagnostic sink isolated from monitoring. */
+export function snapshotReporter(options: ExecOptions, runId: string) {
+  return (event: import("./windows-snapshot.ts").SnapshotDiagnostic) => {
+    options.onDiagnostic?.({
+      runId,
+      stage: "dispatch",
+      readonlyRoots: 0,
+      code: event.reason ? "command_failed" : "ok",
+      ...event,
+    });
+  };
+}

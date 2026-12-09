@@ -157,6 +157,7 @@ export async function runGroup(
   transaction(deps.db, () => {
     if (!failed.length && plan.quickStarts.length) {
       const starts = plan.quickStarts.map((text) => deps.redactor.redact(text));
+      new GroupsRepo(deps.db).setQuickStarts(groupId, starts, "template");
       new MessagesRepo(deps.db).create({
         conversationId: group.conversationId,
         botId: group.coordinatorBotId,

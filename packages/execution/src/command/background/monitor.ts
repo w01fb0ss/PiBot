@@ -73,14 +73,23 @@ export function createBackgroundMonitor(
       }
     }
     if (!running.length) return;
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)]);
+    let signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)]);
     let rows: ProcessRow[];
     try {
-      rows = await snapshot(deps.env(), platform);
+      rows = await snapshot(
+        deps.env(),
+        platform,
+        undefined,
+        deps.snapshotReporter?.(running[0]?.id ?? "background-monitor"),
+      );
     } catch {
       monitorFailed(running);
       return;
     }
+    // On Windows the snapshot may use most of a cold-start budget before listener inspection
+    // even starts. The listener check still has its own bounded deadline and fail-closed policy.
+    if (platform === "win32")
+      signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)]);
     const changed = new Set<Job>();
     for (const job of running) if (job.update(job.tree.update(rows))) changed.add(job);
     const live = running.filter((job) => job.members.length);

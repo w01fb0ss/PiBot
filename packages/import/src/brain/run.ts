@@ -10,6 +10,7 @@ import type {
   ImportPreview,
   ImportStatus,
 } from "@pibot/import-contract";
+import { importTargetProject } from "@pibot/import-contract";
 import { FILE_LIMIT, RpcError } from "@pibot/protocol-base";
 import { storedAttachmentPath, transaction } from "@pibot/storage";
 import type { ImportStore } from "../store/index.ts";
@@ -106,7 +107,7 @@ type RunOptions = {
   conversations: boolean;
   projects: ProjectPlan[];
   projectService: ProjectImport;
-  /** Confirmed memories by destination: "user" (关于你) or a Bot id. */
+  /** Confirmed memories by destination: "user" (关于你), a Bot id, or a project target. */
   memories: Map<string, ReviewedMemory[]>;
   persona?: { botId: string; selection: PersonaSelection };
   distillation?: DistillationPlan;
@@ -141,7 +142,9 @@ export function batchBots(opts: Pick<RunOptions, "botId" | "projects" | "memorie
     ...new Set([
       opts.botId,
       ...opts.projects.map(({ botId }) => botId),
-      ...[...opts.memories.keys()].filter((target) => target !== "user"),
+      ...[...opts.memories.keys()].filter(
+        (target) => target !== "user" && importTargetProject(target) === undefined,
+      ),
       ...(opts.persona ? [opts.persona.botId] : []),
     ]),
   ];
@@ -278,14 +281,25 @@ export async function runImport(opts: RunOptions) {
     lifetime.throwIfAborted();
     if (!available()) throw new ImportFailure("target");
     return store.complete(id, () => {
-      const memories: { scope: ImportMemoryScope; botId: string }[] = [];
+      const memories: { scope: ImportMemoryScope; botId: string; ownerId: string }[] = [];
       const add = (owner: string, scope: ImportMemoryScope, selected: ReviewedMemory[]) => {
         if (!selected.length) return;
         const changed = store.memories.add(id, owner, { scope, selected });
         if (changed) memories.push(changed);
       };
-      for (const [target, selected] of opts.memories)
-        add(target === "user" ? botId : target, target === "user" ? "user" : "bot", selected);
+      for (const [target, selected] of opts.memories) {
+        const key = importTargetProject(target);
+        if (key === undefined) {
+          add(target === "user" ? botId : target, target === "user" ? "user" : "bot", selected);
+          continue;
+        }
+        // The start plan only accepts projects of this batch that have a work folder.
+        const folder = folders.get(key);
+        if (!folder?.path) throw new ImportFailure("project");
+        if (!selected.length) continue;
+        const changed = store.addProjectMemories(id, folder.botId, folder.path, selected);
+        if (changed) memories.push(changed);
+      }
       if (derived) {
         let distilledMemories = 0;
         try {

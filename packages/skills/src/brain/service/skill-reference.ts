@@ -18,11 +18,21 @@ export async function readSkillReference(
     return JSON.stringify(
       service.promptEntries(botId).map(({ name, description }) => ({ name, description })),
     );
+  const notFound = () => {
+    const names = service
+      .promptEntries(botId)
+      .slice(0, 20)
+      .map(({ name }) => name);
+    const available = language === "zh" ? "可用技能名称" : "Available skill names";
+    return new RpcError(
+      RpcErrorCodes.invalidParams,
+      `skill_not_found: ${available}: ${JSON.stringify(names)}`,
+    );
+  };
   const rows = service.repo
     .enabledForPrompt(botId)
     .filter((row) => row.name === name || service.deps.redactor.redact(row.name) === name);
-  if (rows.length !== 1 || !rows[0])
-    throw new RpcError(RpcErrorCodes.invalidParams, "skill_not_found");
+  if (rows.length !== 1 || !rows[0]) throw notFound();
   const row = rows[0];
   const document = await service.document(row, signal);
   signal.throwIfAborted();
@@ -39,6 +49,6 @@ export async function readSkillReference(
           current.path === row.path,
       )
   )
-    throw new RpcError(RpcErrorCodes.invalidParams, "skill_not_found");
+    throw notFound();
   return skillReferenceText(service.deps.redactor.redact(document.body), language);
 }

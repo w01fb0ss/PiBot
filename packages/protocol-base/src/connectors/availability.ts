@@ -25,6 +25,8 @@ export const ConnectionAvailabilitySchema = z.strictObject({
   trustedName: z.strictObject({ zh: z.string().max(200), en: z.string().max(200) }).optional(),
   reason: ConnectionReasonSchema,
   confirmationMode: ConnectorConfirmationModeSchema.optional(),
+  /** True when the connection uses a plugin-managed sign-in flow in Connections details. */
+  signIn: z.literal(true).optional(),
 });
 export type ConnectionTarget = z.infer<typeof ConnectionTargetSchema>;
 export type ConnectionAvailability = z.infer<typeof ConnectionAvailabilitySchema>;

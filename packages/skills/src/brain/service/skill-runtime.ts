@@ -211,7 +211,7 @@ function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-function installFailure(output: string): string {
+export function installFailure(output: string): string {
   if (
     /no (?:compatible )?wheels?|no usable (?:wheels?|binary)|wheels? (?:are|is) not available|no binaries|disallow.*(?:source|sdist)|doesn't have a source distribution/i.test(
       output,
@@ -234,7 +234,7 @@ function installFailure(output: string): string {
 }
 
 export class SkillRuntimeService {
-  private readonly uv: SkillUv;
+  readonly uv: SkillUv;
   private readonly active = new Map<string, Active>();
   private readonly removing = new Set<string>();
   constructor(private readonly deps: SkillRuntimeDeps) {

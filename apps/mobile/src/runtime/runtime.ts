@@ -1,5 +1,7 @@
 import {
   ANDROID_PHONE_CAPABILITIES,
+  type GroupEvidenceExport,
+  type GroupEvidenceSource,
   type MethodParams,
   type MethodResults,
   Methods,
@@ -176,6 +178,7 @@ export class MobileRuntime {
   private session: MobileSession;
   private tail: Promise<unknown> = Promise.resolve();
   private flushing?: Promise<void>;
+  private readonly evidenceFlushing = new Set<string>();
   private flushAgain = false;
   private candidate?: PairResult;
   private foreground = true;
@@ -221,6 +224,7 @@ export class MobileRuntime {
         if (state.status === "online") {
           this.offlineSince = undefined;
           void this.flush();
+          if (this.state.selectedId) void this.flushEvidenceExports(this.state.selectedId);
           void this.checkAbout();
         } else if (state.status === "offline") this.offlineSince ??= Date.now();
         if (
@@ -789,6 +793,51 @@ export class MobileRuntime {
       signal: AbortSignal.any([sessionSignal, ...(signal ? [signal] : [])]),
       timeoutMs,
     }) as Promise<MethodResults[K]>;
+  }
+  supportsGroupEvidence() {
+    if (this.state.status !== "online") return false;
+    return this.session.current().connection.supportsGroupEvidence?.() === true;
+  }
+  /** An older computer keeps routine proposals on its own screen; the phone says so instead. */
+  supportsRoutineProposals() {
+    if (this.state.status !== "online") return false;
+    return this.session.current().connection.supportsRoutineProposals?.() === true;
+  }
+  async reportGroupEvidenceExport(
+    computerId: string,
+    source: GroupEvidenceSource,
+    outcome: GroupEvidenceExport["outcome"],
+  ) {
+    await this.storage.enqueueEvidenceExport(computerId, {
+      ...source,
+      outcome,
+      exportId: crypto.randomUUID(),
+    });
+    void this.flushEvidenceExports(computerId);
+  }
+  private async flushEvidenceExports(computerId: string) {
+    if (this.evidenceFlushing.has(computerId)) return;
+    this.evidenceFlushing.add(computerId);
+    try {
+      for (;;) {
+        if (this.state.selectedId !== computerId || !this.supportsGroupEvidence()) return;
+        const [action] = await this.storage.evidenceExports(computerId);
+        if (!action || this.state.selectedId !== computerId || !this.supportsGroupEvidence())
+          return;
+        try {
+          await this.call("remote.groupEvidence.export", action);
+        } catch (error) {
+          // A plan which was deleted while offline is a terminal refusal. Transient errors
+          // leave the report queued for the same computer's next authenticated connection.
+          if (!(error instanceof RpcError) || error.code !== RpcErrorCodes.invalidParams) return;
+        }
+        await this.storage.acknowledgeEvidenceExport(computerId, action.exportId);
+      }
+    } catch {
+      // Leave unread or unacknowledged reports in the local store for the next reconnect.
+    } finally {
+      this.evidenceFlushing.delete(computerId);
+    }
   }
   /**
    * `files`: shared or attached files already copied into the share store.

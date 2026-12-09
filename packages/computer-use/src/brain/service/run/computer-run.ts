@@ -6,10 +6,12 @@ import type {
   ComputerDelivery,
   ComputerFailure,
   ComputerStepAction,
+  ComputerStepReason,
   HostComputerMethods,
   ImageContent,
   Result,
 } from "@pibot/computer-use-contract/full";
+import { sameAppId, windowVisibilityReason } from "@pibot/computer-use-contract/full";
 import type { ComputerExecutionRun } from "../../context.ts";
 import { STOPPED_BY_USER } from "../grants/computer-grants.ts";
 import { handoffCall } from "../handoff/computer-handoff-run.ts";
@@ -33,6 +35,47 @@ const SCREENSHOT_BYTES = 1024 * 1024;
 const DISPLAY_APP_ID = "pibot.display";
 // Recent screenshots per run, for attaching to the pointer steps that click on them.
 const SHOTS_KEPT = 3;
+
+/** The plain cause a failed step row shows; raw driver details never reach Records. */
+function failureReason(failure: ComputerFailure): ComputerStepReason | undefined {
+  if (
+    failure.detail === "window_minimized_stale_screenshot" ||
+    failure.detail === "window_screenshot_empty"
+  )
+    return "screenshot_stale";
+  const visibility = windowVisibilityReason(failure.detail);
+  if (visibility) return visibility;
+  if (failure.detail?.startsWith("window_covered_by_other_windows")) return "window_covered";
+  if (failure.detail === "window_not_capturable") return "window_not_capturable";
+  if (failure.detail?.startsWith("app_launching")) return "app_still_starting";
+  // No input was sent because the target field could not be cleared as "not a password field".
+  if (
+    failure.detail?.startsWith("focus_check_unavailable") ||
+    failure.detail?.startsWith("password_check_unavailable")
+  )
+    return "input_unverified";
+  if (failure.detail?.startsWith("focus_check_occluded")) return "window_covered";
+  if (failure.detail === "foreground_retry_unavailable") return "still_failing_in_front";
+  if (failure.detail?.startsWith("target_app_not_frontmost")) return "not_frontmost";
+  switch (failure.code) {
+    case "app_not_running":
+      return "app_not_running";
+    case "window_not_found":
+      return "window_not_found";
+    case "stale_screenshot":
+      return "screenshot_expired";
+    case "stale_element":
+      return "ui_changed";
+    case "timeout":
+      return "timed_out";
+    case "driver_error":
+      return "driver_error";
+    default:
+      // Grants, blocklist, permissions and refusals already read as "denied" or carry their own
+      // card; a generic cause would only repeat them.
+      return undefined;
+  }
+}
 
 /**
  * Executes an operating-the-computer tool through `host.computer.*` with the run's
@@ -106,8 +149,14 @@ async function executeWith(
   const zh = context.language === "zh";
   context.computerElements ??= new Map();
   const elements = context.computerElements;
-  const appOf = (id: string | undefined): ComputerApp =>
-    id ? { id, name: id } : { id: DISPLAY_APP_ID, name: zh ? "屏幕" : "Screen" };
+  const appOf = (id: string | undefined): ComputerApp => {
+    if (!id) return { id: DISPLAY_APP_ID, name: zh ? "屏幕" : "Screen" };
+    // Use the display name the user saw on the grant card rather than a raw package/bundle ID.
+    const held = local.computerGrants
+      .grantedApps(context.runId)
+      .find((item) => sameAppId(item.id, id) || item.name.toLowerCase() === id.toLowerCase());
+    return held ?? { id, name: id };
+  };
   const step = (
     app: ComputerApp,
     method: "ui" | "coordinates" | "keys",
@@ -116,6 +165,7 @@ async function executeWith(
     stage: "background" | "foreground" = "background",
     image?: ImageContent,
     action?: ComputerStepAction,
+    reason?: ComputerStepReason,
   ) =>
     record({
       toolCallId: prepared.call.id,
@@ -126,6 +176,7 @@ async function executeWith(
       result,
       ...(image ? { image } : {}),
       ...(action ? { action } : {}),
+      ...(reason ? { reason } : {}),
     });
   const refused = async (
     failure: ComputerFailure,
@@ -133,6 +184,7 @@ async function executeWith(
     method: "ui" | "coordinates" | "keys",
     target: string,
     action?: ComputerStepAction,
+    stage: "background" | "foreground" = "background",
   ): Promise<LocalToolResult> => {
     await step(
       app,
@@ -143,12 +195,17 @@ async function executeWith(
       )
         ? "denied"
         : "error",
-      "background",
+      stage,
       undefined,
       action,
+      failureReason(failure),
     );
+    const notFrontmostText =
+      failure.detail?.startsWith("target_app_not_frontmost") && app.name
+        ? `${app.name}没能切到最前面，这一步没有发出去（不是用户打断，操作授权仍有效）。可以再试一次，或请用户把${app.name}点到最前面后再继续 / ${app.name} could not be brought to the front, so this step was not sent (not interrupted by the user; your computer grant is still active). Try again or ask the user to bring ${app.name} to the front (${failure.code}: ${failure.detail})`
+        : undefined;
     return {
-      text: `${failureText(failure)}${
+      text: `${notFrontmostText ?? failureText(failure)}${
         failure.completed !== undefined
           ? `\n${zh ? "已完成" : "Completed"}: ${failure.completed}; ${zh ? "不要重放整批；核对后只提交尚未执行的动作" : "Do not replay the batch; verify before submitting only the remaining actions"}`
           : ""
@@ -160,15 +217,17 @@ async function executeWith(
   const deliver = async <
     K extends "host.computer.pointer" | "host.computer.keys" | "host.computer.uiAction",
   >(
-    send: (delivery: ComputerDelivery) => Promise<Outcome<K>>,
+    send: (delivery: ComputerDelivery, windowOverride?: string) => Promise<Outcome<K>>,
     app: ComputerApp,
     method: "ui" | "coordinates" | "keys",
     target: string,
     description = target,
     image?: ImageContent,
     done?: (delivery: "background" | "foreground") => string,
+    activate?: { window?: string; screenshotId?: string },
   ): Promise<LocalToolResult> => {
     let result = await send("auto");
+    let attemptedForeground = false;
     if (!result.ok && result.code === "needs_foreground") {
       if (context.runWorkplace?.boundary.location?.target.startsWith("runner:")) {
         await step(app, method, target, "error", "background", image);
@@ -182,16 +241,47 @@ async function executeWith(
         { app: app.id, description },
         signal,
       );
-      if (answer === "skip") {
+      if (answer === "skip" || answer === "timeout") {
         await step(app, method, target, "skipped", "foreground", image);
         return {
-          text: "用户跳过了这个前台步骤，请换个办法或告诉用户需要手动做什么 / The user skipped this foreground step; try another way or tell the user what to do by hand",
+          text:
+            answer === "timeout"
+              ? "前台确认超时，这一步没有执行（不是用户打断，操作授权仍有效）。请告诉用户这一步需要前台确认，或换个办法 / Foreground confirmation timed out; this step was not run (not interrupted by the user; your computer grant is still active). Let the user know this step needed foreground confirmation, or try another way"
+              : "用户跳过了这个前台步骤，请换个办法或告诉用户需要手动做什么 / The user skipped this foreground step; try another way or tell the user what to do by hand",
           isError: true,
         };
       }
-      result = await send("foreground");
+      attemptedForeground = true;
+      // After clicking Allow in Pi Bot, Pi Bot holds the foreground; explicitly bring the target
+      // window to the front before sending foreground input so assertFrontmost succeeds.
+      const brought = await host.call(
+        "host.computer.bringToFront",
+        {
+          token,
+          app: app.id,
+          reason: "foreground_step",
+          ...(activate?.window ? { window: activate.window } : {}),
+          ...(activate?.screenshotId ? { screenshotId: activate.screenshotId } : {}),
+        },
+        signal,
+      );
+      if (!brought.ok && brought.code !== "unsupported") {
+        // Release the foreground lock acquired above unless shutdown/drain is unconfirmed.
+        if (!signal.aborted && !/drain_unconfirmed|client_retired/.test(brought.detail ?? ""))
+          local.computerGrants.runs.lock.release(context.runId);
+        return refused(brought, app, method, target, undefined, "foreground");
+      }
+      result = await send("foreground", brought.ok ? brought.window : undefined);
     }
-    if (!result.ok) return refused(result, app, method, target);
+    if (!result.ok)
+      return refused(
+        result,
+        app,
+        method,
+        target,
+        undefined,
+        attemptedForeground ? "foreground" : "background",
+      );
     const delivery = result.delivery ?? "background";
     await step(app, method, target, "done", delivery, image);
     if (done) return { text: done(delivery) };
@@ -251,7 +341,11 @@ async function executeWith(
       },
       signal,
     );
-    if (!result.ok) return { text: failureText(result), isError: true };
+    if (!result.ok) {
+      if (windowVisibilityReason(result.detail))
+        return refused(result, appOf(app), "ui", window ?? "window");
+      return { text: failureText(result), isError: true };
+    }
     // Step descriptions name elements by role and name, never by values or typed text.
     elements.clear();
     for (const e of result.elements) elements.set(e.id, `${e.role}${e.name ? ` ${e.name}` : ""}`);
@@ -282,13 +376,13 @@ async function executeWith(
     if (action === "menu" || elementId === undefined) {
       const menu = (path ?? []).join(" › ");
       return deliver<"host.computer.uiAction">(
-        (delivery) =>
+        (delivery, activeWindow) =>
           host.call(
             "host.computer.uiAction",
             {
               token,
               app,
-              ...(window ? { window } : {}),
+              ...((activeWindow ?? window) ? { window: activeWindow ?? window } : {}),
               action: "menu",
               path: path ?? [],
               delivery,
@@ -304,6 +398,7 @@ async function executeWith(
           zh
             ? `已${delivery === "background" ? "在后台" : "在前台"}按下菜单项，请用 ui_tree 核对效果`
             : `Pressed the menu item (${delivery}); check the effect with ui_tree`,
+        { ...(window ? { window } : {}) },
       );
     }
     const target = `${action} ${(elements.get(elementId) ?? "element").slice(0, 200)}`;
@@ -353,10 +448,16 @@ async function executeWith(
     const target = `${Math.round(rest.x)},${Math.round(rest.y)}`;
     const description = `${rest.kind} ${target}${rest.to ? ` → ${Math.round(rest.to.x)},${Math.round(rest.to.y)}` : ""}`;
     return deliver<"host.computer.pointer">(
-      (delivery) =>
+      (delivery, activeWindow) =>
         host.call(
           "host.computer.pointer",
-          { token, app, ...(window ? { window } : {}), ...rest, delivery },
+          {
+            token,
+            app,
+            ...((activeWindow ?? window) ? { window: activeWindow ?? window } : {}),
+            ...rest,
+            delivery,
+          },
           signal,
         ),
       appOf(app),
@@ -364,6 +465,8 @@ async function executeWith(
       target,
       description,
       context.computerShots?.get(rest.screenshotId),
+      undefined,
+      { ...(window ? { window } : {}), screenshotId: rest.screenshotId },
     );
   }
   if (input.tool === "keys") {
@@ -374,14 +477,14 @@ async function executeWith(
       : `${zh ? `输入 ${text?.length ?? 0} 个字符` : `type ${text?.length ?? 0} characters`}${where}`;
     let echoed: string | undefined;
     const sent = await deliver<"host.computer.keys">(
-      (delivery) =>
+      (delivery, activeWindow) =>
         host
           .call(
             "host.computer.keys",
             {
               token,
               app,
-              ...(window ? { window } : {}),
+              ...((activeWindow ?? window) ? { window: activeWindow ?? window } : {}),
               ...(elementId ? { elementId } : {}),
               ...(text !== undefined ? { text } : {}),
               ...(combo ? { combo } : {}),
@@ -396,6 +499,10 @@ async function executeWith(
       appOf(app),
       "keys",
       target,
+      target,
+      undefined,
+      undefined,
+      { ...(window ? { window } : {}) },
     );
     return {
       ...sent,
@@ -418,9 +525,7 @@ async function executeWith(
         };
   const app = appOf(input.args.app);
   const subject =
-    input.tool === "open_app"
-      ? input.args.app
-      : (target as { path: string }).path.split(/[\\/]/).pop();
+    input.tool === "open_app" ? app.name : (target as { path: string }).path.split(/[\\/]/).pop();
   const description = `${zh ? "打开" : "open"} ${subject}`;
   // Also stored as data, so Records words it in the UI language rather than the run's.
   const action: ComputerStepAction = {

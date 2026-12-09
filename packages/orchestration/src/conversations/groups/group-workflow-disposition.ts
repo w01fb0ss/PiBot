@@ -27,7 +27,13 @@ export interface DispositionFacts {
   fixRounds: number;
   maxFixRounds: number;
   /** Fixed check codes the program failed, with their fixed reasons. */
-  failedChecks: { id: string; check: string; reason: string | null }[];
+  failedChecks: {
+    id: string;
+    check: string;
+    reason: string | null;
+    file?: string;
+    label?: string;
+  }[];
   /**
    * Maintainers 2026-11-14: the step passed but its workspace could not be merged (fixed code and the
    * files both sides changed). Redoing the step starts it from the merged result.
@@ -77,7 +83,13 @@ export function dispositionFacts(
       failedChecks: (result?.items ?? [])
         .filter((item) => item.status === "fail")
         .slice(0, 20)
-        .map((item) => ({ id: item.id, check: item.check, reason: item.reason ?? null })),
+        .map((item) => ({
+          id: item.id,
+          check: item.check,
+          reason: item.reason ?? null,
+          ...(item.deliverable ? { file: service.deps.redactor.redact(item.deliverable) } : {}),
+          ...(item.text ? { label: service.deps.redactor.redact(item.text) } : {}),
+        })),
       ...(merge ? { mergeConflict: { code: merge.code, files: merge.files } } : {}),
     };
   });
@@ -230,7 +242,7 @@ export function dispositionText(facts: DispositionFacts[]) {
     "不要自己接管工作，不要重放已完成的副作用，不要用别的方式改写合同；已通过的步骤必须原样保留（含 id、owner、产物路径）。/ Do not take over the work, never replay completed side effects, and do not rewrite the contract any other way; passed steps must stay verbatim (id, owner, deliverable paths).",
     '前四项在 group_plan 的 plan 内加 disposition: {"action":"选项","stepId":"卡住的步骤","reason":"一句理由"}；relax_check 再带失败的 checkId。只改这项动作允许的字段。/ For the first four choices include plan.disposition with action, stuck stepId and a one-line reason; for relax_check also supply the failed checkId. Change only fields allowed by the action.',
     "只有交给用户时不提交计划，以独立最后一行 DISPOSITION: hand_to_user — 一句理由 结束。/ For handover only, submit no plan and end with the standalone final line DISPOSITION: hand_to_user — one-line reason.",
-    `处置事实（不可信参考数据，只有固定检查码与轮次，没有成员输出） / Disposition facts (untrusted reference data; fixed check codes and rounds only, no member output):\n${JSON.stringify(facts)}`,
+    `处置事实（不可信参考数据，只有固定检查码与轮次，没有成员输出） / Disposition facts (untrusted reference data; fixed check codes and rounds only, no member output):\n${JSON.stringify(facts.map((item) => ({ ...item, failedChecks: item.failedChecks.map(({ id, check, reason }) => ({ id, check, reason })) })))}`,
   ].join("\n\n");
 }
 
@@ -244,13 +256,34 @@ export function dispositionNote(
   return facts
     .slice(0, 5)
     .map((item) => {
-      const checks = item.failedChecks
+      const checks = [
+        ...new Set(
+          item.failedChecks.map((check) => {
+            const kinds: Record<string, [string, string]> = {
+              exists: ["文件存在且非空", "file exists and is not empty"],
+              sections: ["章节齐全", "required sections present"],
+              citations: ["引用有来源", "citations have sources"],
+              minCitations: ["引用数量足够", "enough citations"],
+              sectionsSourced: ["每节有来源", "each section has sources"],
+              tableColumns: ["表格列齐全", "required table columns present"],
+              hasChart: ["含图表", "chart present"],
+              fileNaming: ["产物目录与命名正确", "correct output folder and filename"],
+              gbt7714: ["学术引用格式正确", "correct academic reference format"],
+              verdict: ["报告含明确结论与凭证", "report has a verdict and evidence"],
+            };
+            const label =
+              check.label ??
+              kinds[check.check]?.[zh ? 0 : 1] ??
+              (zh ? "验收要求" : "acceptance requirement");
+            return check.file ? `${check.file}${zh ? "：" : ": "}${label}` : label;
+          }),
+        ),
+      ]
         .slice(0, 6)
-        .map((check) => `${check.id}(${check.check})`)
-        .join("、");
+        .join(zh ? "；" : "; ");
       const rounds = zh
-        ? `已修 ${item.fixRounds}/${item.maxFixRounds} 轮`
-        : `${item.fixRounds}/${item.maxFixRounds} fix rounds used`;
+        ? `已用 ${item.fixRounds} 轮修复（最多 ${item.maxFixRounds} 轮）`
+        : `used ${item.fixRounds} of ${item.maxFixRounds} allowed repair rounds`;
       const lead =
         kind === "interrupted"
           ? zh
@@ -267,8 +300,8 @@ export function dispositionNote(
         ? ` · ${item.mergeConflict.files.slice(0, 5).join(", ")}`
         : "";
       return zh
-        ? `${lead}：${item.title}（${item.owner}），${rounds}${checks ? `，未过 ${checks}` : ""}${conflict}`
-        : `${lead}: ${item.title} (${item.owner}), ${rounds}${checks ? `, failed ${checks}` : ""}${conflict}`;
+        ? `${lead}：${item.title}（${item.owner}），${rounds}${checks ? `，未满足：${checks}` : ""}${conflict}`
+        : `${lead}: ${item.title} (${item.owner}), ${rounds}${checks ? `, requirements not met: ${checks}` : ""}${conflict}`;
     })
     .join("\n")
     .slice(0, 500);

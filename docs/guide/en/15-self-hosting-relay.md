@@ -60,13 +60,13 @@ Your relay address is now `wss://relay.example.com`.
 
 ## Check that it works
 
-Open `https://relay.example.com/room/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA` (a room id has 43 characters) in a browser. A 400 or 426 response (bad parameters / not a WebSocket upgrade) means the Worker runs on your domain. The real connection is confirmed by the client setup below: afterwards Settings › Devices should show "Connected".
+Open `https://relay.example.com/room/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA` (a room id has 43 characters) in a browser. A 400 or 426 response (bad parameters / not a WebSocket upgrade) means the Worker runs on your domain. The real connection is confirmed by the client setup below: afterwards Settings › Remote access should show "Connected".
 
 ## Point Pi Bot at your relay
 
 The computer, the phone and every runner must use the **same** relay.
 
-1. **Computer**: Settings › Devices › Advanced, choose **Self-hosted relay** and enter `wss://relay.example.com` under **Relay address (wss://)**. It must be `wss://`, without a user name, password, query or fragment.
+1. **Computer**: Settings › Remote access › Advanced, choose **Self-hosted relay** and enter `wss://relay.example.com` under **Relay address (wss://)**. It must be `wss://`, without a user name, password, query or fragment.
 2. **Phone**: the computer hands the relay address to the phone when pairing by QR code. After changing the relay, pair the phone again: on the computer use Add device › Phone (scan), then scan with the phone.
 3. **Runners**: copy the code from Add runner on the computer and paste it on the runner. It includes the custom relay, saved after pairing. Pair again after changing the relay.
 

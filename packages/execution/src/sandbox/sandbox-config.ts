@@ -189,6 +189,7 @@ export function createSandboxConfig(options: ExecOptions) {
       ],
       options.env,
       context,
+      bot ? options.systemHome : undefined,
     );
     // Selected projects remain readable in OS temp even when a query receives no write roots.
     const temporary = await commandTempBoundary(

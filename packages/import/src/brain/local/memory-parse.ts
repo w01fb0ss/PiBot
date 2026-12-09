@@ -1,12 +1,16 @@
 // Parses Codex and Claude Code markdown memory stores into reviewable memory supplements.
 import { readdir, readFile } from "node:fs/promises";
+import type { MemorySourceLabel } from "@pibot/protocol-base";
+import type { ProjectRef } from "../adapter.ts";
 import type { Supplement } from "../exports/supplement.ts";
 import { authorizeRootedFile, type HostPaths } from "../source.ts";
 import { configRootFor, pathApi, supportsLocalSources } from "./locations.ts";
 
 const MAX_MEMORY_FILE_BYTES = 256 * 1024;
-const MAX_MEMORY_FILES = 64;
-const MAX_MEMORY_ITEMS = 200;
+// A Claude Code notebook of a few hundred files must come in whole; the reference layer has room.
+const MAX_MEMORY_FILES = 500;
+const MAX_MEMORY_ITEMS = 500;
+const MAX_MEMORY_CHARS = 8000;
 
 const CODEX_TOP_FILES = ["MEMORY.md", "memory_summary.md", "raw_memories.md"] as const;
 
@@ -36,17 +40,61 @@ export function parseFrontmatter(raw: string): Frontmatter {
   };
 }
 
+const LABELS = new Set<string>(["user", "feedback", "project", "reference"]);
+
+type ParsedMemory = {
+  text: string;
+  memoryKind: "preference" | "method";
+  memoryLabel?: MemorySourceLabel;
+};
+
+/**
+ * A labelled Claude Code memory file is one memory: its lines (a rule, its why, how to apply it)
+ * only make sense together. Index link lines and code fences are structure, not content.
+ */
+function wholeMemory(
+  body: string,
+  label: MemorySourceLabel,
+  name?: string,
+  description?: string,
+): ParsedMemory | undefined {
+  const lines: string[] = [];
+  let inCode = false;
+  for (const rawLine of body.split(/\r?\n/u)) {
+    const line = rawLine.trimEnd();
+    if (line.trim().startsWith("```")) {
+      inCode = !inCode;
+      continue;
+    }
+    if (!inCode && !line.trim()) continue;
+    lines.push(line.replace(/^#{1,6}\s+/u, ""));
+  }
+  const text = (lines.join("\n").trim() || [name, description].filter(Boolean).join(": ")).trim();
+  if (text.length < 3) return undefined;
+  const chars = Array.from(text);
+  return {
+    text:
+      chars.length > MAX_MEMORY_CHARS ? `${chars.slice(0, MAX_MEMORY_CHARS - 1).join("")}…` : text,
+    memoryKind: label === "user" ? "preference" : "method",
+    memoryLabel: label,
+  };
+}
+
 /** Splits one markdown memory file into individual reviewable memory candidates. */
 export function parseMemoryMarkdown(
   raw: string,
   defaultKind: "preference" | "method",
-): Array<{ text: string; memoryKind: "preference" | "method" }> {
+): ParsedMemory[] {
   const { type, name, description, body } = parseFrontmatter(raw);
+  if (type && LABELS.has(type)) {
+    const whole = wholeMemory(body, type as MemorySourceLabel, name, description);
+    return whole ? [whole] : [];
+  }
   let baseKind: "preference" | "method" = defaultKind;
   if (type === "user") baseKind = "preference";
   else if (type === "feedback" || type === "project" || type === "reference") baseKind = "method";
 
-  const results: Array<{ text: string; memoryKind: "preference" | "method" }> = [];
+  const results: ParsedMemory[] = [];
   let sectionKind: "preference" | "method" = baseKind;
   let inCodeBlock = false;
   for (const rawLine of body.split(/\r?\n/u)) {
@@ -94,7 +142,7 @@ async function readBoundedMarkdown(
   allowedRoots: readonly string[],
   filePath: string,
   signal: AbortSignal,
-): Promise<string | undefined> {
+): Promise<{ text: string; changedAt: number } | undefined> {
   try {
     const { selected, resolved } = await authorizeRootedFile(
       deps,
@@ -106,7 +154,7 @@ async function readBoundedMarkdown(
     if (selected.size === 0n || selected.size > BigInt(MAX_MEMORY_FILE_BYTES)) return undefined;
     const text = await readFile(resolved, { encoding: "utf8", signal });
     if (!text.trim() || text.includes("\0")) return undefined;
-    return text;
+    return { text, changedAt: Number(selected.mtimeMs) };
   } catch {
     // Missing, protected, or unreadable individual memory file is skipped; remaining files still load.
     return undefined;
@@ -191,10 +239,15 @@ export async function hasLocalMemory(
   return files.length > 0;
 }
 
+/**
+ * `projects` names the batch's Claude Code projects by their folder under `projects/`: a memory
+ * kept in that folder belongs to that project, so it can go to the project's memory.
+ */
 export async function readLocalMemories(
   deps: HostPaths,
   source: "codex" | "claude-code",
   signal: AbortSignal,
+  projects?: ReadonlyMap<string, ProjectRef>,
 ): Promise<Supplement[]> {
   if (!supportsLocalSources(deps.platform)) return [];
   const api = pathApi(deps.platform);
@@ -209,15 +262,26 @@ export async function readLocalMemories(
   for (const filePath of files) {
     signal.throwIfAborted();
     if (supplements.length >= MAX_MEMORY_ITEMS) break;
-    const text = await readBoundedMarkdown(deps, source, allowedRoots, filePath, signal);
-    if (!text) continue;
+    const file = await readBoundedMarkdown(deps, source, allowedRoots, filePath, signal);
+    if (!file) continue;
     const isRollout =
       source === "codex" &&
       api.basename(api.dirname(filePath)).toLowerCase() === "rollout_summaries";
     const defaultKind = source === "codex" && !isRollout ? "preference" : "method";
-    for (const item of parseMemoryMarkdown(text, defaultKind)) {
+    const project =
+      source === "claude-code"
+        ? projects?.get(api.basename(api.dirname(api.dirname(filePath))))
+        : undefined;
+    for (const item of parseMemoryMarkdown(file.text, defaultKind)) {
       if (supplements.length >= MAX_MEMORY_ITEMS) break;
-      supplements.push({ kind: "memories", text: item.text, memoryKind: item.memoryKind });
+      supplements.push({
+        kind: "memories",
+        text: item.text,
+        memoryKind: item.memoryKind,
+        ...(item.memoryLabel ? { memoryLabel: item.memoryLabel } : {}),
+        changedAt: file.changedAt,
+        ...(project ? { project } : {}),
+      });
     }
   }
   return supplements;

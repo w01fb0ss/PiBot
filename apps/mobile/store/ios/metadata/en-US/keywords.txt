@@ -1,0 +1,1 @@
+AI,agent,assistant,approve,remote,desktop,companion,chatbot,LLM,local,automation,tasks,privacy

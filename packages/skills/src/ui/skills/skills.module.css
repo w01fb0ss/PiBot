@@ -107,6 +107,11 @@
   font-size: 12px;
   color: var(--text2);
 }
+.cliCommand {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  user-select: text;
+}
 .error {
   margin: 0;
   font-size: 12.5px;

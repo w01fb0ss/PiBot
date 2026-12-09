@@ -22,6 +22,8 @@ export type {
 } from "./command/background.ts";
 export { createExec } from "./command/command.ts";
 export { commandHomePath, commandLogRoot } from "./command/command-home.ts";
+export { hasCommandOnPath } from "./command/command-lookup.ts";
+
 export { commandPaths, discoverCommandPaths } from "./command/command-paths.ts";
 export type { DenialSignal } from "./command/output-notices.ts";
 export {
@@ -45,6 +47,13 @@ export {
   skillPythonWriteRoots,
 } from "./command/skill-python.ts";
 export {
+  skillToolBinDirectory,
+  skillToolDirectory,
+  skillToolDomains,
+  skillToolPaths,
+  skillToolWriteRoots,
+} from "./command/skill-tools.ts";
+export {
   type ConnectorServerDiagnosis,
   ConnectorStartError,
 } from "./connectors/connector-diagnosis.ts";
@@ -57,6 +66,7 @@ export {
   startUnisolatedConnectorServer,
   type UnisolatedServerOptions,
 } from "./connectors/connector-unisolated.ts";
+export type { AgentCommandOutcome } from "./connectors/stdio-host.ts";
 export * from "./core/file-identity.ts";
 export {
   canonicalExistingPathSync,
@@ -207,6 +217,8 @@ export {
   connectorNetworkSite,
 } from "./sandbox/connector-network.ts";
 export { type IsolationRemedy, linuxIsolationRemedy } from "./sandbox/isolation-remedy.ts";
+export { PROCESS_LIST_RULE } from "./sandbox/process-inspection.ts";
+export { isSharedTempItem } from "./sandbox/sandbox-block.ts";
 export { sensitiveReadBoundary } from "./sandbox/sensitive-paths.ts";
 export { rememberableSystemService } from "./sandbox/system-services.ts";
 export { directoryIdentity } from "./sandbox/workspace.ts";

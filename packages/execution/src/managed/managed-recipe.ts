@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import { snapshotReporter } from "../command/command-diagnostics.ts";
 import { commandEnvironment } from "../command/environment.ts";
 import { executeHostedCommand } from "../command/foreground-host.ts";
 import { executeProcess } from "../command/process.ts";
@@ -115,6 +116,7 @@ export async function runManagedRecipe(options: ExecOptions, input: ManagedRecip
               cwd: input.cwd,
               env,
               platform: options.platform,
+              onSnapshotDiagnostic: snapshotReporter(options, id),
               signal,
               log,
               redactor: options.redactor,
@@ -133,6 +135,7 @@ export async function runManagedRecipe(options: ExecOptions, input: ManagedRecip
               cwd: input.cwd,
               env,
               platform: options.platform,
+              onSnapshotDiagnostic: snapshotReporter(options, id),
               signal,
               log,
               redactor: options.redactor,

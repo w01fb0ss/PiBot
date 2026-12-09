@@ -22,6 +22,13 @@ const suggestions = [
   "suggestion.learn",
   "suggestion.brainstorm",
 ] as const;
+// An image Bot only draws, so chat suggestions like "draft an email" would fail on it.
+const imageSuggestions = [
+  "suggestion.image.poster",
+  "suggestion.image.illustration",
+  "suggestion.image.product",
+  "suggestion.image.avatar",
+] as const;
 type HistoryMessage = ChatScreenModel["state"]["messages"][number];
 type TurnPosition = NonNullable<ComponentProps<typeof ChatMessage>["turn"]>;
 /**
@@ -186,7 +193,13 @@ export function renderChatHistory(screen: ChatScreenModel) {
                   <h1>{t("chat.hello", { name })}</h1>
                   <p>{t("chat.empty")}</p>
                   <StarterCards
-                    items={starters.length ? starters : suggestions.map((key) => t(key))}
+                    items={
+                      starters.length
+                        ? starters
+                        : (state.bot?.category === "image" ? imageSuggestions : suggestions).map(
+                            (key) => t(key),
+                          )
+                    }
                     disabled={busy}
                     onPick={(text) => {
                       editText(text);

@@ -4,7 +4,12 @@ import type {
   UserMessageDisplay,
 } from "@pibot/brain/orchestration-kit";
 import { abortable, restoreWorkflow, userMessageUsage } from "@pibot/brain/orchestration-kit";
-import { RpcError, type Run, UserQuestionPauseSchema } from "@pibot/protocol-base";
+import {
+  GroupDecisionCategorySchema,
+  RpcError,
+  type Run,
+  UserQuestionPauseSchema,
+} from "@pibot/protocol-base";
 import { MessagesRepo, RunRecoveryRepo, transaction } from "@pibot/storage";
 import { assertPlanWorkplace } from "./group-plan-workplace.ts";
 import type { GroupService } from "./group-service.ts";
@@ -12,14 +17,32 @@ import { stepExecution } from "./group-workflow-execution.ts";
 import { progressOf } from "./group-workflow-progress.ts";
 import { workflowOf } from "./group-workflow-snapshot.ts";
 
-/** A done model turn can still be waiting for input, not for handoff verification. */
+/** A done model turn can still be waiting for input, before handoff verification. */
+function stepQuestion(service: GroupService, run: Run | undefined) {
+  if (run?.status !== "done") return;
+  const message = new MessagesRepo(service.deps.db).get(run.messageId);
+  const usage = message?.usage;
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return;
+  const pause = UserQuestionPauseSchema.safeParse(usage.executionPause);
+  if (message && pause.success && !pause.data.answer && !pause.data.sourceMessageId)
+    return {
+      id: run.messageId,
+      pause: pause.data,
+      createdAt: message.createdAt,
+      category: GroupDecisionCategorySchema.safeParse(usage.groupDecision).data,
+    };
+}
 export function pendingStepQuestion(service: GroupService, run: Run | undefined) {
-  if (run?.status !== "done") return false;
-  const usage = new MessagesRepo(service.deps.db).get(run.messageId)?.usage;
-  const pause = UserQuestionPauseSchema.safeParse(
-    usage && typeof usage === "object" && !Array.isArray(usage) ? usage.executionPause : undefined,
-  );
-  return pause.success && !pause.data.answer && !pause.data.sourceMessageId;
+  return !!stepQuestion(service, run);
+}
+export function pendingStepDecision(service: GroupService, run: Run | undefined) {
+  const question = stepQuestion(service, run);
+  if (!question?.category) return;
+  return {
+    id: question.id,
+    category: question.category,
+    action: { kind: "question" as const, pause: question.pause, createdAt: question.createdAt },
+  };
 }
 
 /** No main-topic send: the task, cycle, contract and cost ledger remain the step's own. */
@@ -116,9 +139,7 @@ export async function answerStepQuestion(
       budgetWorkflow: workflowOf(plan),
       enforceBudgetCost: true,
       ...(workflow ? { workflow } : {}),
-      text: service.deps.redactor.redact(
-        `${task.instructions}\n\n用户回答了本步骤的选择卡，请据此继续本步骤 / The user answered this step's question. Continue this step using the answer:\n${text}`,
-      ),
+      text: stepAnswerText(service, task.instructions, text),
     };
     // Card state and run binding commit together; an uncertain RPC response can be retried.
     confirmation.commit();
@@ -131,7 +152,16 @@ export async function answerStepQuestion(
       markUnread: false,
     });
     input.userMessageId = user.id;
-    const run = service.deps.chat.queue.insert(input);
+    const run = service.wakes.admit(
+      plan.groupId,
+      plan.cycleId,
+      "decision",
+      sourceMessageId,
+      input,
+      {
+        questionPlanId: plan.id,
+      },
+    );
     service.workflows.repo.updateStep(plan.id, current.stepId, { executionRunId: run.id });
     service.deps.local.approvals.audit.append({
       botId: bot.id,
@@ -155,4 +185,10 @@ export async function answerStepQuestion(
   if (task) service.taskChanged(task);
   service.changed(admitted.groupId, "updated");
   return true;
+}
+
+export function stepAnswerText(service: GroupService, instructions: string, text: string) {
+  return service.deps.redactor.redact(
+    `${instructions}\n\n用户回答了本步骤的选择卡，请据此继续本步骤 / The user answered this step's question. Continue this step using the answer:\n${text}`,
+  );
 }

@@ -59,7 +59,7 @@ export function useChatWorkspace({
   );
   const agentBot = state.bot?.kind === "agent";
   const composerDisabled = disconnected || state.pending || state.loading || attachments.reading;
-  const owners = state.bot && state.bot.category !== "image" && !agentBot ? [state.bot] : [];
+  const owners = state.bot && state.bot.category !== "image" ? [state.bot] : [];
   const skillMenu = useSkillCommands({
     owners,
     connectionOwners: owners,
@@ -73,6 +73,7 @@ export function useChatWorkspace({
     enabled: agentBot,
     agentName: state.bot?.name ?? "",
     commands: agentCommands,
+    piBot: skillMenu,
     text,
     edit: editText,
     textarea,
@@ -96,7 +97,8 @@ export function useChatWorkspace({
     messages: state.messages,
     topics: execution.topics,
     notices: notices.all,
-    completion: skillMenu.helpCompletion,
+    // "/name 帮助" is answered by Pi Bot itself, which does not happen in an agent's topic.
+    completion: agentBot ? undefined : skillMenu.helpCompletion,
     completionHidden:
       !visible ||
       sendingBlocked ||

@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { type MethodResults, RpcError } from "../../../../packages/protocol/src/index.ts";
 import type { Reply } from "../../scenario.ts";
 import { type Runtime, requireThat, until } from "./runtime.ts";
-import { sortClientLifecycle, sortProposalLifecycle } from "./sort-lifecycle.ts";
+import {
+  queueInterruptibleSort,
+  sortClientLifecycle,
+  sortProposalLifecycle,
+} from "./sort-lifecycle.ts";
 
 const user = { scope: "user" as const, ownerId: "user" };
 const bot = (ownerId: string) => ({ scope: "bot" as const, ownerId });
@@ -71,28 +75,35 @@ export async function ownerSort(r: Runtime, signal: AbortSignal) {
     );
     db.prepare("UPDATE scoped_memories SET sources_json='[]' WHERE id=?").run(unknown.id);
   });
-  // Neither startup rules nor the automatic organization model may move plain-language facts.
+  // Neither startup rules nor ordinary Dream may move plain-language facts.
   r.setScript(
     [],
     [],
     [say(JSON.stringify({ proposals: [{ action: "move", ids: [get(mainWork).id] }] }))],
   );
-  await until(
-    async () =>
-      r.db
-        .prepare(
-          "SELECT status FROM memory_organizations WHERE scope='user' AND owner_initiated=0 ORDER BY rowid DESC LIMIT 1",
-        )
-        .get(),
-    (row) => !!row && !["queued", "running"].includes(String(row.status)),
-    signal,
-  );
+  const dream = await r.rpc("memory.dream.run", { ownerInitiated: true }, { signal });
+  requireThat(dream.status === "done" && !dream.failureReason, "sort_dream_not_completed");
   const removals = () =>
     r.db
       .prepare("SELECT * FROM scoped_memory_proposals WHERE scope='user' AND action='remove'")
       .all();
   requireThat(removals().length === 0, "sort_automatic_moved");
   const baseline = (await r.rpc("memory.browse", { ...user, state: "active" })).items;
+  const destinations = [r.a, main.id];
+  const botPages = () =>
+    Promise.all(destinations.map((id) => r.rpc("memory.browse", { ...bot(id), state: "active" })));
+  const botBaseline = (await botPages()).flatMap((page) => page.items);
+  const sameNotes = (current: typeof baseline, expected: typeof baseline) =>
+    current.length === expected.length &&
+    expected.every((note) =>
+      current.some(
+        (next) =>
+          next.id === note.id &&
+          next.text === note.text &&
+          next.why === note.why &&
+          next.how === note.how,
+      ),
+    );
   const workIds = new Set([
     get(mainWork).id,
     get(texts[0]).id,
@@ -146,15 +157,54 @@ export async function ownerSort(r: Runtime, signal: AbortSignal) {
       row.model_id === "aux",
     "sort_usage_or_gate_missing",
   );
-  requireThat(Number(row.proposals) === 6 && removals().length === 3, "sort_proposals_wrong");
-  const pending = [
-    ...(await r.rpc("memory.browse", { ...user, state: "active" })).proposals,
-    ...(await r.rpc("memory.browse", { ...bot(r.a), state: "active" })).proposals,
-    ...(await r.rpc("memory.browse", { ...bot(main.id), state: "active" })).proposals,
-  ].filter((p) => p.status === "pending");
-  requireThat(pending.length === 6, "sort_pending_missing");
+  requireThat(Number(row.proposals) === 3 && removals().length === 3, "sort_proposals_wrong");
+  const shared = await r.rpc("memory.browse", { ...user, state: "active" });
+  const botPending = await botPages();
+  const pending = shared.proposals.filter((p) => p.status === "pending");
+  const expectedMoves = new Map([
+    [get(mainWork).id, main.id],
+    [get(texts[0]).id, r.a],
+    [get(texts[1]).id, r.a],
+  ]);
   requireThat(
-    (await r.rpc("memory.browse", { ...user, state: "active" })).items.length === 10,
+    pending.length === 3 &&
+      pending.every(
+        (p) =>
+          p.action === "move" && p.memoryId && expectedMoves.get(p.memoryId) === p.moveTargetBotId,
+      ) &&
+      new Set(pending.map((p) => p.memoryId)).size === 3,
+    "sort_pending_missing",
+  );
+  const links = r.db
+    .prepare(`SELECT m.removal_id AS removalId, m.source_id AS sourceId,
+    m.target_bot_id AS targetBotId, p.id,p.status,p.action,p.text,p.why,p.how
+    FROM memory_scope_moves m JOIN scoped_memory_proposals p ON p.id=m.target_proposal_id`)
+    .all();
+  requireThat(
+    links.length === 3 &&
+      links.every(
+        (link) =>
+          pending.some((p) => p.id === link.removalId && p.memoryId === link.sourceId) &&
+          expectedMoves.get(String(link.sourceId)) === link.targetBotId &&
+          link.status === "pending" &&
+          link.action === "add" &&
+          !botPending.some((page) => page.proposals.some((p) => p.id === link.id)) &&
+          baseline.some(
+            (note) =>
+              note.id === link.sourceId &&
+              note.text === link.text &&
+              (note.why ?? null) === link.why &&
+              (note.how ?? null) === link.how,
+          ),
+      ),
+    "sort_internal_targets_wrong",
+  );
+  requireThat(
+    sameNotes(shared.items, baseline) &&
+      sameNotes(
+        botPending.flatMap((page) => page.items),
+        botBaseline,
+      ),
     "sort_changed_without_confirmation",
   );
   const denied = async (proposalId: string, accept: boolean, reason: string) => {
@@ -166,41 +216,49 @@ export async function ownerSort(r: Runtime, signal: AbortSignal) {
     }
     requireThat(false, "sort_guard_missing");
   };
-  for (const proposal of pending.filter((p) => p.action === "remove"))
-    await denied(proposal.id, true, "memory_move_copy_required");
-  const destinations = pending.filter((p) => p.scope === "bot");
-  for (const proposal of destinations)
-    await r.rpc("memory.resolve", { proposalId: proposal.id, accept: true });
+  for (const proposal of pending) {
+    const accepted = await r.rpc("memory.resolve", { proposalId: proposal.id, accept: true });
+    requireThat(accepted.proposal.status === "accepted", "sort_confirmation_failed");
+  }
   const copied = (await r.rpc("memory.browse", { ...bot(r.a), state: "active" })).items.find(
     (m) => m.text === texts[0],
   );
   requireThat(copied?.why === "持续交付规则" && copied.how === "先审查再继续", "sort_context_lost");
-  const deletions = pending.filter((p) => p.action === "remove");
-  for (const proposal of deletions)
-    await r.rpc("memory.resolve", { proposalId: proposal.id, accept: true });
+  const after = (await botPages()).flatMap((page) => page.items);
   requireThat(
-    (await r.rpc("memory.browse", { ...user, state: "active" })).items.length === 7,
+    sameNotes(
+      (await r.rpc("memory.browse", { ...user, state: "active" })).items,
+      baseline.filter((note) => !expectedMoves.has(note.id)),
+    ) &&
+      links.every((link) =>
+        after.some(
+          (note) =>
+            note.scope === "bot" &&
+            note.ownerId === link.targetBotId &&
+            note.text === link.text &&
+            (note.why ?? null) === link.why &&
+            (note.how ?? null) === link.how,
+        ),
+      ),
     "sort_not_moved",
   );
-  const firstDestination = destinations[0];
-  requireThat(firstDestination, "sort_destination_missing");
-  await denied(firstDestination.id, false, "memory_move_restore_required");
-  for (const proposal of deletions)
-    await r.rpc("memory.resolve", { proposalId: proposal.id, accept: false });
-  for (const proposal of destinations)
+  const firstDestination = links[0]?.id;
+  requireThat(typeof firstDestination === "string", "sort_destination_missing");
+  await denied(firstDestination, false, "memory_move_restore_required");
+  for (const proposal of pending)
     await r.rpc("memory.resolve", { proposalId: proposal.id, accept: false });
   const restored = (await r.rpc("memory.browse", { ...user, state: "active" })).items;
   requireThat(
-    baseline.every((m) =>
-      restored.some(
-        (n) => n.id === m.id && n.text === m.text && n.why === m.why && n.how === m.how,
+    sameNotes(restored, baseline) &&
+      sameNotes(
+        (await botPages()).flatMap((page) => page.items),
+        botBaseline,
       ),
-    ),
     "sort_undo_not_restored",
   );
-  // Abort an in-flight request after its reservation: persisted cost survives, no proposals apply.
+  // Abort the second request after the first batch is booked, without applying any proposals.
   const beforeRequest = r.requests.length;
-  r.setScript([], [], [{ text: "", hang: true }]);
+  await queueInterruptibleSort(r);
   const cancelId = randomUUID();
   const started = r.client
     .call(
@@ -216,8 +274,7 @@ export async function ownerSort(r: Runtime, signal: AbortSignal) {
           "SELECT id,tokens FROM memory_organizations WHERE owner_initiated=1 AND status='running'",
         )
         .get(),
-    // The fake must consume the hang reply before cancellation, or a later run inherits it.
-    (v) => Number(v?.tokens) > 0 && r.requests.length > beforeRequest,
+    (v) => Number(v?.tokens) > 0 && r.requests.length >= beforeRequest + 2,
     signal,
   );
   await r.rpc("memory.cancelSortIntoPlace", { runId: cancelId }, { signal });
@@ -240,7 +297,10 @@ export async function ownerSort(r: Runtime, signal: AbortSignal) {
     )
     .get();
   requireThat(
-    cancelled?.error === "cancelled" && Number(cancelled.tokens) > 0,
+    cancelled?.error === "cancelled" &&
+      Number(cancelled.tokens) > 0 &&
+      Number(cancelled.cost_usd) > 0 &&
+      removals().length === 3,
     "sort_cancel_usage_lost",
   );
   // A crash is terminal for an owner-started row, rather than a model call on restart.

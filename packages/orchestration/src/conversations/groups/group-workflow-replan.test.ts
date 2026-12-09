@@ -105,6 +105,7 @@ it.each([false, true])(
           chat: { currentLanguage: () => "en", queue: { capacity: () => {}, insert, publish } },
         },
         workflows: { repo },
+        wakes: { record: vi.fn(), schedule: vi.fn() },
         changed: vi.fn(),
       };
       const service = implementation as unknown as GroupService;

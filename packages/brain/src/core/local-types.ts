@@ -35,6 +35,8 @@ export type ToolApprovalModelOption = ApprovalModelOption & {
 };
 
 export interface ToolRunContext {
+  /** Committed requester boundary, inherited by children and restored runs. */
+  externalRequest?: boolean;
   /** Kernel-issued, single-call project change; never parsed from tool or RPC arguments. */
   projectNotesChange?: Readonly<{
     callId: string;
@@ -53,6 +55,12 @@ export interface ToolRunContext {
   endpointPhoneId?: string;
   /** The external agent's real HOME; its delegated requests expand `~` to it. */
   delegatedHome?: string;
+  /**
+   * Kernel-issued ids of commands Pi Bot runs for an external agent because they reach websites
+   * the agent's sandbox cannot: each reaches only the websites its own card names. Never taken
+   * from tool or RPC arguments.
+   */
+  delegatedNetworkCalls?: Set<string>;
   /** Live reply text before throttled persistence; can only tighten plan confirmation. */
   currentReplyText?(): string;
   /** Actual session model capability, set before registering its tools; unknown is not image-capable. */
@@ -62,6 +70,8 @@ export interface ToolRunContext {
   toolInputSession?: { id: string; model?: { provider: string; id: string } };
   /** This run's request/hand-off, before old task results or checkpoints are appended. */
   memoryQuery?: string;
+  /** Kernel-owned ingress boundary. Authorized contacts have no access to owner memory. */
+  authorizedPerson?: boolean;
   /** Shared, monotonic runtime evidence, never accepted from model arguments. */
   untrustedContent?: { seen: boolean };
   toolTiming?: (callId: string) => import("@pibot/protocol-base").ToolTiming | undefined;
@@ -91,8 +101,11 @@ export interface ToolRunContext {
   };
   /** Server-issued SCM review intent; never parsed from model tool arguments. */
   worktreeReview?: import("../runtime/workspaces/types.ts").WorktreeReceipt;
-  /** Applied compactions since a confirmed write or TODO completion, with locations only. */
-  compactionProgress?: { count: number; reads: string[] };
+  /**
+   * Applied compactions since a confirmed write, TODO completion or newly read source, with
+   * locations only. `sources` holds digests of pages and searches already read this run.
+   */
+  compactionProgress?: { count: number; reads: string[]; sources?: Set<string> };
   /** Per-run notice budget; cross-run circuit metadata belongs to CodeNavigationService. */
   editDiagnostics?: import("../runtime/review/post-edit-diagnostics.ts").EditDiagnosticsState;
   /** Run-owned repeated read-only command answers; a cached answer never leaves the run. */
@@ -108,6 +121,8 @@ export interface ToolRunContext {
   todoRun?: {
     armed: boolean;
     completedTask?: boolean;
+    /** The group member owns the next action; yielding is not a blocked execution. */
+    yieldedToMembers?: boolean;
     planVersion?: number;
     paused?: {
       reason: string;
@@ -115,6 +130,7 @@ export interface ToolRunContext {
       groupPlanId?: string;
       stall?: import("@pibot/protocol-base").ExecutionStall;
       question?: import("@pibot/protocol-base").UserQuestion;
+      groupDecision?: import("@pibot/protocol-base").GroupDecisionCategory;
     };
     progress: Set<string>;
     codeChanges: number;
@@ -233,6 +249,12 @@ export interface ToolRunContext {
   language: "zh" | "en";
 }
 export interface CollaborationPort {
+  /** Member work or a member-owned decision in the coordinator's current topic and cycle. */
+  hasActiveDelegation?(context: ToolRunContext): boolean;
+  /** A reply-producing ask_bot run accepted for this source turn. */
+  hasPendingMemberReply?(context: ToolRunContext): boolean;
+  /** The group coordinator's turn still owes member replies it asked for (the A109 ledger). */
+  awaitsMemberReplies?(context: ToolRunContext): boolean;
   /** Bounded, redacted context for an external-agent group step. */
   agentStepBrief?(context: ToolRunContext, signal: AbortSignal): Promise<string | undefined>;
   /** Live persisted group task/plan identity; absent once its authority has ended. */
@@ -330,6 +352,8 @@ export interface LocalDependencies {
   modelRequest?(runId: string, request: ModelRequestMetrics): void;
   liveActivityChanged?(): void;
   liveActivityReplying?(runId: string, replying: boolean): void;
+  /** Names what the brain is doing for its loop-stall report (a command's stage). */
+  markPhase?(phase: string): void;
   /** L4 orchestration is composed outside the L3 kernel; the kernel only owns this factory port. */
   orchestration: import("./orchestration.ts").OrchestrationFactory;
   aliasFileSystem?: AliasFileSystem;

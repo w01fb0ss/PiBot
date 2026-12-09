@@ -20,6 +20,7 @@ import type { ComputerInput } from "./input.ts";
 export type ComputerRunContext = Pick<
   ToolRunContext,
   | "runWorkplace"
+  | "externalRequest"
   | "botId"
   | "runId"
   | "messageId"
@@ -93,6 +94,23 @@ export interface ComputerRuntime {
     signal: AbortSignal,
   ): Promise<PolicyResult>;
   preauthorized(context: ComputerRunContext, ids: string[], coordinates: boolean): boolean;
+  /** Remember specific apps into this routine's per-app pre-authorizations (never coordinates). */
+  rememberPreauth?(context: ComputerRunContext, ids: string[], approvalId: string): void;
+  /** Record allowed per-app computer use during a routine's first run / trial. */
+  recordAllowed?(context: ComputerRunContext, ids: string[]): void;
+  /** Record a non-rememberable computer operation (e.g. coordinates) during a routine's first run. */
+  recordNonRememberable?(
+    context: ComputerRunContext,
+    op: import("@pibot/protocol-base").RoutineNonRememberableOp,
+  ): void;
+  /** Record a computer step blocked when its approval timed out in a routine run. */
+  recordBlockedStep?(
+    context: ComputerRunContext,
+    step: Omit<
+      import("@pibot/protocol-base").RoutineBlockedStep,
+      "id" | "status" | "rerunRoutineRunId" | "resolvedAt"
+    >,
+  ): void;
   source(context: ComputerRunContext): { conversationId?: string };
   onYoloEnabled(conversationId: string, listener: () => void): () => void;
   permissionsChanged(groupId: string): Promise<void>;
@@ -106,6 +124,8 @@ export interface ComputerGrantPort {
     call: LocalToolCall,
     signal: AbortSignal,
   ): Promise<{ allow: boolean; reason?: string; reasonCode?: string; yolo?: "normal" | "danger" }>;
+  /** Resolved app display names held by this run's current grant (for step summaries). */
+  grantedApps?(runId: string): readonly ComputerApp[];
   release(runId: string): Promise<void>;
   drained(runId: string): void;
   resolveForYolo(approval: Approval): Promise<unknown>;

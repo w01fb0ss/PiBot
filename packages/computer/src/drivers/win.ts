@@ -1,8 +1,10 @@
 // Keep Windows computer actions tied to the host’s Windows app identities.
-import type { AppInfo, ComputerDriver, SessionState } from "../core/types.ts";
+import { ComputerError, notDelivered } from "../core/errors.ts";
+import type { AppInfo, ComputerDriver, SessionState, WindowInfo } from "../core/types.ts";
 import { windowsPackagedAppId } from "../core/windows-app-id.ts";
 import type { Cua } from "../cua/loader.ts";
-import { createCuaComputerDriver, runningAppRows } from "./cua-driver.ts";
+import { createCuaComputerDriver, parkedRect, runningAppRows } from "./cua-driver.ts";
+import { createWindowsAppList, type WindowsAppListSource } from "./win-app-list.ts";
 import {
   packagedAppIdForImage,
   resolveWindowsAppName,
@@ -13,6 +15,8 @@ import {
 import { createWindowsFrameHosts, isFrameHostApp } from "./win-frame-hosts.ts";
 import { createWindowsProcessPaths } from "./win-process-paths.ts";
 import { createWindowsSecureFocus } from "./win-secure-focus.ts";
+import { createWindowsStartApps } from "./win-start-apps.ts";
+import { restoreWindowsWindow } from "./win-window-foreground.ts";
 
 /**
  * Windows: Cua for everything including background coordinate input (20/20 hits
@@ -25,6 +29,12 @@ import { createWindowsSecureFocus } from "./win-secure-focus.ts";
  * Classic store apps (Calculator, Settings) draw inside an ApplicationFrameHost.exe window and
  * were therefore listed as a process that belongs to no app; win-frame-hosts pairs each frame
  * window with the process drawing inside it and the rows below report that process.
+ *
+ * A minimized store app is suspended: its content window leaves the frame and waits, cloaked, as a
+ * top-level window of the app's process. Cua listed that leftover as the app's window, so a
+ * screenshot "worked" (a stale picture), the tree read failed as "app launching" and clicks lost
+ * their screenshot context, and the "bring it forward" card never appeared. win-frame-hosts now
+ * pairs the minimized frame itself and names the leftovers so they are never used.
  */
 export function createWindowsDriver(options: {
   load(): Promise<Cua>;
@@ -32,7 +42,10 @@ export function createWindowsDriver(options: {
   session(signal?: AbortSignal): Promise<SessionState>;
   timeoutMs?: number;
   windowsProgramFiles?: string;
+  /** Off-main-thread Cua list_apps reader injected by the desktop host to avoid stalling Electron. */
+  appList?: WindowsAppListSource;
 }): ComputerDriver {
+  const enrichApps = createWindowsProcessPaths();
   const cua = createCuaComputerDriver({
     platform: "win32",
     load: options.load,
@@ -45,11 +58,24 @@ export function createWindowsDriver(options: {
       secureTree: false,
     },
     appId: (app, apps) => windowsAppId(app, apps, options.windowsProgramFiles),
-    enrichApps: createWindowsProcessPaths(),
+    enrichApps,
     session: options.session,
   });
   const secure = createWindowsSecureFocus();
   const frames = createWindowsFrameHosts();
+  const externalAppList = options.appList;
+  const appList = createWindowsAppList(
+    externalAppList
+      ? async (signal) => enrichApps(await externalAppList.read(signal), signal)
+      : async () => (await (await cua.cua()).listApps()).apps,
+    externalAppList ? { onRelease: () => externalAppList.release?.() } : undefined,
+  );
+  const startNames = createWindowsStartApps();
+  /** The installed rows and the Start-menu names, asked for together (two separate sources). */
+  const installedRows = (signal?: AbortSignal) =>
+    Promise.all([appList.installed(signal), startNames()]);
+  const detachedOut = (detached: ReadonlySet<string>) => (window: WindowInfo) =>
+    !detached.has(`${window.pid}:${window.id}`);
 
   /**
    * The frame host row names no app the user can grant ("applicationframehost.exe"). Each frame it
@@ -82,7 +108,7 @@ export function createWindowsDriver(options: {
     async listApps(signal) {
       // One Cua list feeds both the running rows and the hosted identity; asking Cua twice would
       // add a full round trip to every list_apps.
-      const listed = await (await cua.cua()).listApps(signal);
+      const listed = { apps: await appList.current(signal) };
       const apps = runningAppRows(listed.apps, windowsAppId);
       // Only a listed frame host can hide a store app, so the usual list_apps never pays for the
       // query at all.
@@ -103,8 +129,10 @@ export function createWindowsDriver(options: {
       return (await driver.listApps(signal)).find((app) => app.active) ?? null;
     },
     async windows(pid, signal) {
-      const own = (await frames.frames(signal)).filter((frame) => frame.appPid === pid);
-      if (!own.length) return cua.driver.windows(pid, signal);
+      const answer = await frames.answer(signal);
+      const own = answer.frames.filter((frame) => frame.appPid === pid);
+      if (!own.length)
+        return (await cua.driver.windows(pid, signal)).filter(detachedOut(answer.detached));
       const hostPid = own[0]?.hostPid;
       if (hostPid === undefined) return [];
       const listed = await cua.driver.windows(hostPid, signal);
@@ -112,18 +140,83 @@ export function createWindowsDriver(options: {
       return listed.flatMap((window) => {
         const frame = byWindow.get(window.id);
         // The frame host may also carry windows we did not pair; they stay out of this app.
-        return frame ? [{ ...window, pid: frame.appPid, hostPid: frame.hostPid }] : [];
+        return frame
+          ? [
+              {
+                ...window,
+                pid: frame.appPid,
+                hostPid: frame.hostPid,
+                // Windows' own answer, in case Cua's row for the frame does not say it.
+                minimized: window.minimized || frame.minimized,
+              },
+            ]
+          : [];
       });
     },
     async onScreenWindows(signal) {
       const listed = await cua.driver.onScreenWindows(signal);
-      const pairs = await frames.frames(signal);
-      if (!pairs.length) return listed;
-      const byWindow = new Map(pairs.map((frame) => [`${frame.hostPid}:${frame.windowId}`, frame]));
-      return listed.map((window) => {
+      const answer = await frames.answer(signal);
+      if (!answer.frames.length && !answer.detached.size) return listed;
+      const byWindow = new Map(
+        answer.frames.map((frame) => [`${frame.hostPid}:${frame.windowId}`, frame]),
+      );
+      // A cloaked leftover is not on screen; counting it would unmask its area in a display shot.
+      return listed.filter(detachedOut(answer.detached)).map((window) => {
         const frame = byWindow.get(`${window.pid}:${window.id}`);
         return frame ? { ...window, pid: frame.appPid, hostPid: frame.hostPid } : window;
       });
+    },
+    async captureWindow(window, signal) {
+      const shot = await cua.driver.captureWindow(window, signal);
+      // Windows stops repainting iconic (minimized) windows in DWM, so any bitmap returned for
+      // one is a stale pre-minimize surface or a caption stub rather than live content.
+      if (
+        window.minimized ||
+        parkedRect(shot.bounds) ||
+        shot.bounds.width < 2 ||
+        shot.bounds.height < 2
+      )
+        throw notDelivered("window_not_found", "window_minimized_stale_screenshot");
+      return shot;
+    },
+    async bringToFront(window, signal) {
+      const isFrontmost = async () => {
+        const front = await driver.frontmostApp(signal);
+        return (
+          !!front &&
+          (front.pid === window.pid ||
+            (window.hostPid !== undefined && front.pid === window.hostPid))
+        );
+      };
+      try {
+        // Cua is preferred, but Windows' foreground lock can silently reject its activation when
+        // Pi Bot GUI holds focus (e.g. right after clicking Allow on a foreground card). Verify
+        // the target is both visible and actually frontmost before skipping the Win32 fallback.
+        await (await cua.cua()).tool(
+          "bring_to_front",
+          { pid: window.hostPid ?? window.pid, window_id: BigInt(window.id) },
+          signal,
+        );
+        if (!window.minimized && window.onScreen) {
+          if (await isFrontmost()) return;
+        } else {
+          const current = (await driver.windows(window.pid, signal)).find(
+            (w) => w.id === window.id,
+          );
+          if (current?.onScreen && !current.minimized && (await isFrontmost())) return;
+        }
+      } catch (error) {
+        if (
+          !(error instanceof ComputerError) ||
+          signal.aborted ||
+          !["unsupported", "window_not_found", "needs_foreground", "driver_error"].includes(
+            error.code,
+          ) ||
+          /drain_unconfirmed|client_retired/.test(error.detail ?? "")
+        )
+          throw error;
+      }
+      await restoreWindowsWindow(window, signal);
     },
     // A covered window has no usable point, but its elements can still be identified.
     secureElement: secure.secureElement,
@@ -131,31 +224,43 @@ export function createWindowsDriver(options: {
     // real pointer onto the row and back.
     selectElement: secure.selectElement,
     async release() {
-      // The resident PowerShell helpers outlive a single call; stop them with the driver.
+      // The resident PowerShell helpers and off-thread app-list worker outlive a single call; stop them with the driver.
       frames.release();
       secure.release();
+      await appList.release();
       await cua.driver.release?.();
     },
     async resolveAppName(name, signal) {
-      const result = await (await cua.cua()).listApps(signal);
-      return resolveWindowsAppName(name, result.apps, options.windowsProgramFiles);
+      const [apps, start] = await installedRows(signal);
+      return resolveWindowsAppName(name, apps, options.windowsProgramFiles, start);
     },
     async installedApps(limit, signal) {
-      const result = await (await cua.cua()).listApps(signal);
+      const [rows, start] = await installedRows(signal);
       const apps = new Map<string, { id: string; name: string }>();
-      for (const app of uniqueWindowsApps(result.apps, options.windowsProgramFiles)) {
-        const id = windowsAppId(app, result.apps, options.windowsProgramFiles);
+      for (const app of uniqueWindowsApps(rows, options.windowsProgramFiles)) {
+        const id = windowsAppId(app, rows, options.windowsProgramFiles);
         const key = id.toLowerCase();
-        // The installed (AppsFolder) row names a packaged app the way the Start menu does; its
-        // running process row shares the id but may carry the bare exe name.
+        // The installed (AppsFolder) row names a packaged app by its package; its running process
+        // row shares the id but may carry the bare exe name. The Start menu's own name ("计算器"
+        // rather than the package's "Windows 计算器") is what the user and the model know it by.
         const launcher = !!app.launchPath && windowsPackagedAppId(app.launchPath) === key;
-        if (!apps.has(key) || launcher) apps.set(key, { id, name: app.name || id });
+        if (!apps.has(key) || launcher)
+          apps.set(key, { id, name: start.get(key) ?? (app.name || id) });
       }
       return { apps: [...apps.values()].slice(0, limit), truncated: apps.size > limit };
     },
     async launchPath(id, signal) {
-      const result = await (await cua.cua()).listApps(signal);
-      return windowsLaunchPath(id, result.apps, options.windowsProgramFiles);
+      return windowsLaunchPath(id, await appList.installed(signal), options.windowsProgramFiles);
+    },
+    async unavailableReason(signal) {
+      const reason = await cua.driver.unavailableReason(signal);
+      // Settings · Computer and the grant check ask this first; enumerating the installed apps now
+      // keeps the first grant check from waiting for Windows' cold app enumeration.
+      if (!reason) {
+        appList.warm();
+        void startNames();
+      }
+      return reason;
     },
   };
   return driver;

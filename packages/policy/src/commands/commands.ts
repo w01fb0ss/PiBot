@@ -277,6 +277,10 @@ export async function createCommandAnalyzer(options: PolicyOptions) {
   const language = await Language.load(paths.bash);
   const parser = new Parser();
   parser.setLanguage(language);
+  // The first parse pays the wasm's lazy compilation (25–100+ ms on a busy machine, then
+  // ~0.3 ms). Paying it here keeps it out of the 100 ms analysis budget, which otherwise
+  // turned the first command after start-up into a spurious "incomplete analysis" card.
+  parser.parse("true")?.delete();
   let disposed = false;
   return {
     analyze(
@@ -386,6 +390,21 @@ export async function createCommandAnalyzer(options: PolicyOptions) {
                 program: words[0] as string,
                 args: words.slice(1) as string[],
               };
+          }
+          // A bare Bash lookup inspects the shell's command table; it does not invoke
+          // the named program. Only recognize this exact standalone literal form.
+          // The ordinary wrapper analysis still handles execution, options and compound text.
+          if (
+            depth === 0 &&
+            single?.type === "command" &&
+            !tree.rootNode.hasError &&
+            /^(?:command[ \t]+-v|type)[ \t]+[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(text.trim()) &&
+            result.literalCommand
+          ) {
+            result.commands.push(result.literalCommand);
+            result.programs.push(result.literalCommand.program);
+            result.readonly = true;
+            return;
           }
           // Assignments, compound commands and nested shells can change HOME before expansion.
           // Keep them opaque rather than showing a path inferred from the initial environment.

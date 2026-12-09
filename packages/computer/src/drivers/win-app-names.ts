@@ -139,35 +139,105 @@ function isPackagedNotepadAlias(name: string, launch: string): boolean {
   );
 }
 
-/** Aliases are derived only from the OS list, never from the caller's path basename. */
+/*
+ * English names of inbox apps, for a model that says "Calculator" on a Chinese Windows. Each is
+ * bound to one AUMID whose package family carries Microsoft's publisher id (8wekyb3d8bbwe /
+ * cw5n1h2txyewy): only a package Microsoft signed can have that family, so no other app can take
+ * the alias. An alias only resolves when the OS list actually has that AUMID installed.
+ */
+const INBOX_ALIASES: Readonly<Record<string, string>> = {
+  calculator: "microsoft.windowscalculator_8wekyb3d8bbwe!app",
+  paint: "microsoft.paint_8wekyb3d8bbwe!app",
+  photos: "microsoft.windows.photos_8wekyb3d8bbwe!app",
+  terminal: "microsoft.windowsterminal_8wekyb3d8bbwe!app",
+  "snipping tool": "microsoft.screensketch_8wekyb3d8bbwe!app",
+  clock: "microsoft.windowsalarms_8wekyb3d8bbwe!app",
+  camera: "microsoft.windowscamera_8wekyb3d8bbwe!app",
+  "microsoft store": "microsoft.windowsstore_8wekyb3d8bbwe!app",
+  "sticky notes": "microsoft.microsoftstickynotes_8wekyb3d8bbwe!app",
+  "media player": "microsoft.zunemusic_8wekyb3d8bbwe!microsoft.zunemusic",
+  settings: "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
+};
+
+/** Case, width and spacing do not make a different app name. */
+export function appNameKey(name: string): string {
+  return name.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * The names a packaged app is known by: Cua's (the package's manifest name), the Start menu's,
+ * and both without the "Windows " / "Microsoft " brand prefix the package name usually carries
+ * ("Windows 计算器" → "计算器", "Windows Calculator" → "calculator").
+ */
+function packagedNames(app: WindowsAppIdentity, startName: string | undefined): Set<string> {
+  const names = new Set<string>();
+  for (const raw of [app.name, startName]) {
+    if (!raw) continue;
+    const key = appNameKey(raw);
+    if (!key) continue;
+    names.add(key);
+    const bare = key.replace(/^(?:windows|microsoft) /, "");
+    if (bare && bare !== key) names.add(bare);
+  }
+  return names;
+}
+
+/**
+ * The OS identity a name the model used stands for. Accepted: the exact app name, the exe name, the
+ * Start-menu name, the name without its brand prefix, an inbox app's English name, the AUMID itself
+ * and its package family name — all case-insensitive. Every candidate comes from the OS list; a
+ * name two apps share answers nothing (the caller then asks instead of guessing).
+ */
 export function resolveWindowsAppName(
   name: string,
   apps: WindowsAppIdentity[],
   programFiles?: string,
+  startNames: ReadonlyMap<string, string> = new Map(),
 ): string | undefined {
-  const requested = name.toLowerCase();
+  const requested = appNameKey(name);
   const absolute = win32.isAbsolute(name);
+  const asId = windowsPackagedAppId(name.trim());
+  const family = /^[A-Za-z0-9][A-Za-z0-9.-]{0,139}_[A-Za-z0-9]{1,64}$/.test(name.trim())
+    ? name.trim().toLowerCase()
+    : undefined;
+  const alias = INBOX_ALIASES[requested];
   const matches = new Set<string>();
   for (const app of uniqueWindowsApps(apps, programFiles)) {
     const launch = app.launchPath;
     if (!launch) continue;
+    const id = windowsAppId(app, apps, programFiles).toLowerCase();
+    if (absolute) {
+      const executable = win32.basename(launch).toLowerCase();
+      if (
+        executable.endsWith(".exe") &&
+        win32.isAbsolute(launch) &&
+        win32.normalize(name).toLowerCase() === win32.normalize(launch).toLowerCase()
+      )
+        matches.add(id);
+      continue;
+    }
     const executable = win32.basename(launch).toLowerCase();
-    const isExecutable = executable.endsWith(".exe");
-    const path = win32.normalize(launch).toLowerCase();
-    const matchesName =
-      (isExecutable &&
-        (requested === app.name.toLowerCase() ||
-          requested === executable ||
-          requested === executable.slice(0, -4))) ||
-      isPackagedNotepadAlias(requested, launch);
-    if (
-      absolute
-        ? isExecutable && win32.isAbsolute(launch) && win32.normalize(name).toLowerCase() === path
-        : matchesName
-    )
-      matches.add(windowsAppId(app, apps, programFiles).toLowerCase());
+    const byExe =
+      executable.endsWith(".exe") &&
+      (requested === executable || requested === executable.slice(0, -4));
+    if (windowsPackagedAppId(id) === id) {
+      // A running packaged process row (store image path) shares its app's AUMID, so its exe
+      // name counts like any other spelling of that one app.
+      if (
+        byExe ||
+        id === asId ||
+        (family !== undefined && id.startsWith(`${family}!`)) ||
+        id === alias ||
+        packagedNames(app, startNames.get(id)).has(requested) ||
+        isPackagedNotepadAlias(requested, launch)
+      )
+        matches.add(id);
+      continue;
+    }
+    if (byExe || (executable.endsWith(".exe") && requested === appNameKey(app.name)))
+      matches.add(id);
   }
   // Rows already unique per id (uniqueWindowsApps); the installed and running rows of one packaged
-  // app now agree on its AUMID instead of counting as two candidates.
+  // app agree on its AUMID instead of counting as two candidates.
   return matches.size === 1 ? matches.values().next().value : undefined;
 }

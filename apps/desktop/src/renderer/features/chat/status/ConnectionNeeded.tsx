@@ -74,20 +74,23 @@ export function ConnectionNeeded({
   // Older records include lookups of names that do not exist; a fixed connection disappears.
   const reason = connectionNeedsUser(value) ? neededReason(value, target) : undefined;
   if (!reason) return null;
-  const action =
-    value.reason === "needs_auth"
+  const signInNeeded = value.reason === "needs_auth" && value.signIn === true;
+  const reasonKey = signInNeeded ? "needs_sign_in" : reason;
+  const action = signInNeeded
+    ? "signIn"
+    : value.reason === "needs_auth"
       ? "reauthorize"
       : value.reason === "not_connected" || value.reason === "error"
         ? "connect"
         : "settings";
   const name = value.name[language];
   return (
-    <section className={styles.card} aria-label={t(`connectors.reason.${reason}`, { name })}>
+    <section className={styles.card} aria-label={t(`connectors.reason.${reasonKey}`, { name })}>
       <div className={styles.cardHead}>
         <Icon name="link" size={16} />
-        <span>{t(`connectors.reason.${reason}`, { name })}</span>
+        <span>{t(`connectors.reason.${reasonKey}`, { name })}</span>
       </div>
-      <p className={styles.cardSub}>{t(`connectors.needed.do.${reason}`, { name })}</p>
+      <p className={styles.cardSub}>{t(`connectors.needed.do.${reasonKey}`, { name })}</p>
       <div className={styles.actions}>
         <Button
           variant="primary"

@@ -14,7 +14,7 @@ import { CustomModels } from "../selection/custom-models.tsx";
 import { CustomVideoModels } from "../selection/custom-video-models.tsx";
 import { customPresets, presetImageModels } from "./custom-presets.ts";
 import detailStyles from "./provider-detail.module.css";
-import type { Task } from "./provider-form.tsx";
+import type { ConnectionState, Task } from "./provider-form.tsx";
 import { useCustomProvider } from "./use-custom-provider.ts";
 
 export function CustomProviderForm({
@@ -24,6 +24,7 @@ export function CustomProviderForm({
   refresh,
   onDirtyChange,
   addModelIds,
+  onConnectionChange,
 }: {
   provider: Provider;
   testModelId?: string;
@@ -31,10 +32,18 @@ export function CustomProviderForm({
   task: Task;
   refresh(): Promise<void>;
   onDirtyChange?(dirty: boolean): void;
+  onConnectionChange?(state: ConnectionState): void;
 }) {
   const t = useT();
   const { peer } = useRpc();
-  const editor = useCustomProvider(provider, task, refresh, testModelId, addModelIds);
+  const editor = useCustomProvider(
+    provider,
+    task,
+    refresh,
+    testModelId,
+    addModelIds,
+    onConnectionChange,
+  );
   const { form, saved, setField } = editor;
   const preset = customPresets[provider.id];
   const comfy = form.imageApi === "comfyui-images";

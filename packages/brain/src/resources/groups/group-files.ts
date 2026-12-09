@@ -284,16 +284,21 @@ export class GroupFilesService {
       return { ok: true as const };
     });
   }
-  reveal(groupId: string, parent: AbortSignal, folderId?: string) {
+  reveal(groupId: string, parent: AbortSignal, folderId?: string, relativePath?: string) {
     return this.run(groupId, randomUUID(), async (owned) => {
       const signal = AbortSignal.any([owned, parent]);
       const root = await this.root(groupId, signal, folderId);
       if (root.access) throw new RpcError(RpcErrorCodes.unsupported, "path_reveal_unsupported");
       const host = this.local.deps.host.revealPath;
       if (!host) throw new RpcError(RpcErrorCodes.unsupported, "path_reveal_unsupported");
-      await this.recheck(root, "", signal);
+      const path = relativePath ?? "";
+      const target = await this.recheck(root, path, signal);
+      if (path) {
+        const info = await lstat(target);
+        if (!info.isDirectory() && !info.isFile()) throw unavailable();
+      }
       signal.throwIfAborted();
-      await host({ path: root.cwd, allowedRoots: [root.cwd] }, signal);
+      await host({ path: target, allowedRoots: [root.cwd] }, signal);
       this.local.approvals.audit.append({
         botId: root.group.coordinatorBotId,
         kind: "file.revealed",

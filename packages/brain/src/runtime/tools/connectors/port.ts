@@ -4,6 +4,7 @@ import type {
   ConnectionTarget,
   Connector,
   ConnectorAccess,
+  ConnectorCallContext,
   ConnectorCommand,
   ConnectorNetworkApproval,
   ConnectorTool,
@@ -66,6 +67,7 @@ export interface ConnectorsPort {
     signal: AbortSignal,
     authorize: () => void,
     networkApproval?: ConnectorNetworkApproval,
+    callContext?: ConnectorCallContext,
   ): Promise<unknown>;
   /** Dispatch a trusted, read-only capability adapter operation rather than a raw connector call. */
   dispatchCapability(
@@ -75,6 +77,7 @@ export interface ConnectorsPort {
     signal: AbortSignal,
     authorize: () => void,
     networkApproval?: ConnectorNetworkApproval,
+    callContext?: ConnectorCallContext,
   ): Promise<unknown>;
   dispatchDraft(
     approvalId: string,
@@ -84,5 +87,6 @@ export interface ConnectorsPort {
     signal: AbortSignal,
     authorize: () => void,
     networkApproval?: ConnectorNetworkApproval,
+    callContext?: ConnectorCallContext,
   ): Promise<unknown>;
 }

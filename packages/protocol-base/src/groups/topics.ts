@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ConversationSchema, MessageSchema } from "../chat/entities.ts";
 import { IdSchema } from "../core/ids.ts";
 import { PageSchema } from "../core/page.ts";
+import { DraftTopicOptionsSchema } from "../permissions/yolo.ts";
 import { GitOidSchema } from "../workspace/changes.ts";
 import { ManagedWorktreeSchema } from "../workspace/managed-worktrees.ts";
 import { FolderSelectionSchema } from "../workspace/workplaces.ts";
@@ -51,6 +52,7 @@ export const GroupTopicMethods = {
       folderChoiceId: IdSchema.optional(),
       inheritWorkspace: z.boolean().optional(),
       selection: FolderSelectionSchema.optional(),
+      draftOptions: DraftTopicOptionsSchema.optional(),
     }),
     result: GroupSchema,
   },

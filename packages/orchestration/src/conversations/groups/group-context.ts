@@ -99,9 +99,11 @@ export function groupPrompt(
   context: ToolRunContext,
   memory: string,
   planInstruction = GROUP_PLAN_INSTRUCTION,
+  memoryRecall?: string,
 ): PromptContext {
   context.signal.throwIfAborted();
   const group = activeGroup(db, context.groupId as string, context.botId, context.conversationId);
+  if (context.authorizedPerson) return { memory: "" };
   const bots = new BotsRepo(db),
     tasks = new GroupTasksRepo(db, (t) => redactor.redact(t));
   const members = group.members.map((m) => {
@@ -307,6 +309,7 @@ export function groupPrompt(
   ].map((attachmentId) => ({ attachmentId, status: "not_loaded" as const }));
   return {
     memory,
+    ...(memoryRecall ? { memoryRecall } : {}),
     group: {
       information: redactor.redact(safety),
       parts: parts.map((part) => ({
@@ -408,7 +411,13 @@ export async function agentStepBrief(
 }
 export function guardGroupRun(db: DatabaseSync, record: Run) {
   if (!record.groupId) return;
-  const group = activeGroup(db, record.groupId, record.botId, record.conversationId);
+  let group: Group;
+  try {
+    group = activeGroup(db, record.groupId, record.botId, record.conversationId);
+  } catch (error) {
+    if (error instanceof RpcError) throw new RpcError(-32602, "group_run_unavailable");
+    throw error;
+  }
   const task = record.taskId ? new GroupTasksRepo(db, (t) => t).get(record.taskId) : undefined;
   // ask_bot from the assignee's run in the main topic queues the asked member there with the
   // assignee's task. Acceptance 2026-12-03: refusing it cancelled every such request silently
@@ -429,12 +438,12 @@ export function guardGroupRun(db: DatabaseSync, record: Run) {
           (task.assigneeBotId !== record.botId && !askedByAssignee))) ||
       (record.automatic ? task.status !== "open" : task.assigneeBotId !== record.botId))
   )
-    throw new RpcError(-32602, "Task identity unavailable");
+    throw new RpcError(-32602, "task_source_changed");
   if (record.automatic) {
     const cycle = new GroupCyclesRepo(db).get(group.id);
-    if (group.paused || cycle.cycleId !== record.cycleId)
-      throw new RpcError(-32602, "Automatic run stale or paused");
+    if (group.paused) throw new RpcError(-32602, "group_paused");
+    if (cycle.cycleId !== record.cycleId) throw new RpcError(-32602, "group_cycle_stale");
   }
   if (record.parentRunId && !new RunsRepo(db).get(record.parentRunId))
-    throw new RpcError(-32602, "Parent run missing");
+    throw new RpcError(-32602, "member_request_source_stopped");
 }

@@ -30,6 +30,8 @@ const mac = process.platform === "darwin";
 
 let state: IslandState | undefined;
 let currentKey: string | undefined;
+let otherOffset = 0;
+let otherFlipped = false;
 /** Items already brought forward for an approval, so the user can still flip away from one. */
 let announcedWaiting = new Set<string>();
 let hovering = false;
@@ -130,10 +132,22 @@ function currentIndex(items: IslandState["items"]) {
 
 function flip(step: number) {
   if (!state || state.items.length < 2) return;
+  if (state.guard) {
+    flipOthers(step);
+    return;
+  }
   const count = state.items.length;
   const next = (currentIndex(state.items) + step + count) % count;
   currentKey = state.items[next]?.key;
   flipped = true;
+  render();
+}
+
+function flipOthers(step: number) {
+  if (!state || state.items.length < 2) return;
+  const count = state.items.length;
+  otherOffset = (((otherOffset + step) % count) + count) % count;
+  otherFlipped = true;
   render();
 }
 
@@ -234,6 +248,110 @@ function fullRow(current: IslandState) {
   return [pill, peek];
 }
 
+function guardButton(label: string, primary: boolean, action: Record<string, unknown>) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = primary ? "guard-btn primary" : "guard-btn";
+  button.textContent = label;
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    send({ kind: "guard", action });
+  });
+  return button;
+}
+
+function guardRows(current: IslandState) {
+  const guard = current.guard;
+  if (!guard) return [];
+  const nodes: HTMLElement[] = [];
+  for (const row of guard.rows) {
+    const pill = document.createElement("div");
+    pill.className = `pill guard ${row.mode}`;
+    const dot = document.createElement("span");
+    dot.className = "guard-dot";
+    const text = document.createElement("span");
+    text.className = "guard-text";
+    text.textContent = row.text;
+    statusTooltip(text, row.text, text);
+    pill.append(face(row.avatar), dot, text);
+    if (row.showEscHint) {
+      const hint = document.createElement("span");
+      hint.className = "guard-hint";
+      hint.textContent = guard.labels.escHint;
+      pill.append(hint);
+    }
+    if (row.canPause)
+      pill.append(guardButton(guard.labels.pause, false, { kind: "pause", botId: row.botId }));
+    if (row.canResume)
+      pill.append(guardButton(guard.labels.resume, false, { kind: "resume", botId: row.botId }));
+    const stop = guardButton(guard.labels.stop, true, { kind: "stop", botId: row.botId });
+    stop.title = guard.labels.hint;
+    pill.append(stop);
+    nodes.push(pill);
+    if (row.confirm) {
+      const ask = document.createElement("div");
+      ask.className = "guard-confirm";
+      const question = document.createElement("span");
+      question.className = "guard-text";
+      question.textContent = row.confirm.text;
+      statusTooltip(question, row.confirm.text, question);
+      ask.append(
+        question,
+        guardButton(guard.labels.skip, false, {
+          kind: "foreground",
+          requestId: row.confirm.requestId,
+          allow: false,
+        }),
+        guardButton(row.confirm.allowLabel ?? guard.labels.allow, true, {
+          kind: "foreground",
+          requestId: row.confirm.requestId,
+          allow: true,
+        }),
+      );
+      nodes.push(ask);
+    }
+  }
+  if (current.items.length > 0) {
+    const count = current.items.length;
+    otherOffset = ((otherOffset % count) + count) % count;
+    const rotated = [...current.items.slice(otherOffset), ...current.items.slice(0, otherOffset)];
+    const summary = rotated.map((item) => `${item.name} ${item.text}`).join(" · ");
+    const lineText = current.labels.othersWorking
+      .replace("{count}", String(count))
+      .replace("{summary}", summary);
+    const others = document.createElement("div");
+    others.className = "guard-others";
+    const text = document.createElement("span");
+    text.className = otherFlipped ? "guard-others-text flip" : "guard-others-text";
+    text.textContent = lineText;
+    const leading = rotated[0];
+    if (leading) {
+      text.setAttribute("role", "button");
+      text.setAttribute("aria-label", leading.open);
+      text.addEventListener("click", (event) => {
+        event.stopPropagation();
+        send({ kind: "open", key: leading.key });
+      });
+    }
+    statusTooltip(text, lineText, text);
+    others.append(text);
+    if (count > 1) {
+      const cycle = document.createElement("button");
+      cycle.type = "button";
+      cycle.className = "guard-cycle";
+      cycle.textContent = current.labels.cycle;
+      cycle.setAttribute("aria-label", current.labels.next);
+      cycle.addEventListener("click", (event) => {
+        event.stopPropagation();
+        flipOthers(1);
+      });
+      others.append(cycle);
+    }
+    nodes.push(others);
+  }
+  return nodes;
+}
+
 function avatarsRow(current: IslandState) {
   const pill = document.createElement("div");
   pill.className = "pill avatars";
@@ -295,19 +413,32 @@ function render() {
   if (!host || !state) return;
   document.documentElement.dataset.theme = state.theme;
   document.documentElement.style.setProperty("--island-opacity", String(state.opacity / 100));
+  // The pill's own width decides the window's; main still clamps the window to the work area.
+  document.documentElement.style.setProperty("--island-room", `${window.screen.availWidth}px`);
   if (pointerDown) {
     // Replacing `.pill` between pointerdown and pointerup causes Chromium to drop the click event.
     pendingRender = true;
     return;
   }
   pendingRender = false;
-  // Avatars only, unless someone waits for the user: then who and what, without a hover.
+  // Computer-use is always top-priority and stays pinned above concurrent Bots.
   const waiting = state.items.some((item) => item.waiting);
-  const rows =
-    state.mode === "avatars" && !hovering && !waiting ? avatarsRow(state) : fullRow(state);
+  const rows = state.guard
+    ? guardRows(state)
+    : state.mode === "avatars" && !hovering && !waiting
+      ? avatarsRow(state)
+      : fullRow(state);
   host.replaceChildren(...rows);
   flipped = false;
+  otherFlipped = false;
   report(host);
+  if (state.guard) {
+    if (ticker) {
+      clearInterval(ticker);
+      ticker = undefined;
+    }
+    return;
+  }
   ticker ??= setInterval(() => {
     if (!state) return;
     for (const time of document.querySelectorAll<HTMLElement>(".time"))
@@ -318,6 +449,8 @@ function render() {
 ipcRenderer.on(LIVE_ISLAND_STATE, (_event, raw: unknown) => {
   if (raw === null) {
     state = undefined;
+    otherOffset = 0;
+    otherFlipped = false;
     hovering = false;
     pointerDown = false;
     pendingRender = false;
@@ -376,7 +509,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (
       event.target instanceof Element &&
       event.target.closest(".pill") &&
-      !event.target.closest(".nav, .arrow")
+      !event.target.closest(".nav, .arrow, .guard-btn, .guard-cycle, .guard-confirm")
     ) {
       dragState = {
         pointerId: event.pointerId,
@@ -419,7 +552,7 @@ window.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("blur", releasePointer);
   // Resizing or showing a window under a stationary cursor can synthesize mouseenter.
   host?.addEventListener("pointermove", () => {
-    if (hovering || dragState?.dragging || state?.mode !== "avatars") return;
+    if (hovering || dragState?.dragging || state?.guard || state?.mode !== "avatars") return;
     hovering = true;
     render();
   });
@@ -428,7 +561,7 @@ window.addEventListener("DOMContentLoaded", () => {
     hovering = false;
     wheel = 0;
     lastWheel = -Infinity;
-    if (state?.mode === "avatars") render();
+    if (!state?.guard && state?.mode === "avatars") render();
   });
   window.addEventListener("wheel", onWheel, { passive: true });
   ipcRenderer.send(LIVE_ISLAND_READY);

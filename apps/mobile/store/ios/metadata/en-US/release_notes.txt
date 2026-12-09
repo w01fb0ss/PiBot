@@ -1,0 +1,1 @@
+First release for iPhone and iPad. Pair with the Pi Bot desktop app to chat with your Bots, follow tasks and approve risky steps from your phone.

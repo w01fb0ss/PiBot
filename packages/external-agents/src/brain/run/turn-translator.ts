@@ -16,6 +16,9 @@ import { maskAccount } from "../privacy/account-mask.ts";
 
 /** Steps one turn records; an agent looping on tiny calls cannot flood the database. */
 const MAX_STEPS = 500;
+/** How much of a command step's output the sandbox check reads (its denial lines come last). */
+const PRINTED_SCAN_CHARS = 16 * 1024;
+const PRINTED_STEPS = 32;
 
 const STEP_TOOL: Record<ToolKind, string> = {
   execute: "run_command",
@@ -83,6 +86,12 @@ function commandInput(raw: unknown) {
     "filepath",
     "path",
     "Path",
+    // Antigravity's own argument names (write/edit, view, list, grep, find).
+    "TargetFile",
+    "AbsolutePath",
+    "DirectoryPath",
+    "SearchPath",
+    "SearchDirectory",
     "pattern",
     "url",
     "searchTerm",
@@ -124,6 +133,8 @@ export class TurnTranslator {
   private readonly steps = new Map<string, Step>();
   /** Command output an agent streams in pieces (Codex), the tail per step. */
   private readonly terminal = new Map<string, string>();
+  /** The tail of what each command step printed, unredacted, only for the sandbox check. */
+  private readonly printed = new Map<string, string>();
   private permissionRefusalFallback = false;
   private stepsSinceText = false;
   /**
@@ -256,6 +267,16 @@ export class TurnTranslator {
     }
   }
 
+  /**
+   * What an ended step printed and its exit code, as the agent reported them, for the check of
+   * whether the sandbox refused it. Taken once: the output is dropped here.
+   */
+  takeOutcome(toolCallId: string) {
+    const output = this.printed.get(toolCallId) ?? "";
+    this.printed.delete(toolCallId);
+    return { output, exitCode: this.steps.get(toolCallId)?.exitCode };
+  }
+
   /** Pi Bot tool names the agent's steps resemble (a group step's completion reads them). */
   toolNames() {
     return [...new Set([...this.steps.values()].map((step) => step.tool))];
@@ -343,6 +364,16 @@ export class TurnTranslator {
     const rawText = fromRaw.join("\n").trim();
     const extra = fromContent.filter((text) => text.trim() && !rawText.includes(text.trim()));
     const output = [rawText, ...extra].filter(Boolean).join("\n").trim();
+    if (output) {
+      // Agents label some commands by what they do (a read, a search), so every step's output is
+      // kept until the step ends; only the latest few, in case a step never reports its end.
+      this.printed.delete(id);
+      this.printed.set(id, output.slice(-PRINTED_SCAN_CHARS));
+      if (this.printed.size > PRINTED_STEPS) {
+        const oldest = this.printed.keys().next().value;
+        if (oldest !== undefined) this.printed.delete(oldest);
+      }
+    }
     const input = commandInput(update.rawInput);
     if (input && !detail?.input) {
       detail ??= this.newDetail(step, update.kind);

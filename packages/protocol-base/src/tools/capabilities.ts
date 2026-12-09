@@ -167,7 +167,7 @@ export const GENERAL_TOOLS = [
   "memory_update",
   "memory_remove",
   "memory_search",
-  "memory_read",
+  "memory_get",
   "personal_todo",
   "todo_list",
   "todo_update",

@@ -14,16 +14,24 @@ export function KeychainErrorCard({
   busy = false,
   retryLabel,
   platform,
+  timeout = false,
 }: {
   onRetry?(): void;
   busy?: boolean;
   retryLabel?: string;
   platform?: string;
+  timeout?: boolean;
 }) {
   const t = useT();
   const { peer } = useRpc();
   const [asking, setAsking] = useState(false);
   const os = keychainPlatform(platform);
+  const titleKey = timeout
+    ? (`keychain.error.timeout.title.${os}` as const)
+    : (`keychain.error.title.${os}` as const);
+  const bodyKey = timeout
+    ? (`keychain.error.timeout.body.${os}` as const)
+    : (`keychain.error.body.${os}` as const);
   // The brain backs off for thirty seconds after a failure; a retry the user asked for must reach
   // the system prompt now, or the button looks dead.
   const retry = () => {
@@ -41,8 +49,8 @@ export function KeychainErrorCard({
     <div className={styles.card} role="alert">
       <IconTile icon="key" tone="red" size="md" className={styles.icon} />
       <div className={styles.body}>
-        <strong className={styles.title}>{t(`keychain.error.title.${os}`)}</strong>
-        <p className={styles.text}>{t(`keychain.error.body.${os}`)}</p>
+        <strong className={styles.title}>{t(titleKey)}</strong>
+        <p className={styles.text}>{t(bodyKey)}</p>
         {onRetry && (
           <div className={styles.actions}>
             <Button

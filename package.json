@@ -1,6 +1,6 @@
 {
   "name": "pibot",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -54,6 +54,7 @@
     "release:prepare": "node tools/release/bump-version.mjs",
     "release:sync-public": "node tools/dev/internal-tool.ts tools/release/sync-public.mjs",
     "release:publish": "node tools/release/publish.mjs",
+    "release:verify-mac": "node apps/desktop/scripts/package/verify-notarization.ts",
     "runner:package": "node apps/runner/scripts/package.ts",
     "stats:downloads": "node tools/stats/downloads.ts",
     "stats:usage": "node tools/stats/usage.ts",

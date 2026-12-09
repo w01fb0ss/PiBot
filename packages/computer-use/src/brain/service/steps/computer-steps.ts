@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { ComputerRunContext } from "@pibot/brain/kit";
+import { type ComputerRunContext, imageDimensions } from "@pibot/brain/kit";
 import {
   type ComputerApp,
   type ComputerStep,
@@ -9,7 +9,10 @@ import {
   type ComputerStepHandoff,
   type ComputerStepMethod,
   type ComputerStepPage,
+  type ComputerStepReason,
   type ComputerStepResult,
+  EVIDENCE_SCREENSHOT_MAX_EDGE,
+  EVIDENCE_SCREENSHOT_MAX_PIXELS,
   IdSchema,
   IMAGE_LIMIT,
   type ImageContent,
@@ -48,6 +51,7 @@ export interface StepInput {
   page?: ComputerStepPage;
   /** The step waits on (or waited on) a "come help for a moment" card. */
   handoff?: ComputerStepHandoff;
+  reason?: ComputerStepReason;
 }
 
 /**
@@ -120,6 +124,7 @@ export class ComputerSteps {
             }
           : {}),
         ...(input.handoff ? { handoff: input.handoff } : {}),
+        ...(input.reason ? { reason: input.reason } : {}),
       });
       this.local.deps.peer.emit("computer.step", { step });
       this.local.observeStep(context, step);
@@ -137,7 +142,7 @@ export class ComputerSteps {
   async finishHandoff(
     context: ComputerRunContext,
     stepId: string,
-    input: Pick<StepInput, "stage" | "target" | "result" | "image" | "action"> & {
+    input: Pick<StepInput, "stage" | "target" | "result" | "image" | "action" | "reason"> & {
       handoff: ComputerStepHandoff;
     },
   ): Promise<ComputerStep | undefined> {
@@ -149,6 +154,7 @@ export class ComputerSteps {
         stage: input.stage,
         target: plain(this.local.deps.redactor.redact(input.target), 500),
         screenshotPath: await this.saveImage(context.botId, input.image),
+        ...(input.reason ? { reason: input.reason } : {}),
         ...(action ? { action } : {}),
       });
       if (step) {
@@ -174,12 +180,30 @@ export class ComputerSteps {
     return { path, name, botId: found.botId };
   }
 
-  async view(stepId: string, signal: AbortSignal): Promise<ImageContent> {
+  async view(stepId: string, signal: AbortSignal, format?: "png"): Promise<ImageContent> {
     const { path, name } = await this.file(stepId);
     const bytes = await readFile(path, { signal });
     if (bytes.length > IMAGE_LIMIT)
-      throw new RpcError(RpcErrorCodes.invalidParams, "computer_screenshot_missing");
-    return { type: "image", data: bytes.toString("base64"), mimeType: mime(name) };
+      throw new RpcError(
+        RpcErrorCodes.invalidParams,
+        format ? "group_evidence_too_large" : "computer_screenshot_missing",
+      );
+    const image = { type: "image" as const, data: bytes.toString("base64"), mimeType: mime(name) };
+    if (!format) return image;
+    const size = imageDimensions(bytes, image.mimeType);
+    if (!size?.width || !size.height)
+      throw new RpcError(RpcErrorCodes.invalidParams, "group_evidence_format_unavailable");
+    if (
+      size.width > EVIDENCE_SCREENSHOT_MAX_EDGE ||
+      size.height > EVIDENCE_SCREENSHOT_MAX_EDGE ||
+      size.width * size.height > EVIDENCE_SCREENSHOT_MAX_PIXELS
+    )
+      throw new RpcError(RpcErrorCodes.invalidParams, "group_evidence_too_large");
+    if (image.mimeType === "image/png") return image;
+    const attachments = this.local.deps.host.attachments;
+    if (!attachments?.evidencePng)
+      throw new RpcError(RpcErrorCodes.unsupported, "group_evidence_format_unavailable");
+    return attachments.evidencePng(image, signal);
   }
 
   async thumbnail(stepId: string, signal: AbortSignal): Promise<ThumbnailContent> {

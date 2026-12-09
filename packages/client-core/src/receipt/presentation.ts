@@ -150,6 +150,8 @@ export function receiptSummaryChips(r: RunReceipt, t: T): ReceiptChip[] {
   };
   add("files", r.outputs.filesTotal, "receipt.chip.files");
   add("commands", r.actions.commands, "receipt.chip.commands");
+  if ((r.actions.outsideSandbox ?? 0) > 0)
+    chips.push({ id: "outsideSandbox", text: t("receipt.chip.outsideSandbox"), tone: "warn" });
   add("approvals", r.approvals.asked, "receipt.chip.approvals");
   add("delivered", r.outputs.attachments, "receipt.chip.delivered");
   add("sent", sentTotal(r), "receipt.chip.sent");
@@ -224,6 +226,8 @@ export function receiptChips(r: RunReceipt, t: T): ReceiptChip[] {
   );
   add("files", r.outputs.filesTotal, "receipt.chip.files");
   add("commands", r.actions.commands, "receipt.chip.commands");
+  if ((r.actions.outsideSandbox ?? 0) > 0)
+    chips.push({ id: "outsideSandbox", text: t("receipt.chip.outsideSandbox"), tone: "warn" });
   add("approvals", r.approvals.asked, "receipt.chip.approvals");
   add("delivered", r.outputs.attachments, "receipt.chip.delivered");
   add("sent", sentTotal(r), "receipt.chip.sent");
@@ -446,6 +450,7 @@ export function receiptSections(
         : grouped(r.actions.commands),
       ...(r.actions.failedCommands ? { tone: "warn" as const } : {}),
     });
+  actions.push(...count("receipt.actions.outsideSandbox", r.actions.outsideSandbox ?? 0, "warn"));
   actions.push(...count("receipt.actions.drafts", r.actions.sentDrafts));
   actions.push(...count("receipt.outputs.attachments", r.outputs.attachments));
   actions.push(...count("receipt.actions.delegated", r.actions.delegated));

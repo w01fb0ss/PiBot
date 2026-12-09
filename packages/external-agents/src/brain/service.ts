@@ -40,6 +40,7 @@ import { CLAUDE_SESSION_OPTIONS } from "./acp/claude-options.ts";
 import type { LaunchDeps } from "./acp/launch.ts";
 import { withMode, withPreferences, withSetting } from "./acp/session-options.ts";
 import { type AdapterAgent, AdapterStore, isAdapterAgent } from "./adapters/adapter-install.ts";
+import { CODEX_MANAGED_APPROVALS } from "./adapters/codex-adapter-patch.ts";
 import { CODEX_PROFILE_MODE, codexLauncher } from "./adapters/codex-launch.ts";
 import { pibotMcpServer } from "./bridge/bridge-config.ts";
 import { PibotBridge } from "./bridge/bridge-server.ts";
@@ -72,10 +73,7 @@ function workingPreferences(
 ): AgentPreferences {
   if (!preferences.mode) return preferences;
   const hiddenCodexMode =
-    agentId === "codex" &&
-    platform !== "win32" &&
-    preferences.mode !== CODEX_PROFILE_MODE &&
-    preferences.mode !== "agent-full-access";
+    agentId === "codex" && platform !== "win32" && preferences.mode !== CODEX_PROFILE_MODE;
   if (!hiddenCodexMode && !unconfirmedMode(agentId, preferences)) return preferences;
   const { mode: _hidden, modeConfirmed: _confirmed, ...rest } = preferences;
   return rest;
@@ -112,6 +110,9 @@ export class ExternalAgentsService {
     string,
     import("@pibot/external-agents-contract").AgentAccountStatus
   >();
+
+  // Keep the last initialize result even after the process idles out.
+  private readonly imageCapabilities = new Map<string, boolean>();
 
   constructor(private readonly deps: ServiceDeps) {
     this.bots = new ExternalAgentBotsRepo(deps.db);
@@ -151,7 +152,18 @@ export class ExternalAgentsService {
         this.rememberBotOptions(key.botId, options);
         deps.optionsChanged?.(key);
       },
+      (botId, acceptsImages) => this.rememberImageCapability(botId, acceptsImages),
     );
+  }
+
+  private rememberImageCapability(botId: string, acceptsImages: boolean) {
+    if (this.imageCapabilities.get(botId) === acceptsImages) return;
+    this.imageCapabilities.set(botId, acceptsImages);
+    this.deps.optionsChanged?.({ botId });
+  }
+
+  acceptsImages(botId: string): boolean | null {
+    return this.imageCapabilities.get(botId) ?? null;
   }
 
   accountStatus(botId: string) {
@@ -423,6 +435,8 @@ export class ExternalAgentsService {
     if (!(await this.adapters.installed(agent))) throw new AgentRunError("agent_unavailable");
     const env: Record<string, string> = { [descriptor.launch.adapter.programEnv]: program };
     const readRoots: string[] = [];
+    if (record.agentId === "codex")
+      env[CODEX_MANAGED_APPROVALS] = this.deps.platform === "win32" ? "native" : "outer";
     if (record.agentId === "codex" && this.deps.platform !== "win32") {
       const launcher = await codexLauncher(this.deps.dataDir, program);
       env[descriptor.launch.adapter.programEnv] = launcher.path;
@@ -593,7 +607,12 @@ export class ExternalAgentsService {
     const cwd = join(this.deps.dataDir, "bots", record.botId, "home");
     await mkdir(cwd, { recursive: true });
     // Discovery also leaves an empty session in the agent's history, even without a prompt.
-    const sessions = new AgentSessions({ ...this.deps, version: this.deps.version }, () => {});
+    const sessions = new AgentSessions(
+      { ...this.deps, version: this.deps.version },
+      () => {},
+      undefined,
+      (botId, acceptsImages) => this.rememberImageCapability(botId, acceptsImages),
+    );
     let options: AgentSessionOptions;
     try {
       const session = await sessions.open({
@@ -675,28 +694,32 @@ export class ExternalAgentsService {
   /**
    * Codex under Pi Bot's sandbox (macOS / Linux): its own sandboxed modes (Read-only, Workspace
    * access, Auto review) fail every command, because Codex's sandbox cannot nest in Pi Bot's
-   * (`sandbox_apply: Operation not permitted`). Only the modes that work are offered: Pi Bot's
-   * permission profile under a readable name, and Codex's full access.
+   * (`sandbox_apply: Operation not permitted`). Pi Bot offers its own permission
+   * profile under a readable name.
    */
   private present(botId: string, options: AgentSessionOptions): AgentSessionOptions {
-    if (
-      this.bots.get(botId)?.agentId !== "codex" ||
-      this.deps.platform === "win32" ||
-      !options.mode
-    )
-      return options;
+    if (this.bots.get(botId)?.agentId !== "codex") return options;
+    // Native review does not accept per-turn policy overrides. Pi Bot's own review remains available.
+    const presented = {
+      ...options,
+      commands: options.commands.filter(({ name }) => !/^review(?:-branch|-commit)?$/.test(name)),
+    };
+    if (this.deps.platform === "win32" || !options.mode) return presented;
+    const profile = options.mode.options.find((item) => item.id === CODEX_PROFILE_MODE);
+    if (!profile) return presented;
     const zh = this.deps.language() === "zh";
-    const working = options.mode.options
-      .filter((item) => item.id === CODEX_PROFILE_MODE || item.id === "agent-full-access")
-      .map((item) =>
-        item.id === CODEX_PROFILE_MODE
-          ? {
-              ...item,
-              name: zh ? "Pi Bot 沙箱（不逐条询问）" : "Pi Bot sandbox (no per-command asks)",
-            }
-          : item,
-      );
-    return working.length ? { ...options, mode: { ...options.mode, options: working } } : options;
+    return {
+      ...presented,
+      mode: {
+        ...options.mode,
+        options: [
+          {
+            ...profile,
+            name: zh ? "Pi Bot 沙箱（命令审批）" : "Pi Bot sandbox (command approvals)",
+          },
+        ],
+      },
+    };
   }
 
   /**

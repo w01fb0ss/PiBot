@@ -6,6 +6,7 @@ import {
 import { IdSchema } from "../core/ids.ts";
 import { ApprovalStatusSchema, RiskSchema } from "../permissions/approvals.ts";
 import { PolicyStepSchema } from "../permissions/policy-explain.ts";
+import { SkillToolOfferSchema } from "../skills/skills.ts";
 
 const text = z.string().min(1);
 const time = z.iso.datetime();
@@ -27,6 +28,19 @@ export type CodeAnalysis = z.infer<typeof CodeAnalysisSchema>;
 
 /** A navigation or recovery action emitted by the brain, never parsed from tool or message text. */
 export const ToolSettingsActionSchema = z.union([
+  z.strictObject({
+    kind: z.literal("open_skill"),
+    skillId: IdSchema,
+    botId: IdSchema,
+    groupId: IdSchema.optional(),
+    name: text,
+    /** The missing program; with `offer` Pi Bot can install it, otherwise the card shows how to. */
+    program: z
+      .string()
+      .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
+      .optional(),
+    offer: SkillToolOfferSchema.optional(),
+  }),
   z.strictObject({
     kind: z.literal("open_settings"),
     page: z.enum(["models", "connections", "passwords"]),
@@ -76,6 +90,8 @@ export const ToolCallRecordSchema = z.strictObject({
     .optional(),
   /** Allowed by the conversation's YOLO switch instead of a card. */
   yolo: z.strictObject({ risk: RiskSchema }).optional(),
+  /** Ran outside the sandbox (e.g. a built-in pinned plugin or approved outside-sandbox command). */
+  outsideSandbox: z.literal(true).optional(),
 });
 export const ToolCallEvents = {
   "chat.tool": z.strictObject({
@@ -108,6 +124,8 @@ export const ToolCallEvents = {
       .optional(),
     /** This step was allowed by the conversation's YOLO switch, without a card. */
     yolo: z.strictObject({ risk: RiskSchema }).optional(),
+    /** Ran outside the sandbox. */
+    outsideSandbox: z.literal(true).optional(),
   }),
 } as const;
 const _botId = z.strictObject({ botId: IdSchema });

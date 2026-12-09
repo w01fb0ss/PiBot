@@ -1,4 +1,9 @@
-import { receiptBudgetRaise, receiptSections, receiptSummaryChips } from "@pibot/client-core";
+import {
+  receiptBudgetRaise,
+  receiptSections,
+  receiptSummaryChips,
+  runOriginLine,
+} from "@pibot/client-core";
 import type { AgentTurnFacts } from "@pibot/external-agents-contract";
 import type { RunReceipt as Receipt } from "@pibot/protocol";
 import { PopupMenu, RevealFileButton, useNavigation, useRpc, useT } from "@pibot/renderer-kit";
@@ -111,6 +116,7 @@ export const RunReceipt = memo(function RunReceipt({
         ...summaryChips.filter((chip) => chip.id !== "outcome"),
       ]
     : summaryChips;
+  const origin = runOriginLine(data, t);
   const summary = chips.map((chip) => chip.text).join(" · ");
   return (
     <section className={frame} aria-label={t("receipt.title")}>
@@ -137,6 +143,7 @@ export const RunReceipt = memo(function RunReceipt({
           <Icon name="chevron" size={13} className={open ? styles.up : undefined} />
         </button>
       </div>
+      {origin && <p className={styles.origin}>{origin}</p>}
       {data.groupExecution && <GroupExecutionFact fact={data.groupExecution} />}
       <div id={id} hidden={!open}>
         {data.trigger && (

@@ -16,7 +16,7 @@ import { createViolationMonitor } from "../sandbox/violation-monitor.ts";
 import { verifyWorkspace } from "../sandbox/workspace.ts";
 import { type BackgroundProcessRecord, createBackgroundJobs } from "./background.ts";
 import type { CommandDependencies } from "./command-context.ts";
-import { commandFailure } from "./command-diagnostics.ts";
+import { commandFailure, snapshotReporter } from "./command-diagnostics.ts";
 import { createCommandLauncher } from "./command-launch.ts";
 import { createCommandRunner } from "./command-run.ts";
 import { createCommandTemps } from "./command-temp.ts";
@@ -52,6 +52,7 @@ export function createExec(options: ExecOptions) {
       if (event.phase === "recovered") sandbox.confirmProbeCleanup();
       options.onBackgroundDrain?.(event);
     },
+    snapshotReporter: (id) => snapshotReporter(options, id),
     onMonitorFailure: (id) =>
       commandFailure(
         options,

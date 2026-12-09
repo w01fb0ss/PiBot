@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useRpc } from "../../rpc/context.ts";
 import { useT } from "../../settings/context.ts";
-import { isKeychainError, isKeychainErrorKey } from "../keychain-error.ts";
+import { isKeychainError, isKeychainErrorKey, isKeychainTimeoutError } from "../keychain-error.ts";
 import { SetupError } from "./setup-error.ts";
 
 export function useTask(scope?: unknown) {
@@ -44,9 +44,11 @@ export function useTask(scope?: unknown) {
       const key =
         failure instanceof SetupError
           ? failure.key
-          : isKeychainError(failure)
-            ? "models.secretStoreTemporary"
-            : "setup.failed";
+          : isKeychainTimeoutError(failure)
+            ? "models.secretStoreTimeout"
+            : isKeychainError(failure)
+              ? "models.secretStoreTemporary"
+              : "setup.failed";
       // Only retain the action for one-click retry when a keychain failure interrupted it;
       // release it immediately on success, another run, or unmount.
       lastAction.current = isKeychainErrorKey(key) ? action : undefined;

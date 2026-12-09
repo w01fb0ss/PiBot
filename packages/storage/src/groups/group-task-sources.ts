@@ -4,6 +4,7 @@ import {
   GroupTaskSchema,
   type KernelMethodParams,
   type KernelMethodResults,
+  RunStopCauseSchema,
 } from "@pibot/protocol-base";
 import { ConversationsRepo } from "../conversations/conversations.ts";
 import { modelOverrideProjection } from "../database/model-override.ts";
@@ -31,7 +32,7 @@ export class GroupTaskSourcesRepo {
       WHERE t.id=?`)
       .run(messageId, taskId);
   }
-  decorate({ modelOverride, ...row }: Record<string, unknown>) {
+  decorate({ modelOverride, ...row }: Record<string, unknown>, includeQueueStop?: true) {
     const source = this.db
       .prepare(`SELECT s.kind,s.message_id AS messageId,
       s.conversation_id AS conversationId,s.batch_message_id AS batchMessageId,
@@ -55,6 +56,7 @@ export class GroupTaskSourcesRepo {
         String(row.assigneeBotId),
         String(row.threadConversationId),
         row.status === "open",
+        includeQueueStop,
       ),
       source: source
         ? { ...source, available: source.available === 1 }
@@ -95,17 +97,26 @@ export class GroupTaskSourcesRepo {
     botId: string,
     threadId: string,
     open: boolean,
+    includeQueueStop?: true,
   ) {
     const waiting = this.db
       .prepare(`SELECT c.bot_id FROM runs c JOIN runs p ON p.id=c.parent_run_id
-      WHERE p.task_id=? AND c.group_id=? AND c.kind='wake' AND c.trigger_key LIKE 'tool:%'
-      AND c.status IN ('queued','running') ORDER BY c.created_at DESC,c.id DESC LIMIT 1`)
+      WHERE p.task_id=? AND c.group_id=? AND c.kind='wake' AND (c.trigger_key LIKE 'tool:%' OR c.trigger_key GLOB '*:ask_bot')
+      AND c.status IN ('queued','running') ORDER BY c.rowid DESC LIMIT 1`)
       .get(taskId, groupId);
     if (waiting) return { state: "waiting", waitingForBotId: String(waiting.bot_id) };
     const run = this.db
-      .prepare(`SELECT id,status,automatic,error_code,message_id FROM runs WHERE task_id=? AND group_id=?
-      ORDER BY (status='running') DESC,(status='queued') DESC,created_at DESC,id DESC LIMIT 1`)
+      .prepare(`SELECT id,status,automatic,error_code,message_id,started_at,stop_reason
+      FROM runs WHERE task_id=? AND group_id=?
+      ORDER BY (status='running') DESC,(status='queued') DESC,created_at DESC,rowid DESC LIMIT 1`)
       .get(taskId, groupId);
+    const queueStop =
+      includeQueueStop &&
+      run?.status === "aborted" &&
+      run.started_at === null &&
+      run.stop_reason !== "aborted"
+        ? RunStopCauseSchema.shape.code.safeParse(run.stop_reason).data
+        : undefined;
     const approval =
       run &&
       this.db
@@ -129,7 +140,7 @@ export class GroupTaskSourcesRepo {
       run?.status === "aborted" ||
       (run?.automatic === 1 && (paused?.paused === 1 || paused?.limited === 1))
     )
-      return { state: "paused" };
+      return { state: "paused", ...(queueStop ? { queueStop } : {}) };
     if (run?.status === "queued") return { state: "waiting" };
     // A request too large for the model's window reads like a full context, with the same retry.
     if (open && run?.status === "error" && run.error_code === "context_too_large")
@@ -232,10 +243,11 @@ export class GroupTaskSourcesRepo {
     const collaborations = ids.length
       ? this.db
           .prepare(`SELECT p.message_id AS messageId,
-      c.id AS runId,c.bot_id AS targetBotId,CASE WHEN t.id IS NOT NULL THEN c.conversation_id ELSE NULL END AS threadId,c.status
+      c.id AS runId,c.bot_id AS targetBotId,c.status,c.started_at,c.stop_reason,
+      CASE WHEN t.thread_conversation_id=c.conversation_id THEN c.conversation_id ELSE NULL END AS threadId
       FROM runs c JOIN runs p ON p.id=c.parent_run_id AND p.group_id=c.group_id
       LEFT JOIN group_tasks t ON t.id=c.task_id AND t.group_id=c.group_id
-      WHERE c.group_id=? AND c.kind='wake' AND c.trigger_key LIKE 'tool:%'
+      WHERE c.group_id=? AND c.kind='wake' AND (c.trigger_key LIKE 'tool:%' OR c.trigger_key GLOB '*:ask_bot')
       AND p.message_id IN (${ids.map(() => "?").join(",")}) ORDER BY c.created_at,c.id LIMIT 200`)
           .all(params.groupId, ...ids)
       : [];
@@ -250,13 +262,23 @@ export class GroupTaskSourcesRepo {
           done: Number(plan.done),
         };
       }),
-      collaborations: collaborations.map((r) => ({
-        messageId: String(r.messageId),
-        targetBotId: String(r.targetBotId),
-        runId: String(r.runId),
-        threadId: r.threadId === null ? null : String(r.threadId),
-        status: r.status as "queued" | "running" | "done" | "error" | "aborted",
-      })),
+      collaborations: collaborations.map((r) => {
+        const queueStop =
+          params.includeQueueStop &&
+          r.status === "aborted" &&
+          r.started_at === null &&
+          r.stop_reason !== "aborted"
+            ? RunStopCauseSchema.shape.code.safeParse(r.stop_reason).data
+            : undefined;
+        return {
+          messageId: String(r.messageId),
+          targetBotId: String(r.targetBotId),
+          runId: String(r.runId),
+          threadId: r.threadId === null ? null : String(r.threadId),
+          status: r.status as "queued" | "running" | "done" | "error" | "aborted",
+          ...(queueStop ? { queueStop } : {}),
+        };
+      }),
     };
   }
 }

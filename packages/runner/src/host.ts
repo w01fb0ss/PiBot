@@ -747,6 +747,8 @@ async function attachRunnerSession(options: SessionOptions, detached: () => void
       if (!options.computer)
         throw new RpcError(RpcErrorCodes.unsupported, "runner_computer_unsupported");
       const host = options.computer;
+      if (method === "host.computer.bringToFront")
+        throw new RpcError(RpcErrorCodes.unsupported, "runner_foreground_unsupported");
       const params = HostComputerMethods[method].params.parse(input);
       const cleanup = method === "host.computer.grants.revoke";
       const execute = async () => {

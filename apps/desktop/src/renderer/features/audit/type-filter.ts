@@ -1,4 +1,4 @@
-import { auditFilters, auditKinds, auditMatches } from "@pibot/client-core";
+import { auditFilters, auditGroup, auditKinds } from "@pibot/client-core";
 import type { AuditCountBucket } from "@pibot/protocol";
 
 export const activityTypes = [...auditFilters, "computer", "background"] as const;
@@ -38,13 +38,12 @@ export function activityTypeCounts(
       continue;
     }
     if (!bucket.kind) continue;
+    // The count query already decided "internal" from the full record (the quiet-record rules
+    // look at detail fields a bucket does not carry), so only the group is projected here.
+    if (bucket.internal && !showInternal) continue;
     const entry = {
       kind: bucket.kind,
-      summary: "",
-      detail: {
-        internal: bucket.internal,
-        ...(bucket.category ? { category: bucket.category } : {}),
-      },
+      detail: bucket.category ? { category: bucket.category } : {},
     };
     for (const filter of auditFilters) {
       const kinds = auditKinds(filter);
@@ -52,7 +51,7 @@ export function activityTypeCounts(
       // The kind prefilter also keeps category-dependent groups (denied send) on one side.
       if (
         (kinds.includes(undefined) || kinds.includes(bucket.kind)) &&
-        auditMatches(entry, filter, showInternal)
+        (filter === "all" || auditGroup(entry) === filter)
       )
         counts[filter] += bucket.count;
     }

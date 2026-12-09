@@ -18,6 +18,8 @@ export const piSettingsZh = {
   "piSettings.risk.remote": "风险：连接服务可能看到 IP 地址和连接信息。聊天和文件保持端到端加密。",
   "piSettings.risk.browser": "风险：Pi Bot 可能使用你已登录的浏览器及其中的账号。",
   "piSettings.risk.yolo": "风险：开启后，此话题中的普通审批可能直接通过。",
+  "piSettings.yoloWindowsCommandsAsk":
+    "这台电脑尚未同意直接运行普通命令，开启后普通命令仍会逐条询问，直到你在电脑上同意，或在手机审批卡上验证并同意。",
   "piSettings.extractionCost": "每天提炼记忆的预算（美元）",
   "piSettings.extractionBudget": "每天提炼记忆的用量上限",
   "piSettings.pauseWhenAway": "长时间未打开时暂停例行任务",
@@ -97,6 +99,8 @@ export const piSettingsEn = {
     "Risk: Connection services may see IP addresses and connection metadata. Chats and files stay end-to-end encrypted.",
   "piSettings.risk.browser": "Risk: Pi Bot may use your signed-in browser and its accounts.",
   "piSettings.risk.yolo": "Risk: Turning this on can release ordinary approvals in this topic.",
+  "piSettings.yoloWindowsCommandsAsk":
+    "This computer hasn’t agreed to run ordinary commands directly, so they still ask each time until you agree on the computer, or verify and agree on an approval card on your phone.",
   "piSettings.extractionCost": "Daily memory extraction budget (USD)",
   "piSettings.extractionBudget": "Daily memory extraction usage limit",
   "piSettings.pauseWhenAway": "Pause routines after time away",

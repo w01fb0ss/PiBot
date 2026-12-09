@@ -25,6 +25,7 @@ import { electronDisplays, nativeImageCodec } from "./computer-host-media.ts";
 import { createMacAutomation } from "./mac-automation.ts";
 import { createMacCuaRuntime } from "./mac-cua-runtime.ts";
 import { createMacPermissionProbe } from "./mac-permission-probe.ts";
+import { createWindowsAppListHost } from "./win-app-list-host.ts";
 
 type Method = keyof HostComputerParams;
 export type ComputerHost = ReturnType<typeof createComputerHost>;
@@ -58,10 +59,16 @@ function ownerFailure(code: string, error: unknown): string {
 export function createComputerHost(options: {
   logger: Logger;
   platform?: NodeJS.Platform;
+  /** Built main output directory (used on Windows to fork the off-thread app-list worker). */
+  outputDir?: string;
   /** User-editable blocklist. */
   blocked?(app: { id: string; name: string }): boolean;
   /** The same list without the closed-until-synced default, for the user's own Office choice. */
   officeBlocked?(app: { id: string; name: string }): boolean;
+  /** Temporarily hides the live-island computer-use bar while capturing a screenshot. */
+  withHiddenOverlay?<T>(fn: () => Promise<T>): Promise<T>;
+  /** Releases the Esc stop shortcut while the Bot's own keys are sent (see computer guard). */
+  withEscapeReleased?<T>(fn: () => Promise<T>): Promise<T>;
 }) {
   const platform = options.platform ?? process.platform;
   let locked = false;
@@ -134,6 +141,13 @@ export function createComputerHost(options: {
           failed: (code, error) => options.logger.warn(ownerFailure(code, error)),
         })
       : undefined;
+  const winAppList =
+    platform === "win32" && options.outputDir
+      ? createWindowsAppListHost({
+          outputDir: options.outputDir,
+          logger: options.logger,
+        })
+      : undefined;
   let reported = false;
   let polling: Promise<void> | undefined;
   const permissionTimer = macOwner
@@ -170,6 +184,7 @@ export function createComputerHost(options: {
       session,
       connect: macOwner?.connect,
       ...(platform === "win32" ? { windowsProgramFiles: windowsProgramFiles(process.env) } : {}),
+      ...(winAppList ? { windowsAppList: winAppList } : {}),
     });
     platformDriver = driver;
     service = createComputerService({
@@ -301,7 +316,7 @@ export function createComputerHost(options: {
         );
         return null;
       },
-      "host.computer.installedApps": () => s.installedApps(p),
+      "host.computer.installedApps": () => s.installedApps(p, signal),
       "host.computer.resolveAppName": () => s.resolveAppName(p, signal),
       "host.computer.grants.set": async () => {
         s.grants.set(p);
@@ -314,11 +329,16 @@ export function createComputerHost(options: {
       },
       "host.computer.listApps": () => s.listApps(p),
       "host.computer.frontmostApp": () => s.frontmostApp(p),
-      "host.computer.screenshot": () => s.screenshot(p),
+      "host.computer.screenshot": () =>
+        options.withHiddenOverlay
+          ? options.withHiddenOverlay(() => s.screenshot(p))
+          : s.screenshot(p),
+      "host.computer.bringToFront": () => s.bringToFront(p, signal),
       "host.computer.uiTree": () => s.uiTree(p),
       "host.computer.uiAction": () => s.uiAction(p),
       "host.computer.pointer": () => s.pointer(p),
-      "host.computer.keys": () => s.keys(p),
+      "host.computer.keys": () =>
+        options.withEscapeReleased ? options.withEscapeReleased(() => s.keys(p)) : s.keys(p),
       "host.computer.open": () => s.open(p),
       "host.computer.userActivity": () => s.userActivity(p),
     };
@@ -380,6 +400,7 @@ export function createComputerHost(options: {
       if (permissionTimer) clearInterval(permissionTimer);
       if (macOwner) await macOwner.stop();
       else await service?.dispose();
+      await winAppList?.dispose();
       service = undefined;
     },
   };

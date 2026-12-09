@@ -3,7 +3,7 @@ import type { Memory, MemoryOwner } from "@pibot/protocol-base";
 import { MEMORY_SEARCH_LIMIT, type MemoriesRepo, searchMemoryIds } from "@pibot/storage";
 
 /**
- * Memory_read / memory_search live apart from the write service because they must never
+ * memory_get and memory_search live apart from the write service because they must never
  * pass through proposals or the write policy, and because the service file was over the size the
  * project keeps per module. Callers hand in the same owner list the prompt injected, so a read can
  * never widen what the run can see.

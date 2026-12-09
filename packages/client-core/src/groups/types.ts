@@ -1,4 +1,4 @@
-import type { EventPayloads, FolderSelection, Message } from "@pibot/protocol";
+import type { DraftTopicOptions, EventPayloads, FolderSelection, Message } from "@pibot/protocol";
 import type { RequestError } from "../chat/types.ts";
 
 export interface Snapshot {
@@ -26,4 +26,5 @@ export interface GroupTarget {
   threadId?: string;
   draftId?: string;
   draftSelection?: FolderSelection;
+  draftOptions?: DraftTopicOptions;
 }

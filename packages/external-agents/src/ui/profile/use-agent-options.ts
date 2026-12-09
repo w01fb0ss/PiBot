@@ -17,6 +17,10 @@ const PREWARM_INTERVAL_MS = 10 * 60_000;
 export function useAgentOptions(botId: string, conversationId?: string, enabled = true) {
   const { peer } = useRpc();
   const [options, setOptions] = useState<AgentSessionOptions>();
+  const [imageCapability, setImageCapability] = useState<{
+    botId: string;
+    value: boolean | null;
+  }>();
   const [notices, setNotices] = useState<readonly string[]>([]);
   const [revision, setRevision] = useState(0);
   const [failed, setFailed] = useState<"refused" | "failed">();
@@ -30,9 +34,12 @@ export function useAgentOptions(botId: string, conversationId?: string, enabled 
     if (payload.botId === botId && (!conversationId || payload.conversationId === conversationId))
       setRevision((value) => value + 1);
   });
-  // The agent announces commands and option changes on its own, also between turns.
+  // Bot-wide changes (including initialize) apply to every topic.
   useRpcEvent("externalAgents.optionsChanged", (payload) => {
-    if (payload.botId === botId && (!conversationId || payload.conversationId === conversationId))
+    if (
+      payload.botId === botId &&
+      (!payload.conversationId || !conversationId || payload.conversationId === conversationId)
+    )
       setRevision((value) => value + 1);
   });
   useRpcEvent("externalAgents.statusChanged", (payload) => {
@@ -48,13 +55,18 @@ export function useAgentOptions(botId: string, conversationId?: string, enabled 
         { botId, ...(conversationId ? { conversationId } : {}) },
         { signal: controller.signal },
       )
-      .then(({ notices: next, ...result }) => {
+      .then(({ notices: next, acceptsImages, ...result }) => {
+        if (controller.signal.aborted) return;
+        setImageCapability({ botId, value: acceptsImages ?? null });
         setOptions(result);
         setNotices(next);
       })
       .catch(() => {
         // Options are decoration: without them the form says the agent has not offered any yet.
-        if (!controller.signal.aborted) setOptions(undefined);
+        if (!controller.signal.aborted) {
+          setOptions(undefined);
+          setImageCapability({ botId, value: null });
+        }
       });
     return () => controller.abort();
   }, [peer, botId, conversationId, revision, enabled]);
@@ -120,6 +132,15 @@ export function useAgentOptions(botId: string, conversationId?: string, enabled 
       .catch(() => undefined);
     if (next) setAccountStatus(next);
   }, [peer, botId, conversationId]);
-  return { options, notices, change, failed, refresh, accountStatus, checkStatus };
+  return {
+    options,
+    acceptsImages: enabled && imageCapability?.botId === botId ? imageCapability.value : null,
+    notices,
+    change,
+    failed,
+    refresh,
+    accountStatus,
+    checkStatus,
+  };
 }
 export type AgentOptionsState = ReturnType<typeof useAgentOptions>;

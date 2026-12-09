@@ -54,6 +54,13 @@ export const DiscoveredItemSchema = z.strictObject({
   contains: z.strictObject({ mcp: z.boolean(), skills: z.boolean() }).optional(),
   /** Plugins only: requires userConfig settings before importing, so bring-over routes to setup. */
   needsSetup: z.boolean().optional(),
+  /**
+   * Known up front that it cannot come over, so it is shown greyed and never ticked. internal:
+   * the source tool's own service that only runs inside it; empty: nothing Pi Bot can use in it;
+   * invalid: settings Pi Bot cannot read (the import's own conversion refuses them, or an earlier
+   * bring-over was refused for them; offered again once the file changes).
+   */
+  unavailable: z.enum(["internal", "empty", "invalid"]).optional(),
   workingDirectory: text(4096).pipe(z.string().min(1)).optional(),
   registrySites: z
     .array(text(253).pipe(z.string().min(1)))
@@ -86,6 +93,8 @@ export const BringOverReasonSchema = z.enum([
   "unsupported",
   /** The configuration or package failed Pi Bot's import validation. */
   "invalid",
+  /** The source tool's own internal service; it only runs inside that tool. */
+  "internal",
   /** The package holds a link or file the import refuses for safety. */
   "unsafe",
   "too_large",

@@ -94,7 +94,13 @@ export async function startExternalAgent(
     // .cache/npm/_logs in the topic folder (Mac acceptance); its cache and logs stay private.
     agentTemp: {
       variables: ["CLAUDE_CODE_TMPDIR"],
-      subfolders: { npm_config_cache: "npm-cache", npm_config_logs_dir: "npm-logs" },
+      // zsh ignores TMPDIR for its here-documents and `=(…)` files and writes /tmp/zshXXXX
+      // (TMPPREFIX); Codex runs every command through zsh, so each run reported a blocked write.
+      subfolders: {
+        npm_config_cache: "npm-cache",
+        npm_config_logs_dir: "npm-logs",
+        TMPPREFIX: "zsh",
+      },
     },
     signal: options.signal,
     ...(options.redactor ? { redactor: options.redactor } : {}),

@@ -47,18 +47,30 @@ export async function attachCreatedFiles(input: {
   signal: AbortSignal;
   /** Already sent this turn with the bridge's send_file: not repeated as cards. */
   skip?: ReadonlySet<string>;
+  /**
+   * Files the agent itself reported writing this turn (its write and edit steps' paths). When it
+   * reported any, only these become cards: a folder can also change under the agent for reasons
+   * of its own (another program checking out a Git worktree inside it filled all ten cards with
+   * that checkout's README files, and the agent's own file got none).
+   */
+  reported?: readonly string[];
 }): Promise<void> {
   const { local, context } = input;
-  const touched = await local.changes.turn.touched(context.runId);
+  const reported = input.reported?.length ? input.reported : undefined;
+  // Folder watch only for an agent that reports no file writes (it writes through commands).
+  const candidates = reported ?? (await local.changes.turn.touched(context.runId));
   const picked: string[] = [];
   const already =
     new AttachmentsRepo(local.deps.db).forMessages([context.messageId]).get(context.messageId)
       ?.length ?? 0;
   const available = Math.max(0, 10 - already);
   if (!available) return;
-  for (const path of touched) {
+  for (const path of candidates) {
     input.signal.throwIfAborted();
-    if (input.roots.some((root) => relative(root, path).split(sep).includes(".cache"))) continue;
+    // A file the agent says it wrote is its output wherever it put it inside its folders (also in
+    // ignored or cache folders); sendFiles still checks it like any send_file.
+    if (!reported && input.roots.some((root) => relative(root, path).split(sep).includes(".cache")))
+      continue;
     const output = isOutputDeliverable(path, input.roots);
     if (
       (!output && !DELIVERABLE.has(extname(path).toLowerCase())) ||

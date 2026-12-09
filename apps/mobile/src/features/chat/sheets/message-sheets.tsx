@@ -8,6 +8,7 @@ import { Button, ListCard, Separator } from "../../../ui/controls.tsx";
 import { Icon } from "../../../ui/icons.tsx";
 import { OptionRow, SheetIcon, SheetText, SheetTitle } from "../../../ui/sheet.tsx";
 import { useToast } from "../../../ui/toast.tsx";
+import { plainPreview } from "../../conversations/model.ts";
 import type { ChatPage } from "../use-chat-page.ts";
 import { CloseButton, OfflineNote } from "./control-sheets.tsx";
 
@@ -47,7 +48,8 @@ export function MessageSheet({
   };
   return (
     <>
-      <SheetText text={visible.replace(/\s+/g, " ").slice(0, 120)} />
+      {/* The preview is a glimpse, not the reply: Markdown marks would read as noise here. */}
+      <SheetText text={plainPreview(visible).slice(0, 120)} />
       <ListCard flush>
         <OptionRow
           title={t("copy")}

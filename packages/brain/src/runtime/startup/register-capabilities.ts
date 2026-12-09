@@ -133,9 +133,14 @@ export async function registerCapabilities(ctx: StartupContext) {
         removeMember: (groupId, botId) => ctx.groups.removeMember(groupId, botId),
         archive: (groupId) => ctx.groups.archive(groupId),
         restore: (groupId) => ctx.groups.restore(groupId),
-        send: (groupId, conversationId, text, display, confirmation) =>
+        send: (groupId, conversationId, text, display, confirmation, attachments) =>
           ctx.groups.send(
-            { groupId, topicId: conversationId, text },
+            {
+              groupId,
+              topicId: conversationId,
+              text,
+              ...(attachments?.length ? { attachments } : {}),
+            },
             confirmation,
             undefined,
             display,

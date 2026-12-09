@@ -1,7 +1,18 @@
 import { approvalFactText, approvalText, systemServiceLabel } from "@pibot/client-core";
-import { type Approval, isPiManagerCategory } from "@pibot/protocol";
+import { type Approval, type ApprovalFact, isPiManagerCategory, sameAppId } from "@pibot/protocol";
 import type { useLanguage, useSharedText } from "../../runtime/context.tsx";
 import type { IconName } from "../../ui/icons.tsx";
+
+/** Use the exact name the computer included in its desktop app picker, regardless of platform. */
+export function approvalDisplayFact(
+  approval: Approval,
+  fact: ApprovalFact,
+  shared: ReturnType<typeof useSharedText>,
+) {
+  if (fact.kind === "program" && approval.computer)
+    return approval.computer.apps.find((app) => sameAppId(app.id, fact.value))?.name ?? fact.value;
+  return approvalFactText(fact, shared);
+}
 
 /** The desktop approval card's header mark: danger, web, file, connector or command. */
 export function approvalIcon(approval: Approval): IconName {
@@ -27,7 +38,7 @@ export function approvalTarget(
     approval.explanation?.some((step) => step.code === "system_service_once")
   )
     return systemServiceLabel(fact.value, shared);
-  return approvalFactText(fact, shared);
+  return approvalDisplayFact(approval, fact, shared);
 }
 
 /** The default Pi's management, hand-off and repair cards: a lead line and labelled rows. */

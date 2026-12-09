@@ -2,6 +2,7 @@ export * from "./bots/bot-cleanup.ts";
 export * from "./bots/bot-hooks.ts";
 export * from "./bots/memory.ts";
 export * from "./bots/memory-dream.ts";
+export * from "./bots/memory-execution-seen.ts";
 export * from "./bots/memory-extraction.ts";
 export * from "./bots/memory-maintenance.ts";
 export * from "./bots/memory-maintenance-status.ts";
@@ -11,7 +12,16 @@ export { MemoryProjectsRepo } from "./bots/memory-projects.ts";
 export * from "./bots/memory-recall.ts";
 export * from "./bots/memory-recall-metrics.ts";
 export * from "./bots/memory-scope-moves.ts";
-export { normalizeMemory, SimilarMemoryError, sameMemoryRevision } from "./bots/memory-search.ts";
+export {
+  memoryGrams,
+  memoryLexicalOverlap,
+  memorySimilarityQualifiers,
+  memorySimilarityThreshold,
+  normalizeMemory,
+  SimilarMemoryError,
+  sameMemoryRevision,
+  similarNormalizedMemory,
+} from "./bots/memory-search.ts";
 export * from "./bots/memory-undo.ts";
 export * from "./codemap/code-map.ts";
 export * from "./computer/app-blocklist.ts";
@@ -44,14 +54,17 @@ export * from "./database/data-dir.ts";
 export * from "./database/database.ts";
 /** Keyset paging shared with capability stores (`readPage(db, table, columns, time, page)`). */
 export { readPage } from "./database/paging.ts";
+export { deleteArchivedTopic } from "./database/topic-cleanup.ts";
 export * from "./execution/execution.ts";
 export * from "./execution/execution-budget.ts";
 export * from "./execution/execution-checkpoint.ts";
 export * from "./execution/execution-collection.ts";
 export * from "./execution/task-authority.ts";
 export * from "./execution/task-execution.ts";
+export * from "./groups/group-acceptance-evidence.ts";
 export * from "./groups/group-computer-always.ts";
 export * from "./groups/group-cycles.ts";
+export * from "./groups/group-events.ts";
 export * from "./groups/group-execution-limits.ts";
 export * from "./groups/group-folders.ts";
 export * from "./groups/group-handoffs.ts";

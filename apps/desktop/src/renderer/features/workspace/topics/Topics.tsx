@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTimelineDay } from "../../chat/messages/MessageTime.tsx";
 import { useTopicRestore } from "../../chat/topics/use-topic-archive.ts";
 import { importedTopicLabel, rememberTopicTitle } from "../../chat/topics/use-topic-title.ts";
+import { DeleteTopicDialog } from "./DeleteTopicDialog.tsx";
 import { TopicListView } from "./TopicListView.tsx";
 import {
   isTransientRevealError,
@@ -94,6 +95,7 @@ export function Topics({
   const namesEpoch = useRef(0);
   const [editing, setEditing] = useState<string>();
   const [title, setTitle] = useState("");
+  const [deleting, setDeleting] = useState<MethodResults["topics.list"][number]>();
   const revealCancelRef = useRef<AbortController | null>(null);
   const renameLock = useRef(false);
   const revalidate = useRef({ requested: 0, completed: 0 });
@@ -509,6 +511,7 @@ export function Topics({
               });
         }}
         restore={(id) => void restoring.run(id)}
+        remove={(topic) => setDeleting(topic)}
         more={more}
         loadMore={() => {
           revealCancelRef.current?.abort();
@@ -530,6 +533,30 @@ export function Topics({
             });
         }}
       />
+      {deleting && (
+        <DeleteTopicDialog
+          key={deleting.id}
+          botId={botId}
+          topicId={deleting.id}
+          name={
+            deleting.routineId
+              ? routineTopicTitle(t, deleting.title ?? "")
+              : deleting.title || t("workspace.untitled")
+          }
+          close={() => setDeleting(undefined)}
+          deleted={() => {
+            const removedId = deleting.id;
+            update((current) => ({
+              ...current,
+              topics: current.topics.filter((topic) => topic.id !== removedId),
+            }));
+            setDeleting(undefined);
+            revalidate.current.requested++;
+            setRevision((v) => v + 1);
+            void workspace.refresh();
+          }}
+        />
+      )}
     </RoutineTopicLabelProvider>
   );
 }

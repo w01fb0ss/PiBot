@@ -1,9 +1,11 @@
-import type { Approval } from "@pibot/protocol-base";
+import type { LocalToolCall } from "@pibot/agent";
+import type { PolicyResult } from "@pibot/policy";
+import type { Approval, RoutineBlockedStep, RoutineNonRememberableOp } from "@pibot/protocol-base";
 import { RpcError } from "@pibot/protocol-base";
 import type { UnattendedAuthorization } from "../../core/capability.ts";
 import type { PreparedTool, ToolRunContext } from "../../core/local-types.ts";
 import type { LocalService } from "../../local-service.ts";
-import { connectionAsksNow, preauthOperation } from "./operation.ts";
+import { connectionAsksNow, preauthOperation, preauthOperations } from "./operation.ts";
 
 /**
  * The kernel's side of unattended-run pre-authorization. The data and matching belong to the
@@ -23,8 +25,58 @@ export class UnattendedAuthorizationPort implements UnattendedAuthorization {
   operation(prepared: PreparedTool, isolated: boolean) {
     return preauthOperation(this.local, prepared, isolated);
   }
+  /** Pure policy: primary + extra scopes, or why this operation cannot be remembered. */
+  operations(prepared: PreparedTool, isolated: boolean) {
+    return preauthOperations(this.local, prepared, isolated);
+  }
   record(context: ToolRunContext) {
     return this.owner(context)?.record(context);
+  }
+  allowedDomains(context: ToolRunContext): string[] {
+    if (!context.routineRunId || !this.local.unattended) return [];
+    return this.local.unattended.authorization.allowedDomains?.(context) ?? [];
+  }
+  autoApprove(context: ToolRunContext): { enabled: boolean; windowsAcknowledged: boolean } {
+    if (!context.routineRunId || !this.local.unattended)
+      return { enabled: false, windowsAcknowledged: false };
+    return (
+      this.local.unattended.authorization.autoApprove?.(context) ?? {
+        enabled: false,
+        windowsAcknowledged: false,
+      }
+    );
+  }
+  auditAutoApprove(
+    context: ToolRunContext,
+    call: Pick<LocalToolCall, "id" | "tool" | "input">,
+    result: PolicyResult,
+  ) {
+    if (!context.routineRunId || !this.local.unattended) return;
+    this.local.unattended.authorization.auditAutoApprove?.(context, call, result);
+  }
+  rerunAllowance(context: ToolRunContext, prepared: PreparedTool): boolean | undefined {
+    if (!context.routineRunId || !this.local.unattended) return undefined;
+    return this.local.unattended.authorization.rerunAllowance?.(context, prepared);
+  }
+  recordBlockedStep(
+    context: ToolRunContext,
+    step: Omit<RoutineBlockedStep, "id" | "status" | "rerunRoutineRunId" | "resolvedAt">,
+  ) {
+    if (!context.routineRunId || !this.local.unattended) return;
+    this.local.unattended.authorization.recordBlockedStep?.(context, step);
+  }
+  recordNonRememberable(context: ToolRunContext, op: RoutineNonRememberableOp) {
+    if (!context.routineRunId || !this.local.unattended) return;
+    this.local.unattended.authorization.recordNonRememberable?.(context, op);
+  }
+  rememberComputer(context: ToolRunContext, appIds: string[], approvalId: string) {
+    const owner = this.owner(context);
+    if (!owner?.rememberComputer) throw new RpcError(-32602, "Routine owner unavailable");
+    owner.rememberComputer(context, appIds, approvalId);
+  }
+  allowedComputer(context: ToolRunContext, appIds: string[]) {
+    if (!context.routineRunId || !this.local.unattended) return;
+    this.local.unattended.authorization.allowedComputer?.(context, appIds);
   }
   match(context: ToolRunContext, prepared: PreparedTool, isolated: boolean) {
     // The same must-ask decision as `operation`, so a record saved before the mode changed

@@ -11,7 +11,8 @@ import {
 import { EnableVideoModel } from "@pibot/models/ui";
 import type { ToolCallRecord } from "@pibot/protocol";
 import { approvalStyles as styles, useNavigation, useRpc, useT } from "@pibot/renderer-kit";
-import { Button, Icon } from "@pibot/ui";
+import { SkillProgramForStep } from "@pibot/skills/ui";
+import { Button, Chip, Icon } from "@pibot/ui";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useHistoryOutput } from "../../run-log/use-history-output.ts";
 import { RunLogButton } from "../../run-log/Viewer.tsx";
@@ -33,6 +34,7 @@ export function ToolCallRow({
   botId,
   step,
   target,
+  computerReason,
   paths = {},
   current = false,
   forceOpen = false,
@@ -49,6 +51,7 @@ export function ToolCallRow({
   botId: string;
   step: number;
   target?: string;
+  computerReason?: string;
   paths?: ToolPaths;
   current?: boolean;
   forceOpen?: boolean;
@@ -166,6 +169,12 @@ export function ToolCallRow({
       </span>
       <small className={styles.stepStatus}>
         {statusLabel}
+        {tool.outsideSandbox && (
+          <>
+            {" "}
+            <Chip tone="warn">{t("receipt.chip.outsideSandbox")}</Chip>
+          </>
+        )}
         {tool.codeAnalysis && (
           <>
             {" "}
@@ -173,6 +182,7 @@ export function ToolCallRow({
           </>
         )}
         {denial && waitingFor === undefined && ` · ${denial}`}
+        {computerReason && ` · ${computerReason}`}
       </small>
     </>
   );
@@ -229,6 +239,47 @@ export function ToolCallRow({
       {notice}
       {settingsAction?.kind === "enable_video_model" && (
         <EnableVideoModel providerId={settingsAction.providerId} model={settingsAction.model} />
+      )}
+      {settingsAction?.kind === "open_skill" && (
+        <div className={styles.actions} role="alert">
+          <span>
+            {/* Name the missing program when the check knows it; "may be unavailable" was all the
+                person saw even when the failure was plainly "not installed". */}
+            {settingsAction.program
+              ? t("tool.skillProgramMissing", {
+                  name: settingsAction.name,
+                  program: settingsAction.program,
+                })
+              : t("tool.skillCliUnavailable", { name: settingsAction.name })}
+          </span>
+          <Button
+            variant="ghost"
+            onClick={() => {
+              openPage("connectors");
+              navigate({
+                name: "connectors",
+                skillConnection: {
+                  skillId: settingsAction.skillId,
+                  botId: settingsAction.botId,
+                  groupId: settingsAction.groupId,
+                  name: settingsAction.name,
+                },
+              });
+            }}
+          >
+            {t("tool.checkSkillRuntime")}
+          </Button>
+        </div>
+      )}
+      {settingsAction?.kind === "open_skill" && settingsAction.program && (
+        <SkillProgramForStep
+          botId={settingsAction.botId}
+          skillId={settingsAction.skillId}
+          {...(settingsAction.groupId ? { groupId: settingsAction.groupId } : {})}
+          skillName={settingsAction.name}
+          program={settingsAction.program}
+          {...(settingsAction.offer ? { offer: settingsAction.offer } : {})}
+        />
       )}
       {settingsAction?.kind === "open_settings" && (
         <Button

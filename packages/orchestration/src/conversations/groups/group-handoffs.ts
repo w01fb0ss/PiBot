@@ -20,15 +20,25 @@ import {
   type HandoffSpec,
   RpcError,
   RpcErrorCodes,
+  SkillContractSchema,
 } from "@pibot/protocol-base";
-import { GroupHandoffsRepo, type HandoffRecord, SettingsRepo } from "@pibot/storage";
+import {
+  GroupAcceptanceEvidenceRepo,
+  GroupHandoffsRepo,
+  type HandoffRecord,
+  SettingsRepo,
+  transaction,
+} from "@pibot/storage";
 import { groupDeliveryRun } from "./group-delivery-run.ts";
+import { exportEvidenceManifest } from "./group-evidence-manifest.ts";
 import { GroupHandoffCheckCache } from "./group-handoff-cache.ts";
-import { handoffUnmet } from "./group-handoff-check.ts";
+import { handoffUnmet, lightweightHandoff } from "./group-handoff-check.ts";
 import { prepareHandoffCheck } from "./group-handoff-context.ts";
 import { inputsFromText } from "./group-handoff-inputs.ts";
 import { handoffBrief, signOffText } from "./group-handoff-text.ts";
 import type { GroupService } from "./group-service.ts";
+import { attemptAcceptanceUnverified } from "./group-verdict-evidence.ts";
+import { recordVerdictFiles } from "./group-verdict-freshness.ts";
 import { boundedReportItems } from "./group-verdict-results.ts";
 
 type AssignArgs = Extract<ToolInput, { tool: "assign_task" }>["args"];
@@ -97,6 +107,7 @@ export class GroupHandoffs {
     const pipeline =
       context.workflowPipeline?.pipeline ?? this.repo.byWakeRun(context.runId)?.pipeline ?? null;
     if (!args.workflow && !args.expectedOutput && !args.doneWhen && !pipeline) return undefined;
+    const direct = lightweightChecks(args);
     const access = context.runWorkplace
       ? workspaceFiles(this.service.deps.local, context.runWorkplace.boundary)
       : undefined;
@@ -111,7 +122,10 @@ export class GroupHandoffs {
     // workflow even when the coordinator did not name it (its budget, cheap tier, checks) —
     // inside a workflow, and in free-form group work too (maintainers 2026-10-23).
     const auto =
-      !args.workflow && args.expectedOutput?.files?.length && args.executionMode !== "parallel"
+      !direct &&
+      !args.workflow &&
+      args.expectedOutput?.files?.length &&
+      args.executionMode !== "parallel"
         ? await this.service.deps.local.skills
             ?.workflowForFiles(target.id, args.expectedOutput.files, group.id, signal)
             .catch(() => {
@@ -125,7 +139,8 @@ export class GroupHandoffs {
       : auto
         ? await this.autoWorkflow(target, group, auto, args, pipeline, primary, signal, access)
         : undefined;
-    const acceptance = workflow ? this.acceptance(workflow, args.doneWhen?.acceptance) : [];
+    const acceptance =
+      direct?.acceptance ?? (workflow ? this.acceptance(workflow, args.doneWhen?.acceptance) : []);
     const used = new Set(
       acceptance.flatMap((item) => (item.deliverable ? [item.deliverable] : [])),
     );
@@ -150,7 +165,9 @@ export class GroupHandoffs {
       files: args.expectedOutput?.files ?? [],
       form: args.expectedOutput?.form ?? null,
       condition: args.doneWhen?.condition ?? null,
-      deliverables: workflow ? workflow.contract.deliverables.filter((d) => used.has(d.id)) : [],
+      deliverables:
+        direct?.deliverables ??
+        (workflow ? workflow.contract.deliverables.filter((d) => used.has(d.id)) : []),
       acceptance,
     };
     const baseFolder = workflow?.folder ?? pipeline?.folder ?? primary;
@@ -305,7 +322,11 @@ export class GroupHandoffs {
       this.prepare(task, record, finishedRunId);
       return { kind: "wait" };
     }
-    if (handoffUnmet(record.result)) return { kind: record.returnOf ? "stop" : "return", record };
+    if (
+      attemptAcceptanceUnverified(this.service, task.id, finishedRunId, record) ||
+      handoffUnmet(record.result, lightweightHandoff(record))
+    )
+      return { kind: record.returnOf ? "stop" : "return", record };
     const workflow = this.signOff.get(task.id);
     return {
       kind: "wake",
@@ -344,6 +365,7 @@ export class GroupHandoffs {
     if (!record.result) {
       const started = performance.now();
       let result: HandoffResult;
+      let proof = new Map<string, string[]>();
       // Which part could not be read, for the log only (codes, never paths or content).
       let stage: "workplace" | "sources" | "check" | "artifacts" = "workplace";
       let unavailableCode: string | undefined;
@@ -361,12 +383,51 @@ export class GroupHandoffs {
         stage = "check";
         const items = await this.checks.check(finishedRunId, prepared, signal);
         this.checks.delete(finishedRunId);
+        // Right after the check, while the files are the ones the verdict was given on.
+        const checked = await recordVerdictFiles(
+          this.service,
+          task.id,
+          finishedRunId,
+          prepared,
+          signal,
+        ).catch(() => {
+          this.service.signal.throwIfAborted();
+          // Without digests the verdict simply is not rechecked for freshness; it still counts.
+          this.service.deps.logger.warn(
+            JSON.stringify({
+              module: "group",
+              event: "verdict_files_unrecorded",
+              runId: finishedRunId,
+            }),
+          );
+          return undefined;
+        });
         stage = "artifacts";
         result = {
           items: boundedReportItems(redactValue(items, this.service.deps.redactor) as typeof items),
           artifacts: await this.artifacts(finishedRunId, signal),
           durationMs: Math.round(performance.now() - started),
         };
+        proof = prepared.links;
+        await exportEvidenceManifest(
+          this.service,
+          task,
+          finishedRunId,
+          prepared.exportScope,
+          result,
+          proof,
+          signal,
+          checked,
+        ).catch(() => {
+          // Workspace export is optional even if its metadata cannot be read; keep the proof.
+          this.service.deps.logger.warn(
+            JSON.stringify({
+              module: "group",
+              event: "acceptance_evidence_export_failed",
+              runId: finishedRunId,
+            }),
+          );
+        });
       } catch (error) {
         this.service.signal.throwIfAborted();
         unavailableCode = `${stage}:${errorCode(error)}`;
@@ -378,7 +439,12 @@ export class GroupHandoffs {
           unavailable: true,
         };
       }
-      this.repo.setResult(task.id, result);
+      transaction(this.service.deps.db, () => {
+        if (!this.repo.setResult(task.id, result)) return;
+        const evidence = new GroupAcceptanceEvidenceRepo(this.service.deps.db);
+        for (const [criterionId, ids] of proof)
+          evidence.bind(task.id, finishedRunId, criterionId, ids);
+      });
       // Codes and counts only: no paths, section names or content in logs.
       this.service.deps.logger.info(
         JSON.stringify({
@@ -453,6 +519,28 @@ export class GroupHandoffs {
     await Promise.allSettled([...this.preparing.values()]);
     this.signOff.clear();
   }
+}
+
+function lightweightChecks(args: AssignArgs) {
+  const checks = args.doneWhen?.checks;
+  if (!checks) return;
+  if (args.workflow || args.doneWhen?.acceptance)
+    throw new GroupToolError(
+      "Use either the workflow's check IDs or lightweight artifact checks. / 请在工作流验收项和轻量产物检查中选一种。",
+    );
+  if (checks.criteria.some((item) => item.check === "verdict" || item.check === "manual"))
+    throw new GroupToolError(
+      "Use the strict group plan when a criterion requires independent review or human acceptance. / 需要独立复核或人工验收时，请使用严格群计划。",
+    );
+  const parsed = SkillContractSchema.safeParse({
+    deliverables: checks.deliverables,
+    acceptance: checks.criteria,
+  });
+  if (!parsed.success)
+    throw new GroupToolError(
+      "Each lightweight check must name a compatible declared deliverable. / 轻量检查须引用类型匹配且已声明的交付物。",
+    );
+  return parsed.data;
 }
 
 /** A log-safe code for an unreadable hand-off: fixed error codes only, never paths or content. */

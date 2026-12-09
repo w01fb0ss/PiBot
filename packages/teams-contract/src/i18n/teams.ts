@@ -21,6 +21,7 @@ export const teamsZh = {
   "group.plan.summary.supplementMissing": "补做：没有程序检查结果",
   "group.plan.repair.fix": "修复不通过项",
   "group.plan.repair.recheck": "修复后复验",
+  "group.plan.repair.staleRecheck": "证据过期后复验",
   "group.plan.step.untitled": "未命名步骤",
   "group.plan.stepLine.passed": "已通过",
   "group.plan.stepLine.skipped": "你跳过了",
@@ -28,6 +29,9 @@ export const teamsZh = {
   "group.plan.stepLine.skippedRecheck": "你跳过了复验",
   "group.plan.stepLine.repaired": "已修复，复验通过（{step}）",
   "group.plan.stepLine.accepted": "你接受了现状",
+  "group.plan.stepLine.stale": "证据已过期",
+  "group.plan.stepLine.staleRechecking": "证据已过期，正在重新核对",
+  "group.plan.stepLine.staleRechecked": "证据已过期，已重新核对",
   "group.plan.stepLine.failed": "不通过",
   "group.plan.stepLine.failedCount": "不通过（{count} 项）",
   "group.plan.stepLine.failedCount.one": "不通过（1 项）",
@@ -116,6 +120,7 @@ export const teamsEn: Record<keyof typeof teamsZh, string> = {
   "group.plan.summary.supplementMissing": "Supplement: no program check results",
   "group.plan.repair.fix": "Repair failed checks",
   "group.plan.repair.recheck": "Recheck the repair",
+  "group.plan.repair.staleRecheck": "Recheck after stale evidence",
   "group.plan.step.untitled": "Untitled step",
   "group.plan.stepLine.passed": "Passed",
   "group.plan.stepLine.skipped": "You skipped this",
@@ -123,6 +128,9 @@ export const teamsEn: Record<keyof typeof teamsZh, string> = {
   "group.plan.stepLine.skippedRecheck": "You skipped the recheck",
   "group.plan.stepLine.repaired": "Fixed, recheck passed ({step})",
   "group.plan.stepLine.accepted": "You accepted the result as is",
+  "group.plan.stepLine.stale": "Evidence was stale",
+  "group.plan.stepLine.staleRechecking": "Evidence was stale; rechecking",
+  "group.plan.stepLine.staleRechecked": "Evidence was stale; rechecked",
   "group.plan.stepLine.failed": "Failed",
   "group.plan.stepLine.failedCount": "Failed ({count} items)",
   "group.plan.stepLine.failedCount.one": "Failed (1 item)",
@@ -216,7 +224,11 @@ export function groupPlanText(
 
 export function localizedPlanStepTitle(title: string | undefined, language: "zh" | "en") {
   if (!title) return groupPlanText(language, "group.plan.step.untitled");
-  for (const key of ["group.plan.repair.fix", "group.plan.repair.recheck"] as const) {
+  for (const key of [
+    "group.plan.repair.fix",
+    "group.plan.repair.recheck",
+    "group.plan.repair.staleRecheck",
+  ] as const) {
     if (
       title === teamsZh[key] ||
       title === teamsEn[key] ||

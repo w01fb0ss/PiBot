@@ -86,6 +86,9 @@ export function clickPoint(step: ComputerStep): { x: number; y: number } | undef
 }
 
 type Translate = (key: TranslationKey, vars?: Record<string, string | number>) => string;
+export function stepReason(step: ComputerStep, t: Translate) {
+  return step.reason ? t(`computerUse.stepReason.${step.reason}`) : undefined;
+}
 export function stepTitle(step: ComputerStep, t: Translate) {
   const point = clickPoint(step);
   if (point) return t("computerUse.step.click", { x: point.x, y: point.y });

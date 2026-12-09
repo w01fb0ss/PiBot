@@ -135,10 +135,13 @@ export class RunReferences {
    * on every request: a compaction that dropped the block gets it back on the next request.
    */
   private withContext(messages: Message[], known: Known) {
-    const change = contextChanges(this.context, known.context);
-    if (!change) return messages;
-    const add = { messages: {}, parts: [], images: [], context: change.add };
-    return this.add(messages, "context", change.text, [], add);
+    const changes = contextChanges(this.context, known.context);
+    let out = messages;
+    for (const change of changes) {
+      const add = { messages: {}, parts: [], images: [], context: change.add };
+      out = this.add(out, "context", change.text, [], add);
+    }
+    return out;
   }
 
   /**

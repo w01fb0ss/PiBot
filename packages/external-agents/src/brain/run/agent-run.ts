@@ -2,7 +2,8 @@
 // and stop; this owns the agent process, the ACP prompt and its translation into Pi Bot's chat,
 // steps, approval cards, the turn's file changes and the receipt facts. Modelled on the image
 // run: the same terminal bookkeeping, the same events, nothing of the pi model loop.
-import { promptResult } from "@pibot/acp-schemas";
+import { lstat } from "node:fs/promises";
+import { type PromptUsage, promptResult } from "@pibot/acp-schemas";
 import { AgentError, type BotSession } from "@pibot/agent";
 import {
   auditText,
@@ -11,6 +12,7 @@ import {
   type ExternalAgentRunHost,
   type LocalService,
   resolveRunWorkplace,
+  restrictRunMemory,
   runPermissions,
   selectedSkillName,
   type ToolRunContext,
@@ -19,7 +21,12 @@ import {
 } from "@pibot/brain/kit";
 import type { SandboxBlockItem } from "@pibot/execution";
 import type { AgentErrorCode } from "@pibot/external-agents-contract/full";
-import { agentDescriptor, type Bot, MessageSchema } from "@pibot/external-agents-contract/full";
+import {
+  agentAllowances,
+  agentDescriptor,
+  type Bot,
+  MessageSchema,
+} from "@pibot/external-agents-contract/full";
 import { agentLaunchPolicy, EXTERNAL_AGENT_EXPLICIT_ALWAYS_REQUIRED } from "@pibot/policy";
 import { ChatNoticesRepo, RunsRepo, SettingsRepo, transaction } from "@pibot/storage";
 import { z } from "zod";
@@ -31,43 +38,39 @@ import { agentFileChanges } from "./agent-file-changes.ts";
 import { attachCreatedFiles } from "./agent-outputs.ts";
 import { runAgentReview } from "./agent-review.ts";
 import {
+  existsForAgentNote,
+  outsideChangeNote,
+  requestRefusedNote,
+  writeRefusedForAgentNote,
+  wroteForAgentNote,
+} from "./agent-write-notes.ts";
+import {
+  type AgentCommand,
   answerPermission,
   PIBOT_BRIDGE_GATED,
   PIBOT_RAN_FOR_AGENT,
   PIBOT_RUN_REFUSED,
+  PIBOT_WRITE_REFUSED,
+  PIBOT_WROTE_FOR_AGENT,
   TurnPermissionCalls,
 } from "./permission-bridge.ts";
+import { SandboxReruns } from "./sandbox-reruns.ts";
 import { TurnTranslator } from "./turn-translator.ts";
 
-const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-/**
- * Token counts exactly as the agent reports them on the prompt answer (ACP `usage`: Codex and
- * Claude send it; others may not). Only the fields it sent; nothing estimated.
- */
-const TokensSchema = z.object({
-  inputTokens: count.optional(),
-  outputTokens: count.optional(),
-  cachedReadTokens: count.optional(),
-  cachedWriteTokens: count.optional(),
-  thoughtTokens: count.optional(),
-  totalTokens: count.optional(),
-});
-function agentTokens(outcome: unknown) {
-  const parsed = TokensSchema.safeParse((outcome as { usage?: unknown } | null)?.usage);
-  if (!parsed.success) return undefined;
-  const value = Object.fromEntries(
-    Object.entries(parsed.data).filter(([, amount]) => amount !== undefined),
-  );
-  return Object.keys(value).length ? value : undefined;
-}
-function sumTokens(parts: ReturnType<typeof agentTokens>[]) {
-  const known = parts.filter((part) => part !== undefined);
-  if (known.length < 2) return known[0];
-  const total: Record<string, number> = {};
-  for (const part of known)
-    for (const [name, amount] of Object.entries(part))
-      if (typeof amount === "number") total[name] = (total[name] ?? 0) + amount;
-  return total;
+function sumTokens(parts: PromptUsage[]): PromptUsage {
+  const [first, ...rest] = parts;
+  if (!first) return undefined;
+  const totals: PromptUsage = {};
+  for (const key of Object.keys(first) as (keyof typeof first)[]) {
+    let total = first[key];
+    for (const part of rest) {
+      const amount = part?.[key];
+      total = total === undefined || amount === undefined ? undefined : total + amount;
+    }
+    // Partial sums cannot stand in for a run total. Also guard the sum of valid counters.
+    if (total !== undefined && Number.isSafeInteger(total)) totals[key] = total;
+  }
+  return Object.keys(totals).length ? totals : undefined;
 }
 function sumCost(parts: ReturnType<typeof agentCost>[]) {
   const known = parts.filter((part) => part !== undefined);
@@ -131,6 +134,8 @@ const ImagePartSchema = z.object({
 
 /** After `session/cancel` the agent has this long to end its turn before its process is stopped. */
 const CANCEL_GRACE_MS = 10_000;
+/** Refusals explained to the agent per turn; past this a refusal that cancels its turn stops the run. */
+const MAX_REFUSAL_NOTES = 3;
 
 /** The image parts an addition carries, as the session API types them (pi stays in @pibot/agent). */
 type Images = Parameters<NonNullable<BotSession["append"]>>[3];
@@ -141,10 +146,11 @@ const NOTE_RESULT_CHARS = 8_000;
 
 /**
  * Tells the agent what Pi Bot ran for it. Fixed wording, so the agent knows its own request was
- * refused only because its terminal cannot write there, and does not try the command again.
+ * refused only because its terminal cannot write there or reach those websites, and does not try
+ * the command again.
  */
 function ranForAgentNote(
-  command: string,
+  input: AgentCommand,
   result: { text: string; isError?: boolean },
   language: "zh" | "en",
 ) {
@@ -152,10 +158,26 @@ function ranForAgentNote(
     result.text.length > NOTE_RESULT_CHARS
       ? `${result.text.slice(0, NOTE_RESULT_CHARS)}\n…`
       : result.text;
+  const { command } = input;
   const shown = command.length > 2_000 ? `${command.slice(0, 2_000)}…` : command;
+  const sites = input.domains.slice(0, 8).join(", ");
+  const why =
+    language === "zh"
+      ? [
+          ...(input.outsideWrites ? ["会改工作文件夹以外的文件，你自己的终端写不到那里"] : []),
+          ...(input.domains.length ? [`要访问 ${sites}，你自己的终端连不到这些网站`] : []),
+        ].join("，还")
+      : [
+          ...(input.outsideWrites
+            ? ["changes files outside your work folder, which your own terminal cannot write to"]
+            : []),
+          ...(input.domains.length
+            ? [`reaches ${sites}, which your own terminal cannot connect to`]
+            : []),
+        ].join(", and ");
   return language === "zh"
-    ? `[Pi Bot] 你刚才要运行的命令会改工作文件夹以外的文件，你自己的终端写不到那里，所以拒绝了你的那次运行；用户在 Pi Bot 里允许后，Pi Bot 已替你运行${result.isError ? "，但没有成功" : ""}。不要再自己运行这条命令，按下面的结果继续。\n命令：${shown}\n结果：\n${output}`
-    : `[Pi Bot] The command you just asked to run changes files outside your work folder, which your own terminal cannot write to, so your run was refused. The user allowed it in Pi Bot and Pi Bot ran it for you${result.isError ? ", but it did not succeed" : ""}. Do not run this command again yourself; continue from this result.\nCommand: ${shown}\nResult:\n${output}`;
+    ? `[Pi Bot] 你刚才要运行的命令${why}，所以拒绝了你的那次运行；经 Pi Bot 放行后，Pi Bot 已替你运行${result.isError ? "，但没有成功" : ""}。不要再自己运行这条命令，按下面的结果继续。\n命令：${shown}\n结果：\n${output}`
+    : `[Pi Bot] The command you just asked to run ${why}, so your run was refused. Pi Bot allowed it and ran it for you${result.isError ? ", but it did not succeed" : ""}. Do not run this command again yourself; continue from this result.\nCommand: ${shown}\nResult:\n${output}`;
 }
 
 /** Holds additions while an ACP turn is active; Agent Bots only admit after-turn prompts. */
@@ -323,6 +345,7 @@ export async function runExternalAgent(
   const context: ToolRunContext = {
     ...route,
     runId: run.runId,
+    authorizedPerson: restrictRunMemory(new RunsRepo(deps.db), run.runId),
     messageId: run.messageId,
     cycleId: run.cycleId,
     taskId: run.taskId,
@@ -455,7 +478,8 @@ export async function runExternalAgent(
   };
   try {
     signal.throwIfAborted();
-    if (!local || !record) throw new AgentRunError("agent_unavailable");
+    // An ACP adapter can resume owner memory in its transcript without passing through our tools.
+    if (!local || !record || context.authorizedPerson) throw new AgentRunError("agent_unavailable");
     // Entry A (direct chat), maintainers 2026-11-14 a group plan step or assigned task (a run bound to
     // a group task in its thread), and a routine. Not yet: sub-tasks, Pi Bot skill
     // workflows, questions in a group without a task, and resuming a parked routine (an agent
@@ -572,21 +596,88 @@ export async function runExternalAgent(
     const permissionCalls = new TurnPermissionCalls();
     /** Results of commands Pi Bot ran for the agent, sent as the next prompts of this turn. */
     const agentNotes: string[] = [];
+    /** Steps whose request Pi Bot refused or ran itself: a failure there is not the sandbox's. */
+    const refusedSteps = new Set<string>();
+    /** Refusals not explained otherwise, told to an agent that ended its turn over one. */
+    const refusals: string[] = [];
+    let refusalNotes = 0;
+    /** A prompt of this turn is running in the agent. */
+    let prompting = false;
+    /** Pi Bot stopped that prompt itself to hand over a rerun's result: not the person's Stop. */
+    let paused = false;
+    const pause = () => {
+      if (!prompting || signal.aborted) return false;
+      if (!paused) {
+        paused = true;
+        // The same ACP stop as the person's; the rerun's note then goes as the next prompt.
+        void process.connection
+          .notify("session/cancel", { sessionId: process.sessionId }, AbortSignal.timeout(2_000))
+          .catch(() => undefined);
+      }
+      return true;
+    };
+    // Windows runs agents unisolated: nothing refuses their commands, so there is nothing to rerun.
+    const reruns =
+      isolation === "sandbox" &&
+      (local.deps.platform === "darwin" || local.deps.platform === "linux")
+        ? new SandboxReruns(
+            {
+              commandBlock: (input) => process.connection.commandBlock(input),
+              rerun: async (input, block, offering) =>
+                bridgeTurn
+                  ? bridgeTurn.runBlockedForAgent(input, block, offering)
+                  : { offered: false, noticed: false },
+              pause,
+              outcome: (id) => turn.takeOutcome(id),
+              note: (text) => agentNotes.push(text),
+              audit: (allowed, reasonCode) =>
+                audit(
+                  "external_agent.permission",
+                  "External agent permission / 外部 Agent 请求权限",
+                  {
+                    actionKind: "execute",
+                    mapped: true,
+                    decision: allowed ? "allow" : "deny",
+                    reasonCode,
+                  },
+                ),
+              warn: (reason) =>
+                deps.logger.warn(
+                  JSON.stringify({
+                    module: "external-agent",
+                    event: "sandbox_rerun_failed",
+                    runId: run.runId,
+                    reason,
+                  }),
+                ),
+              language: () => deps.language(),
+            },
+            permissionCalls,
+            place.cwd,
+            refusedSteps,
+            record.agentId === "custom" ? [] : (agentDescriptor(record.agentId).quietDenials ?? []),
+          )
+        : undefined;
     process.turn = {
       update: (update) => {
         timing.firstOutputMs ??= Date.now() - startedAt;
+        const call =
+          update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update"
+            ? update
+            : undefined;
         // Its own step record (the browser step with its screenshot, the sent file) comes from
         // Pi Bot's tool gate; the agent's report of the same call would be a second, blank step.
         if (
-          (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
-          permissionCalls.record(update) &&
+          call &&
+          permissionCalls.record(call) &&
           // Cursor names the tool only in a later update; a step already shown still ends.
-          !turn.hasStep(update.toolCallId)
+          !turn.hasStep(call.toolCallId)
         ) {
           turn.markStep();
           return;
         }
         turn.update(update);
+        if (call) reruns?.stepEnded(call);
       },
       malformedPermission: () => {
         approvals.asked++;
@@ -598,38 +689,83 @@ export async function runExternalAgent(
           reasonCode: "authorization_failed",
         });
       },
-      permission: (params, permissionSignal) =>
-        answerPermission(
+      permission: (params, permissionSignal) => {
+        /** This request already got its own note (Pi Bot ran or wrote for it, or explained). */
+        let noted = false;
+        let refusal: string | undefined;
+        const tell = (text: string) => {
+          noted = true;
+          agentNotes.push(text);
+        };
+        return answerPermission(
           {
             local,
             context,
             agentName,
             cwd: place.cwd,
             unisolated: isolation === "unisolated",
+            ...(record.agentId === "codex" ? { confirmReadOnlyCommand: true } : {}),
             // Work handed over by another Bot asks in the topic it came from.
             cardContext: service.delegations.from(run.runId),
             announcedCalls: permissionCalls,
             beforeWrite: files?.before,
+            // What the process was launched with (agent-sessions relaunches when it changes).
+            agentNetwork: agentAllowances(
+              { id: record.agentId, custom: record.custom },
+              local.deps.platform,
+            ).network,
             runForAgent: async (input) => {
               const current = bridgeTurn;
               if (!current) return false;
-              const outcome = await current.runForAgent(input);
+              const outcome = await current.runForAgent(
+                { command: input.command, cwd: input.cwd },
+                input.domains.length > 0,
+              );
               if (!outcome.allowed) return false;
-              agentNotes.push(ranForAgentNote(input.command, outcome.result, deps.language()));
+              tell(ranForAgentNote(input, outcome.result, deps.language()));
               return true;
             },
+            writeForAgent: async (input) => {
+              const current = bridgeTurn;
+              if (!current) return false;
+              if (input.createOnly && (await lstat(input.path).then(Boolean, () => false))) {
+                tell(existsForAgentNote(input.path, deps.language()));
+                return false;
+              }
+              const outcome = await current.writeForAgent({
+                path: input.path,
+                content: input.content,
+              });
+              if (!outcome.allowed) {
+                tell(writeRefusedForAgentNote(input.path, deps.language()));
+                return false;
+              }
+              tell(
+                wroteForAgentNote(
+                  input.path,
+                  Buffer.byteLength(input.content, "utf8"),
+                  outcome.result,
+                  deps.language(),
+                ),
+              );
+              return !outcome.result.isError;
+            },
+            cannotChangeForAgent: (paths) => tell(outsideChangeNote(paths, deps.language())),
             audit: (decision, kind, mapped) => {
               // A call of Pi Bot's own tool is decided (and counted) by Pi Bot's gate in the bridge,
-              // and so is a command Pi Bot ran for the agent.
+              // and so is a command or file Pi Bot ran or wrote for the agent.
               if (
                 decision.reason !== PIBOT_BRIDGE_GATED &&
                 decision.reason !== PIBOT_RAN_FOR_AGENT &&
-                decision.reason !== PIBOT_RUN_REFUSED
+                decision.reason !== PIBOT_RUN_REFUSED &&
+                decision.reason !== PIBOT_WROTE_FOR_AGENT &&
+                decision.reason !== PIBOT_WRITE_REFUSED
               ) {
                 approvals.asked++;
                 if (decision.allowed) approvals.allowed++;
                 else approvals.denied++;
               }
+              if (!decision.allowed) refusal = decision.reason;
               audit(
                 "external_agent.permission",
                 "External agent permission / 外部 Agent 请求权限",
@@ -646,7 +782,26 @@ export async function runExternalAgent(
           },
           params,
           AbortSignal.any([permissionSignal, signal]),
-        ),
+        ).then((answer) => {
+          const outcome: { outcome: string; optionId?: string } = answer.outcome;
+          const chosen =
+            outcome.outcome === "selected"
+              ? params.options.find((option) => option.optionId === outcome.optionId)
+              : undefined;
+          if (!chosen?.kind.startsWith("allow")) {
+            refusedSteps.add(params.toolCall.toolCallId);
+            if (
+              !noted &&
+              refusal &&
+              refusal !== "stopped" &&
+              !signal.aborted &&
+              !permissionSignal.aborted
+            )
+              refusals.push(requestRefusedNote(refusal, deps.language()));
+          }
+          return answer;
+        });
+      },
     };
     publishActivity(context.messageId, { phase: "waiting_model" });
     const brief =
@@ -690,7 +845,12 @@ export async function runExternalAgent(
       service.bots.defaults(bot.id).preferences.shareUserMemory === true
         ? (local.memory.sharedUser?.(bot.id, signal) ?? "")
         : "";
-    const promptText = [memoryText, skillText, body, note].filter(Boolean).join("\n\n");
+    const connectionText = selectedSkill
+      ? ""
+      : selectedConnectionText(local, bot.id, run.groupId, text, deps.language(), signal);
+    const promptText = [memoryText, skillText, connectionText, body, note]
+      .filter(Boolean)
+      .join("\n\n");
     const prompt = process.connection.request(
       "session/prompt",
       {
@@ -727,9 +887,15 @@ export async function runExternalAgent(
     // Every prompt of this turn (the message, then each queued follow-up) stops the same way.
     const key = processKey;
     /** Every prompt's answer: tokens and cost add up over the message and its follow-ups. */
-    const outcomes: unknown[] = [];
+    const promptUsages: PromptUsage[] = [];
+    const promptCosts: ReturnType<typeof agentCost>[] = [];
     const settle = async (pending: Promise<unknown>) => {
-      let outcome = await Promise.race([pending, cancelled, expired]);
+      prompting = true;
+      let outcome = await Promise.race([pending, cancelled, expired]).finally(() => {
+        prompting = false;
+      });
+      const pausedHere = paused;
+      paused = false;
       if (outcome === "cancelled" || outcome === "expired") {
         const timedOut = outcome === "expired";
         // ACP stop: ask the agent to end the turn, then give it a bounded moment to answer.
@@ -749,16 +915,44 @@ export async function runExternalAgent(
         }
         throw signal.reason ?? new AgentRunError("aborted");
       }
-      outcomes.push(outcome);
-      const result = promptResult.safeParse(outcome).data ?? { stopReason: "end_turn" as const };
-      if (result.stopReason === "cancelled") throw new AgentRunError("aborted");
-      return result;
+      const result = promptResult.safeParse(outcome).data;
+      // Codex ends its whole turn as cancelled when a request is refused; with no reason to
+      // carry on, the run stopped as if the person had pressed Stop (2026-12-06: a protected-
+      // location refusal ended the turn "stopped"). Agents that carry on by themselves already
+      // saw the refusal, so nothing more is sent to them. Bounded so a refusal loop still ends.
+      const refused = refusals.at(-1);
+      refusals.length = 0;
+      if (
+        result?.stopReason === "cancelled" &&
+        refused &&
+        !agentNotes.length &&
+        !signal.aborted &&
+        refusalNotes < MAX_REFUSAL_NOTES
+      ) {
+        refusalNotes++;
+        agentNotes.push(refused);
+      }
+      // Codex ends its turn as cancelled when its own request is refused. When Pi Bot refused it
+      // because it ran the command itself, the result note goes next (loop below); only a
+      // cancel nobody explained that way stops the run. A person's Stop is handled above.
+      // Pi Bot's own pause for a rerun waits for that rerun's note (loop below), which always comes.
+      if (
+        result?.stopReason === "cancelled" &&
+        (signal.aborted || (!agentNotes.length && !pausedHere))
+      )
+        throw new AgentRunError("aborted");
+      promptUsages.push(result?.usage);
+      promptCosts.push(agentCost(outcome));
+      return result ?? { stopReason: "end_turn" as const };
     };
     let result = await settle(prompt);
     // ACP has no "add to the running turn": additions wait and go as the next prompts, in order.
     // What Pi Bot ran for the agent goes first: the agent saw only its own request refused and
     // needs the result to carry on.
     for (;;) {
+      // A blocked command's card may still be open: its result is the agent's next prompt.
+      await reruns?.settle();
+      if (signal.aborted) throw signal.reason ?? new AgentRunError("aborted");
       const note = agentNotes.shift();
       const next = note === undefined ? followUps.take() : undefined;
       if (note === undefined && !next) break;
@@ -792,7 +986,8 @@ export async function runExternalAgent(
           context,
           agentName,
           deps.language(),
-          items,
+          // A blocked command's own notice already shows these on its step.
+          items.filter((item) => !reruns?.shownInChat(item)),
           record.agentId === "custom" ? [] : (agentDescriptor(record.agentId).quietDenials ?? []),
         ),
       )
@@ -808,6 +1003,8 @@ export async function runExternalAgent(
       startedAt,
       signal,
       ...(bridgeTurn?.sent.size ? { skip: bridgeTurn.sent } : {}),
+      // What it sent with send_file counts as reported too (and is not repeated as a card).
+      reported: [...permissionCalls.written(place.cwd, refusedSteps), ...(bridgeTurn?.sent ?? [])],
     }).catch((error: unknown) =>
       deps.logger.warn(
         JSON.stringify({
@@ -825,8 +1022,8 @@ export async function runExternalAgent(
       conversationKey: context.groupId ? `group:${context.groupId}` : `dm:${context.botId}`,
       topicId: context.groupId ? context.threadId : context.conversationId,
     });
-    const tokens = sumTokens(outcomes.map(agentTokens));
-    const cost = sumCost(outcomes.map(agentCost));
+    const tokens = sumTokens(promptUsages);
+    const cost = sumCost(promptCosts);
     const thoughts = turn.thoughtText();
     const usage = MessageSchema.shape.usage.parse({
       stopReason: result.stopReason === "end_turn" ? "stop" : result.stopReason,
@@ -993,4 +1190,37 @@ export async function runExternalAgent(
       deps.finished(run);
     }
   }
+}
+
+/**
+ * A Pi Bot app picked from the agent Bot's `/` menu means "use this connection", as it does for
+ * Pi Bot's own Bots; the agent reaches it through the bridged connector tools. Only connections
+ * this Bot may use are listed, and every call is still checked at dispatch.
+ */
+function selectedConnectionText(
+  local: LocalService,
+  botId: string,
+  groupId: string | undefined,
+  text: string,
+  language: "zh" | "en",
+  signal: AbortSignal,
+): string {
+  if (!text.startsWith("/")) return "";
+  const typed = text.slice(1).toLowerCase();
+  const command = local
+    .connectionCommands(botId, groupId, false, signal)
+    .filter(({ token }) => {
+      const lower = token.toLowerCase();
+      return (
+        typed.startsWith(lower) &&
+        (typed.length === lower.length || /^\s/u.test(typed.slice(lower.length)))
+      );
+    })
+    .toSorted((a, b) => b.token.length - a.token.length)[0];
+  if (!command) return "";
+  const name = JSON.stringify(command.name);
+  const id = JSON.stringify(command.id);
+  return language === "zh"
+    ? `用户指定使用 Pi Bot 的应用 ${name}。用 connector_discover（connectorId: ${id}）查看它的工具，再用 connector_call 调用。`
+    : `The user selected the Pi Bot app ${name}. Use connector_discover (connectorId: ${id}) to see its tools, then connector_call.`;
 }

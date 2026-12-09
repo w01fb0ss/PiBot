@@ -18,11 +18,11 @@ On this page:
 
 Download the Android app package (APK) from the [official download page](https://pibot.space/en/download/). After installation, open Pi Bot and pair it from the first-launch screen.
 
-### iOS: no download yet, but you can build it
+### iOS: submitted for Apple review (or build it yourself)
 
-The iOS app is open source and shares its code with the Android app (`apps/mobile`). There's no download yet because our Apple Developer account is still under review: without it the app can't go on TestFlight or the App Store, and an app signed with a free Apple ID installs only on the signer's own iPhone, so it can't be shared. A download will follow once the review is through.
+The iOS app is open source and shares its code with the Android app (`apps/mobile`), letting your iPhone pair with your computer, chat with Bots and approve actions with Face ID. The 0.2.0 iOS build has been submitted for Apple review; a TestFlight beta will open on the website once approved.
 
-Until then, if you have a Mac with Xcode you can build it and install it on an iPhone or iPad running iOS 16.4 or later:
+Until TestFlight opens, if you have a Mac with Xcode you can build it and install it on an iPhone or iPad running iOS 16.4 or later:
 
 1. Install Xcode from the App Store and open it once, install CocoaPods (`brew install cocoapods`), and run `pnpm install` at the repository root.
 2. Generate the iOS project: `cd apps/mobile && npx expo prebuild --platform ios --clean`.
@@ -46,7 +46,7 @@ If your version has no in-app update option, you can download the new APK from t
 
 ## Turn on remote access on the computer
 
-1. On the computer, open Settings › Devices.
+1. On the computer, open Settings › Remote access.
 2. Turn on **Allow paired devices to connect**.
 
 ![Devices](../images/en/devices.png)
@@ -59,7 +59,7 @@ The text below the switch explains what the relay sees: IP addresses, connection
 
 **Direct connection** defaults to **Across networks (automatic)**: on the same local network the devices connect directly over the LAN; on different networks both ends ask a STUN service for their public address and try a direct connection through NAT; only when neither works does traffic go through the relay. STUN only sees the public IP and never handles data; chats and files stay end-to-end encrypted.
 
-- **Choose the STUN service**: Settings › Devices › Advanced › **Public address lookup (STUN)** has four choices. **Auto** (the default for new installs) compares Cloudflare's (`stun:stun.cloudflare.com:3478`) and Bilibili's (`stun:stun.chat.bilibili.com:3478`) public STUN once on each network and then uses whichever answered faster, usually Bilibili from mainland China. **Cloudflare** (the earlier default, kept after upgrading) and **Bilibili** ask only that service. **Custom** takes `stun:host[:port]`, for example `stun:stun.example.com:3478`, without a user name, password, path or query; TURN is not supported. **Test speed** sends one lookup to each service and shows the response times; nothing is measured until you press it. Phones and runners use the service this computer chose.
+- **Choose the STUN service**: Settings › Remote access › Advanced › **Public address lookup (STUN)** has four choices. **Auto** (the default for new installs) compares Cloudflare's (`stun:stun.cloudflare.com:3478`) and Bilibili's (`stun:stun.chat.bilibili.com:3478`) public STUN once on each network and then uses whichever answered faster, usually Bilibili from mainland China. **Cloudflare** (the earlier default, kept after upgrading) and **Bilibili** ask only that service. **Custom** takes `stun:host[:port]`, for example `stun:stun.example.com:3478`, without a user name, password, path or query; TURN is not supported. **Test speed** sends one lookup to each service and shows the response times; nothing is measured until you press it. Phones and runners use the service this computer chose.
   The Docker self-hosting image includes a coturn STUN endpoint; use its `stun:` address.
 - **Send no STUN requests at all**: set Direct connection to **Same network only**. Devices then connect directly only on the same local network and use the relay otherwise.
 - **See which path is in use**: on the devices page, each paired device shows whether it is connected directly or through the relay, why it uses the relay and how to get a direct connection, and the measured latency of both. When both ends have public IPv6, IPv6 direct connections work too.
@@ -67,7 +67,7 @@ The text below the switch explains what the relay sees: IP addresses, connection
 
 ## Pair
 
-1. On the computer: Settings › Devices › **Add device** › **Phone (scan)**. A QR code appears, valid for 10 minutes.
+1. On the computer: Settings › Remote access › **Add device** › **Phone (scan)**. A QR code appears, valid for 10 minutes.
 
    ![Scan with the phone](../images/en/devices-qr.png)
 
@@ -92,7 +92,7 @@ The phone app has five tabs at the bottom:
 
    ![Tasks shows run counts, routines and recent results. No task has been started in this test environment.](../images/en/android-tasks-guide.png)
 
-- **Approvals**: approval cards waiting for you, showing what will happen and why approval is needed, with **Show decision steps**. You can **Allow this kind of action from now on**; dangerous actions can't be remembered and need Face ID / fingerprint or the phone passcode before you allow them. A few approvals (such as computer sign-ins and outgoing drafts) can only be handled on the computer. Unanswered approvals are denied when time runs out, and the Bot tries another way.
+- **Approvals**: every desktop approval can now be handled right on your phone — **computer use** (which app, how long, and whether to unlock to confirm), **choosing a sign-in account**, **drafts sent in your name**, **routine confirmations**, **commands**, and **outside-sandbox runs**. Cards show what will happen and why, with **Show decision steps**. Ordinary actions can be remembered; dangerous actions can't be remembered and require Face ID / fingerprint or your passcode before allowing. Unanswered approvals are denied when time runs out, and the Bot tries another way.
 
    ![An empty Approvals tab. Approval cards appear here when a Bot requests permission.](../images/en/android-approvals-guide.png)
 
@@ -113,7 +113,7 @@ When the computer is off, asleep or without network, the phone shows "Computer o
 
 If you turned on offline replies for this phone on the computer, private chats with Bots are answered by the phone while the computer is offline: it calls the model directly with that Bot's persona from the computer and selected memories, using only the phone's capabilities. To set it up on the computer:
 
-1. Settings › Devices › click this phone › **When this computer is offline** tab.
+1. Settings › Remote access › click this phone › **When this computer is offline** tab.
 2. Check **Models the phone uses directly**: the config and keys of the models your Bots use sync to this phone automatically and follow changes made on the computer.
 3. Under **Bots that can reply offline**, switch each Bot on or off.
 
@@ -127,7 +127,7 @@ Limits:
 - The phone's privacy ledger lists requests sent from the phone while offline: which provider, which model, how many messages, never the content.
 - Revoking or unpairing clears the keys on the phone.
 
-If the phone is authorized for a runner (**Runners it can direct** on the devices page), it can also direct that runner to run commands and read or write files while the computer is offline. Every operation is confirmed on the phone; auto-approve mode and remembered approvals can't answer. The authorization lasts 24 hours and is renewed early while the computer is online.
+If the phone is authorized for a runner (**Runners it can direct** for this phone in Settings › Remote access on the computer), it can also direct that runner to run commands and read or write files while the computer is offline. Every operation is confirmed on the phone; auto-approve mode and remembered approvals can't answer. The authorization lasts 24 hours and is renewed early while the computer is online.
 
 ## Notifications, wake-up and staying connected
 
@@ -140,13 +140,13 @@ If the phone is authorized for a runner (**Runners it can direct** on the device
 
 ## Unpair
 
-On the phone, open **Devices** and switch to the computer if you have more than one. Scroll to **Connection**, tap **Unpair**, then read the confirmation and tap **Unpair** again. This deletes the keys, cache and pending messages on the phone. Revoke the device record separately on the computer under **Settings › Devices**. When switching computers, scan the QR code from the new computer after unpairing.
+On the phone, open **Devices** and switch to the computer if you have more than one. Scroll to **Connection**, tap **Unpair**, then read the confirmation and tap **Unpair** again. This deletes the keys, cache and pending messages on the phone. Revoke the device record separately on the computer under **Settings › Remote access**. When switching computers, scan the QR code from the new computer after unpairing.
 
 ![The Unpair confirmation in Devices explains which data will be removed from this phone.](../images/en/android-unpair-guide.png)
 
 ## Example: approve a desktop task from your phone
 
 1. After pairing, test on the same local network. Confirm the computer shows as online in Devices, then send Pi a short message.
-2. Start a task in a test folder. If approval is required, open Approvals and check the Bot, action, and folder before allowing or denying it. Use the computer for desktop-only requests.
+2. Start a task in a test folder. If approval is required, open Approvals and check the Bot, action, and folder before allowing or denying it (dangerous actions require Face ID / fingerprint confirmation).
 3. Follow progress under Tasks and open the result when done. Verify the same task appears in the desktop conversation.
 4. If the computer stays offline, check that Pi Bot is running and paired connections are enabled. Pair again if you switched relays. Ordinary messages queue while the computer is temporarily offline.

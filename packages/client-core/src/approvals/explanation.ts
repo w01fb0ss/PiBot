@@ -86,6 +86,14 @@ const reasonKeys: Record<string, TranslationKey> = {
   private_network_only: "policy.reason.private_network_only",
   network_state_read: "policy.reason.network_state_read",
   dangerous_operation: "policy.reason.dangerous_operation",
+  windows_delete_variable: "facts.value.windows_delete_variable",
+  windows_delete_wildcard: "facts.value.windows_delete_wildcard",
+  windows_delete_piped: "facts.value.windows_delete_piped",
+  windows_delete_outside: "facts.value.windows_delete_outside",
+  windows_delete_protected: "facts.value.windows_delete_protected",
+  windows_delete_workplace_root: "facts.value.windows_delete_workplace_root",
+  windows_delete_dynamic: "facts.value.windows_delete_dynamic",
+  windows_delete_unparsed: "facts.value.windows_delete_unparsed",
   command_network_confirmation: "policy.reason.command_network_confirmation",
   command_install_confirmation: "policy.reason.command_install_confirmation",
   command_background_confirmation: "policy.reason.command_background_confirmation",
@@ -95,6 +103,7 @@ const reasonKeys: Record<string, TranslationKey> = {
   windows_requires_approval: "policy.reason.windows_requires_approval",
   windows_ordinary_command: "policy.reason.windows_ordinary_command",
   windows_read_only: "policy.reason.windows_read_only",
+  windows_file_read_confirmation: "policy.reason.windows_file_read_confirmation",
   windows_unisolated: "policy.reason.windows_unisolated",
   outside_sandbox_once: "policy.reason.outside_sandbox_once",
   outside_sandbox_strict: "policy.reason.outside_sandbox_strict",
@@ -150,6 +159,10 @@ const reasonKeys: Record<string, TranslationKey> = {
   routine_preauth_valid: "policy.reason.routine_preauth_valid",
   routine_preauth_matched: "policy.reason.routine_preauth_matched",
   routine_preauth_not_matched: "policy.reason.routine_preauth_not_matched",
+  routine_domain_approval: "policy.reason.routine_domain_approval",
+  routine_auto_approve: "policy.reason.routine_auto_approve",
+  routine_auto_approve_not_covered: "policy.reason.routine_auto_approve_not_covered",
+  routine_blocked_step_rerun: "policy.reason.routine_blocked_step_rerun",
   routine_resumed_allowed: "policy.reason.routine_resumed_allowed",
   routine_resumed_denied: "policy.reason.routine_resumed_denied",
   group_permission_scope: "policy.reason.group_permission_scope",
@@ -189,6 +202,10 @@ const reasonKeys: Record<string, TranslationKey> = {
   bot_owned_memory: "policy.reason.bot_owned_memory",
   memory_after_untrusted: "policy.reason.memory_after_untrusted",
   memory_sensitive: "policy.reason.memory_sensitive",
+  memory_inferred_sensitive: "policy.reason.memory_inferred_sensitive",
+  memory_cross_scope_move: "policy.reason.memory_cross_scope_move",
+  memory_project_file: "policy.reason.memory_project_file",
+  memory_permanent_delete: "policy.reason.memory_permanent_delete",
   own_background_commands: "policy.reason.own_background_commands",
   readonly_command: "policy.reason.readonly_command",
   public_web_read: "policy.reason.public_web_read",
@@ -231,8 +248,33 @@ export function policyCodeText(code: string, t: ReturnType<typeof createTranslat
   return translated ? t(translated) : undefined;
 }
 
+/**
+ * Use the saved device consent only for a card whose final policy reason is an ordinary command:
+ * with auto-approve on, or on a card that offers "Agree and run directly", so the reason and the
+ * button say the same thing.
+ */
+function windowsMissingConsent(
+  approval: Pick<Approval, "explanation"> &
+    Partial<Pick<Approval, "isolation" | "windowsConsentOffer">>,
+): boolean {
+  const chain = approval.explanation ?? [];
+  const lastAsk = chain.findLast(
+    (step) =>
+      step.effect === "ask" && !["current_policy_decision", "yolo_not_covered"].includes(step.code),
+  );
+  return (
+    approval.isolation?.reason === "windows_unisolated" &&
+    approval.isolation.windowsYoloConsent === false &&
+    (approval.windowsConsentOffer === true ||
+      chain.some((step) => step.code === "yolo_not_covered")) &&
+    chain.some((step) => step.code === "windows_ordinary_command") &&
+    ["windows_ordinary_command", "windows_unisolated"].includes(lastAsk?.code ?? "")
+  );
+}
+
 export function approvalExplanation(
-  approval: Pick<Approval, "explanation" | "draft">,
+  approval: Pick<Approval, "explanation" | "draft"> &
+    Partial<Pick<Approval, "isolation" | "windowsConsentOffer">>,
   t: ReturnType<typeof createTranslator>,
 ) {
   const chain = approval.explanation ?? [];
@@ -246,7 +288,11 @@ export function approvalExplanation(
       "draft_confirmation_required",
     ].includes(step.code)
       ? t("draft.calendar.confirmation")
-      : policyStepText(step, t);
+      : windowsMissingConsent(approval) &&
+          step.effect === "ask" &&
+          ["windows_unisolated", "windows_ordinary_command"].includes(step.code)
+        ? t("policy.reason.windows_consent_missing")
+        : policyStepText(step, t);
   const last = chain.findLast(
     (step) =>
       ["allow", "ask", "deny"].includes(step.effect) &&
@@ -275,19 +321,34 @@ export function approvalExplanation(
   };
 }
 
+const WINDOWS_DELETE_SKIP_KEYS: ReadonlyArray<readonly [string, TranslationKey]> = [
+  ["windows_delete_workplace_root", "approval.yoloSkip.windows_delete_workplace_root"],
+  ["windows_delete_protected", "approval.yoloSkip.windows_delete_protected"],
+  ["windows_delete_outside", "approval.yoloSkip.windows_delete_outside"],
+  ["windows_delete_wildcard", "approval.yoloSkip.windows_delete_wildcard"],
+  ["windows_delete_variable", "approval.yoloSkip.windows_delete_variable"],
+  ["windows_delete_piped", "approval.yoloSkip.windows_delete_piped"],
+  ["windows_delete_dynamic", "approval.yoloSkip.windows_delete_dynamic"],
+  ["windows_delete_unparsed", "approval.yoloSkip.windows_delete_unparsed"],
+];
+
 /**
  * A card shown although the conversation's auto-approve is on: one plain line saying which kind
  * of action auto-approve never answers, so the person does not think the switch is broken.
  */
 export function yoloNotCoveredText(
-  approval: Pick<Approval, "explanation" | "risk">,
+  approval: Pick<Approval, "explanation" | "risk"> & Partial<Pick<Approval, "isolation">>,
   t: ReturnType<typeof createTranslator>,
 ): string | undefined {
   const chain = approval.explanation ?? [];
   if (!chain.some((step) => step.code === "yolo_not_covered")) return undefined;
   const codes = new Set(chain.map((step) => step.code));
+  if (approval.risk !== "danger" && windowsMissingConsent(approval))
+    return t("approval.yoloSkip.windowsConsent");
+  const deleteSkip = WINDOWS_DELETE_SKIP_KEYS.find(([code]) => codes.has(code))?.[1];
   const kind: TranslationKey =
-    approval.risk === "danger"
+    deleteSkip ??
+    (approval.risk === "danger"
       ? "approval.yoloSkip.danger"
       : codes.has("user_send_confirmation") || codes.has("bot_send_confirmation")
         ? "approval.yoloSkip.send"
@@ -297,8 +358,12 @@ export function yoloNotCoveredText(
             ? "approval.yoloSkip.stop"
             : codes.has("external_agent_request")
               ? "approval.yoloSkip.unknownAgentAction"
-              : codes.has("windows_requires_approval") || codes.has("windows_unisolated")
-                ? "approval.yoloSkip.windows"
-                : "approval.yoloSkip.other";
+              : codes.has("windows_file_read_confirmation")
+                ? "approval.yoloSkip.windowsRead"
+                : codes.has("windows_requires_approval")
+                  ? "approval.yoloSkip.windowsCommand"
+                  : codes.has("windows_unisolated") || codes.has("windows_ordinary_command")
+                    ? "approval.yoloSkip.windows"
+                    : "approval.yoloSkip.other");
   return t("approval.yoloSkip", { reason: t(kind) });
 }

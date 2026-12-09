@@ -4,7 +4,12 @@
 // nothing here logs message content.
 
 import { parseRpcFrame, type RpcFrame, type RpcId } from "@pibot/acp-schemas";
-import type { ConnectorServerStream, SandboxBlockItem } from "@pibot/execution";
+import type {
+  AgentCommandOutcome,
+  ConnectorServerStream,
+  SandboxBlock,
+  SandboxBlockItem,
+} from "@pibot/execution";
 
 /** A JSON-RPC error answer of the agent; `message` is agent text and stays out of logs. */
 export class AcpRemoteError extends Error {
@@ -118,6 +123,11 @@ export class AcpConnection {
   /** Snapshot current sandbox denials while keeping the monitor for the next turn. */
   async sandboxDenials(): Promise<readonly SandboxBlockItem[]> {
     return (await this.stream.diagnose(true)).denials;
+  }
+
+  /** What the sandbox refused that one of the agent's commands needed; none without a sandbox. */
+  async commandBlock(input: AgentCommandOutcome): Promise<SandboxBlock | undefined> {
+    return this.stream.commandBlock?.(input);
   }
 
   private send(frame: Record<string, unknown>, signal: AbortSignal) {

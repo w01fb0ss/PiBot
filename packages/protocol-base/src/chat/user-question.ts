@@ -26,6 +26,18 @@ export const UserQuestionSchema = z
       question.options.every((option) => option.id !== "custom") &&
       question.options.some((option) => option.id === question.recommendedId),
   );
+export const GroupDecisionCategorySchema = z.enum([
+  "scope",
+  "security",
+  "permission",
+  "irreversible",
+]);
+export type GroupDecisionCategory = z.infer<typeof GroupDecisionCategorySchema>;
+/** Decision metadata belongs to the tool and is separate from the stored question/card. */
+export const AskUserToolSchema = UserQuestionSchema.safeExtend({
+  groupDecision: GroupDecisionCategorySchema.optional(),
+});
+
 export const UserQuestionReplySchema = z.union([
   z.strictObject({ optionId }),
   z.strictObject({ custom: z.string().trim().min(1).max(2000) }),

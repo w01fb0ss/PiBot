@@ -48,7 +48,14 @@ export const HandoffDoneWhenSchema = z.strictObject({
     .min(1)
     .max(HANDOFF_ACCEPTANCE)
     .optional(),
-  /** A condition only a model can judge: left to the coordinator at sign-off. */
+  /** Program-checkable criteria for a lightweight assignment without a workflow skill. */
+  checks: z
+    .strictObject({
+      deliverables: z.array(DeliverableSchema).min(1).max(HANDOFF_FILES),
+      criteria: z.array(AcceptanceSchema).min(1).max(HANDOFF_ACCEPTANCE),
+    })
+    .optional(),
+  /** Human-language expectations are references, never proof that acceptance passed. */
   condition: text(1000).optional(),
 });
 

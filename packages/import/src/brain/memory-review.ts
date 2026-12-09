@@ -3,7 +3,15 @@ import { randomUUID } from "node:crypto";
 import { setImmediate as yieldToLoop } from "node:timers/promises";
 import type { BrainRedactor } from "@pibot/brain/kit";
 import type { ImportMemoryReview, ImportPreview } from "@pibot/import-contract";
-import { MemorySchema, RpcError, RpcErrorCodes } from "@pibot/protocol-base";
+import { MAX_IMPORT_MEMORIES } from "@pibot/import-contract";
+import {
+  classifyMemoryLayer,
+  type MemoryLayer,
+  MemorySchema,
+  type MemoryTier,
+  RpcError,
+  RpcErrorCodes,
+} from "@pibot/protocol-base";
 import {
   type ImportMemories,
   type ImportMemoryScope,
@@ -119,6 +127,10 @@ export type PlannedMemory = {
   candidate: Omit<MemoryCandidate, "outcome" | "existingText">;
   kind: "preference" | "method";
   project?: string;
+  layer: MemoryLayer;
+  tier: MemoryTier;
+  /** Rank by the source's change time, then source order; higher is newer. */
+  order: number;
   /** Destinations that already hold it, with the revision digest a later write must match. */
   known: Map<Target, ReviewedMemory>;
 };
@@ -140,7 +152,7 @@ export async function reviewPlan(input: {
   signal: AbortSignal;
 }) {
   const { source } = input.preview;
-  const memories: PlannedMemory[] = [];
+  const memories: (PlannedMemory & { changedAt: number })[] = [];
   let instructions: string | undefined;
   let omitted = 0;
   const anyBot = input.bots[0];
@@ -163,7 +175,11 @@ export async function reviewPlan(input: {
       }
       if (item.kind !== "memories") continue;
       const text = MemorySchema.shape.text.safeParse(redactImportText(input.redactor, item.text));
-      if (!text.success || memories.length >= 100 || seen.has(normalized(text.data))) {
+      if (
+        !text.success ||
+        memories.length >= MAX_IMPORT_MEMORIES ||
+        seen.has(normalized(text.data))
+      ) {
         omitted++;
         continue;
       }
@@ -187,23 +203,46 @@ export async function reviewPlan(input: {
         candidate,
         kind,
         ...(item.project ? { project: item.project.key } : {}),
+        ...classifyMemoryLayer({
+          text: text.data,
+          category: candidate.category,
+          label: item.memoryLabel,
+          project: !!item.project,
+        }),
+        order: memories.length,
+        changedAt: item.changedAt ?? 0,
         known,
       });
       if (memories.length % 8 === 0) await yieldToLoop(undefined, { signal: input.signal });
     }
   }
   input.signal.throwIfAborted();
+  // Newest first when space runs out: the source's change time when it has one, else its order.
+  [...memories]
+    .sort((a, b) => a.changedAt - b.changedAt || a.order - b.order)
+    .forEach((memory, rank) => {
+      memory.order = rank;
+    });
+  const space = anyBot
+    ? [
+        { target: "user" as const, ...input.memories.space(anyBot, "user") },
+        ...input.bots.map((bot) => ({ target: bot, ...input.memories.space(bot, "bot") })),
+      ]
+    : [];
   const review: ReviewedPlan = {
     reviewId: randomUUID(),
     memories: new Map(memories.map((memory) => [memory.candidate.id, memory])),
   };
   const dto = {
     reviewId: review.reviewId,
-    memories: memories.map(({ candidate, kind, project, known }) => ({
+    memories: memories.map(({ candidate, kind, project, known, layer, tier, order }) => ({
       id: candidate.id,
       text: candidate.text,
       kind,
       ...(project ? { project } : {}),
+      layer,
+      tier,
+      order,
       known: [...known].map(([target, { item }]) => ({
         target,
         outcome: item.outcome === "conflict" ? ("conflict" as const) : ("duplicate" as const),
@@ -211,6 +250,7 @@ export async function reviewPlan(input: {
       })),
     })),
     omitted,
+    ...(space.length ? { space } : {}),
     ...(instructions ? { instructions } : {}),
   };
   return { review, dto };
@@ -222,23 +262,28 @@ export async function reviewPlan(input: {
  */
 export function selectPlan(
   review: ReviewedPlan | undefined,
-  choice: { reviewId: string; items: { id: string; target: Target }[] },
-  available: (botId: string) => boolean,
+  choice: { reviewId: string; items: { id: string; target: Target; layer?: MemoryLayer }[] },
+  /** Whether a Bot or project target can receive notes in this batch. */
+  available: (target: string) => boolean,
 ) {
   if (!review || review.reviewId !== choice.reviewId)
     throw new RpcError(RpcErrorCodes.invalidParams, "import_memory_review_expired");
   const groups = new Map<Target, ReviewedMemory[]>();
   const ids = new Set<string>();
-  for (const { id, target } of choice.items) {
+  for (const { id, target, layer } of choice.items) {
     const planned = review.memories.get(id);
     if (!planned || ids.has(id) || (target !== "user" && !available(target)))
       throw new RpcError(RpcErrorCodes.invalidParams, "import_memory_selection_invalid");
     ids.add(id);
     const known = planned.known.get(target);
     if (known?.item.outcome === "duplicate") continue;
-    const reviewed = known ?? {
-      item: { ...planned.candidate, outcome: "add" as const },
-      conflict: "",
+    const reviewed = {
+      ...(known ?? { item: { ...planned.candidate, outcome: "add" as const }, conflict: "" }),
+      layer: layer ?? planned.layer,
+      // A reference note the person asked to keep resident keeps tier `reference`, so it fills
+      // last, after every note the rules already placed there.
+      tier: planned.tier,
+      order: planned.order,
     };
     groups.set(target, [...(groups.get(target) ?? []), reviewed]);
   }

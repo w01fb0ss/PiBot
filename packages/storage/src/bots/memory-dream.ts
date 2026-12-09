@@ -12,7 +12,11 @@ import { visibleImportedRows } from "../conversations/conversations.ts";
 import { transaction } from "../database/database.ts";
 
 const select = `id,day,started_at AS startedAt,finished_at AS finishedAt,status,cursor,
-  merged,retired,proposed,tokens,MAX(COALESCE(cost_usd,0),0) AS costUsd,undo_json AS undoJson,undone, model_fallback AS fallbackJson, failure_reason AS storedReason, budget_update AS budgetUpdate`;
+  merged,retired,proposed,tokens,MAX(COALESCE(cost_usd,0),0) AS costUsd,undo_json AS undoJson,undone, model_fallback AS fallbackJson, failure_reason AS storedReason, budget_update AS budgetUpdate,
+  COALESCE((SELECT mode FROM memory_dream_modes WHERE run_id=memory_dream_runs.id),'full') AS mode,
+  (SELECT changed_since FROM memory_dream_modes WHERE run_id=memory_dream_runs.id) AS changedSince,
+  COALESCE((SELECT batch_limited FROM memory_dream_modes WHERE run_id=memory_dream_runs.id),0) AS batchLimited,
+  COALESCE((SELECT stage FROM memory_dream_modes WHERE run_id=memory_dream_runs.id),'reflection') AS stage`;
 const scalar = MemoryDreamSummarySchema.omit({
   undoable: true,
   fallback: true,
@@ -21,6 +25,10 @@ const scalar = MemoryDreamSummarySchema.omit({
 }).extend({
   day: z.string(),
   cursor: z.string().nullable(),
+  mode: z.enum(["light", "full"]),
+  changedSince: z.string().nullable(),
+  batchLimited: z.number().int().min(0).max(1),
+  stage: z.enum(["program", "reflection"]),
   undoJson: z.string(),
   fallbackJson: z.string().nullable(),
   storedReason: MemoryFailureReasonSchema.nullable(),
@@ -56,9 +64,18 @@ export class MemoryDreamRepo {
   }
 
   last() {
-    const row = this.db
-      .prepare(`SELECT ${select} FROM memory_dream_runs ORDER BY day DESC LIMIT 1`)
-      .get();
+    return this.parse(
+      this.db.prepare(`SELECT ${select} FROM memory_dream_runs ORDER BY rowid DESC LIMIT 1`).get(),
+    );
+  }
+
+  get(id: string) {
+    return this.parse(
+      this.db.prepare(`SELECT ${select} FROM memory_dream_runs WHERE id=?`).get(id),
+    );
+  }
+
+  private parse(row: Record<string, unknown> | undefined) {
     if (!row) return undefined;
     const { undoJson, fallbackJson, storedReason, ...state } = scalar.parse(row);
     return {
@@ -69,19 +86,70 @@ export class MemoryDreamRepo {
     };
   }
 
-  start(day: string, startedAt: string, cursor: string | null) {
+  start(
+    day: string,
+    startedAt: string,
+    cursor: string | null,
+    mode: DreamRun["mode"],
+    changedSince: string | null,
+    stage: DreamRun["stage"] = "program",
+  ) {
     const id = randomUUID();
-    this.db
-      .prepare(`INSERT INTO memory_dream_runs(id,day,started_at,status,cursor)
-      VALUES(?,?,?,'running',?)`)
-      .run(id, day, startedAt, cursor);
+    transaction(this.db, () => {
+      this.db
+        .prepare(`INSERT INTO memory_dream_runs(id,day,started_at,status,cursor)
+          VALUES(?,?,?,'running',?)`)
+        .run(id, `${day}/${startedAt}/${id}`, startedAt, cursor);
+      this.db
+        .prepare("INSERT INTO memory_dream_modes(run_id,mode,changed_since,stage) VALUES(?,?,?,?)")
+        .run(id, mode, changedSince, stage);
+    });
     return id;
+  }
+
+  lastFullAt() {
+    const row = this.db
+      .prepare(`SELECT d.started_at AS stamp FROM memory_dream_runs d
+       LEFT JOIN memory_dream_modes m ON m.run_id=d.id
+       WHERE d.status='done' AND COALESCE(m.mode,'full')='full'
+       ORDER BY d.rowid DESC LIMIT 1`)
+      .get();
+    return typeof row?.stamp === "string" ? row.stamp : undefined;
+  }
+
+  recentChanges(since: string | undefined, limit: number) {
+    return Number(
+      this.db
+        .prepare(`SELECT COUNT(*) AS n FROM (
+      SELECT 1 FROM scoped_memories WHERE archived_at IS NULL AND scope IN ('bot','user')
+        AND updated_at>=? LIMIT ?
+    )`)
+        .get(since ?? "", limit)?.n ?? 0,
+    );
+  }
+
+  workSince(since: string | null, now: string) {
+    return (
+      this.db
+        .prepare(`SELECT 1 FROM scoped_memories WHERE archived_at IS NULL AND scope IN ('bot','user')
+        AND (updated_at>=? OR (expires_at>? AND expires_at<=?) OR
+          (source IN ('inferred','execution') AND confirmed_at IS NULL AND confidence<0.55
+            AND updated_at>? AND updated_at<=?))
+        LIMIT 1`)
+        .get(
+          since ?? "",
+          since ?? "",
+          now,
+          since ? new Date(Date.parse(since) - 14 * 86_400_000).toISOString() : "",
+          new Date(Date.parse(now) - 14 * 86_400_000).toISOString(),
+        ) !== undefined
+    );
   }
 
   resume(id: string) {
     const updated = this.db
       .prepare(`UPDATE memory_dream_runs SET status='running', finished_at=NULL,
-        failure_reason=NULL
+        failure_reason=CASE WHEN failure_reason IN ('no_model','local_only_no_model') THEN failure_reason END
         WHERE id=? AND (status IN ('failed','interrupted') OR (status='limited' AND budget_update IN ('continue','retry')))
           AND undone=0`)
       .run(id);
@@ -96,15 +164,16 @@ export class MemoryDreamRepo {
           OR (? AND failure_reason IS NULL) THEN 'retry'
         WHEN budget_update='continue' OR ? OR (? AND failure_reason IS NULL) THEN 'continue'
         ELSE 'saved' END
-      WHERE day=(SELECT MAX(day) FROM memory_dream_runs) AND status='limited'`)
+      WHERE id=(SELECT id FROM memory_dream_runs ORDER BY rowid DESC LIMIT 1) AND status='limited'`)
       .run(Number(dailyRaised), Number(wasDailyExhausted), Number(runRaised), Number(dailyRaised));
   }
 
   checkpoint(
     id: string,
-    cursor: string,
+    cursor: string | null,
     result: Pick<DreamRun, "merged" | "retired" | "proposed" | "receipts" | "fallback">,
     facts?: DreamSourceProgress,
+    programOnly?: "no_model" | "local_only_no_model",
   ) {
     transaction(this.db, () => {
       const run = this.last();
@@ -112,7 +181,8 @@ export class MemoryDreamRepo {
         throw new Error("dream_checkpoint_unowned");
       const updated = this.db
         .prepare(`UPDATE memory_dream_runs SET cursor=?,merged=merged+?,retired=retired+?,
-        proposed=proposed+?,undo_json=?,model_fallback=COALESCE(?,model_fallback) WHERE id=? AND status='running'`)
+        proposed=proposed+?,undo_json=?,model_fallback=COALESCE(?,model_fallback),
+        failure_reason=COALESCE(?,failure_reason) WHERE id=? AND status='running'`)
         .run(
           cursor,
           result.merged,
@@ -120,6 +190,7 @@ export class MemoryDreamRepo {
           result.proposed,
           JSON.stringify(receipts.parse([...run.receipts, ...result.receipts])),
           result.fallback ? JSON.stringify(result.fallback) : null,
+          programOnly ?? null,
           id,
         );
       if (updated.changes !== 1) throw new Error("dream_checkpoint_unowned");
@@ -220,9 +291,30 @@ export class MemoryDreamRepo {
     failureReason?: MemoryFailureReason,
   ) {
     this.db
-      .prepare(`UPDATE memory_dream_runs SET status=?,finished_at=?,failure_reason=?,budget_update=NULL
+      .prepare(`UPDATE memory_dream_runs SET status=?,finished_at=?,failure_reason=CASE WHEN ? IN ('done','interrupted')
+        THEN COALESCE(?,failure_reason) ELSE ? END,budget_update=NULL
       WHERE id=? AND status='running'`)
-      .run(status, finishedAt, failureReason ?? null, id);
+      .run(status, finishedAt, status, failureReason ?? null, failureReason ?? null, id);
+  }
+
+  advanceToReflection(id: string) {
+    transaction(this.db, () => {
+      const result = this.db
+        .prepare(`UPDATE memory_dream_modes SET stage='reflection'
+        WHERE run_id=? AND stage='program'`)
+        .run(id);
+      if (result.changes !== 1) throw new Error("dream_stage_unowned");
+      this.db
+        .prepare("UPDATE memory_dream_runs SET cursor=NULL WHERE id=? AND status='running'")
+        .run(id);
+    });
+  }
+
+  finishBatch(id: string, finishedAt: string) {
+    transaction(this.db, () => {
+      this.db.prepare("UPDATE memory_dream_modes SET batch_limited=1 WHERE run_id=?").run(id);
+      this.finish(id, "interrupted", finishedAt);
+    });
   }
 
   markUndone(id: string) {

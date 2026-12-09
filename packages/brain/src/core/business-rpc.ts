@@ -1,4 +1,9 @@
-import type { KernelMethodParams, KernelMethodResults, KernelMethods } from "@pibot/protocol-base";
+import type {
+  KernelMethodParams,
+  KernelMethodResults,
+  KernelMethods,
+  RunOriginRecord,
+} from "@pibot/protocol-base";
 export interface RpcRequestContext {
   signal: AbortSignal;
   source?: "acp";
@@ -7,6 +12,8 @@ export interface RpcRequestContext {
   /** The paired phone sent this request; assigned by the remote kernel bridge, never by params. */
   phone?: boolean;
   phoneDeviceId?: string;
+  /** Trusted transport origin resolved by the RPC wrapper, never decoded from params. */
+  origin?: RunOriginRecord;
 }
 export type KernelRegisterRpc = <K extends keyof typeof KernelMethods>(
   method: K,

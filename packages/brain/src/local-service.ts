@@ -16,6 +16,7 @@ import { DraftService } from "./conversations/drafts/drafts.ts";
 import { abortable } from "./core/abort.ts";
 import { ApprovalService } from "./core/approvals.ts";
 import { defaultCapabilityResolver } from "./core/capability-resolver.ts";
+import { isolationView } from "./core/isolation-view.ts";
 import type {
   CollaborationPort,
   LocalDependencies,
@@ -119,6 +120,8 @@ export class LocalService {
   readonly capabilities: StoredCapabilityResolver;
   readonly projectNotes = new ProjectNotesCache();
   readonly connectorInputTranslations = new ConnectorInputTranslations();
+  /** Bounded deduplication map for observed user edits to Bot-delivered files (hashes only). */
+  readonly deliveredEditObserved = new Map<string, string>();
   /** Provided by the providers capability; runtime authentication stays behind this port. */
   models?: import("./runtime/models/port.ts").ModelProvidersPort;
   officeProvider?: import("./runtime/media/office-port.ts").OfficePort;
@@ -258,6 +261,14 @@ export class LocalService {
     return () => {
       if (this.memoryProvider === port) this.memoryProvider = undefined;
     };
+  }
+  memoryReadAvailable(
+    botId: string,
+    groupId: string | undefined,
+    project: string | undefined,
+    signal: AbortSignal,
+  ) {
+    return !!this.memoryProvider?.personal.largeScopes?.(botId, groupId, project, signal).length;
   }
   get memoryExtraction() {
     return this.memoryProvider?.extraction;
@@ -430,6 +441,17 @@ export class LocalService {
                 ...event,
               }),
             ),
+          onStage: (stage) => deps.markPhase?.(`exec.${stage}`),
+          // Stage durations only, never command text: which part of a slow command was ours.
+          onTiming: (event) =>
+            deps.logger.info(
+              JSON.stringify({
+                module: "exec",
+                event: "command.timing",
+                botId: this.runContexts.get(event.runId)?.botId,
+                ...event,
+              }),
+            ),
           onBackgroundDrain: (event) => {
             // Include the affected Bot and topic when available, without logging command data.
             const row = event.jobId ? this.background.repo.get(event.jobId) : undefined;
@@ -477,7 +499,7 @@ export class LocalService {
             AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(20_000)]),
           ),
           this.shutdown.signal,
-        ),
+        ).then(isolationView),
       (value) => deps.peer.emit("permissions.changed", value),
       (fields, scope) =>
         this.approvals.audit.append({

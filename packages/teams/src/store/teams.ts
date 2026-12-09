@@ -280,13 +280,19 @@ export class TeamsRepo {
           const suffix = ` (${n++})`;
           name = `${g.name.slice(0, 200 - suffix.length)}${suffix}`;
         }
-        const value = groups.create({
-          name,
-          botIds: g.members.map((ref) => refs.get(ref) as string),
-          coordinatorBotId: refs.get(g.coordinator),
-          announcement: this.redact(g.announcement),
-          autoRoundLimit: g.autoRoundLimit,
-        });
+        const quickStarts = g.quickStarts?.length
+          ? g.quickStarts.map((entry) => this.redact(entry))
+          : undefined;
+        const value = groups.create(
+          {
+            name,
+            botIds: g.members.map((ref) => refs.get(ref) as string),
+            coordinatorBotId: refs.get(g.coordinator),
+            announcement: this.redact(g.announcement),
+            autoRoundLimit: g.autoRoundLimit,
+          },
+          quickStarts ? { quickStarts, quickStartsSource: "template" } : undefined,
+        );
         if (g.verification) new GroupVerificationRulesRepo(this.db).set(value.id, g.verification);
         sidebar.update(`group:${value.id}`, { groupId: section.id });
         return value.id;

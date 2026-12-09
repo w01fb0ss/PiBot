@@ -340,7 +340,7 @@
   top: 0;
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(12px);
-  z-index: 1;
+  z-index: 2;
   padding: 14px 16px 12px 20px;
   display: flex;
   align-items: center;
@@ -531,10 +531,29 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 10px 14px;
+  margin-inline: -20px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--b1);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(10px);
+}
+.footerNote {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text2);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.formActionButtons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
-  padding: 12px 0 4px;
-  background: linear-gradient(180deg, transparent, var(--bg) 30%);
+  margin-inline-start: auto;
 }
 .trigTiles {
   display: grid;
@@ -792,4 +811,312 @@
 .emptyTitle {
   font-size: 16px;
   font-weight: 700;
+}
+
+/* Permissions card, collapsible More settings, and Auto-approve confirmation modal. */
+.moreHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.permList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.permItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--b1);
+  min-width: 0;
+}
+.permItemText {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.permItemText strong {
+  font-weight: 600;
+}
+.permItemText small {
+  color: var(--text2);
+  font-size: 12px;
+}
+.permWarn {
+  color: var(--warn);
+}
+.permAccent {
+  color: var(--ink-orange);
+}
+.revokeLink {
+  color: var(--ink-blue);
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.inlineStrong {
+  color: var(--text);
+  font-weight: 600;
+}
+.confirmDialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 16px;
+  border: 0;
+  background: transparent;
+  place-items: center;
+}
+.confirmDialog[open] {
+  display: grid;
+}
+.confirmDialog::backdrop {
+  background: var(--overlay);
+}
+.modalBackdropDismiss {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: default;
+}
+.confirmModal {
+  position: relative;
+  z-index: 1;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  border-radius: 20px;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--b2);
+  box-shadow: var(--shadow-soft);
+  padding: 14px;
+  box-sizing: border-box;
+}
+.confirmModalHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--warnBg);
+}
+.confirmModalHeader h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.confirmModalBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 6px 4px;
+}
+.confirmModalLead {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.confirmList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+.confirmList > div {
+  display: grid;
+  grid-template-columns: minmax(92px, 112px) minmax(0, 1fr);
+  gap: 6px 12px;
+  align-items: baseline;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.confirmList dt {
+  color: var(--text2);
+  font-weight: 500;
+}
+.confirmList dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .confirmList > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+.windowsWarningBox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.windowsWarningBox p {
+  margin: 0;
+}
+.windowsAckRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+  cursor: pointer;
+}
+.windowsAckRow input[type="checkbox"] {
+  margin-top: 2px;
+  flex: none;
+}
+.confirmModalActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+/* Run history: blocked steps and first-run trial promotion banner. */
+.blockedBox,
+.firstRunBanner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--b1);
+  background: var(--card);
+  min-width: 0;
+}
+.blockedBox {
+  border-color: color-mix(in srgb, var(--warn) 24%, var(--b1));
+  background: color-mix(in srgb, var(--warnBg) 65%, var(--card));
+}
+.firstRunBanner {
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--b1));
+  background: color-mix(in srgb, var(--accentBg) 55%, var(--card));
+}
+.blockedHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+.blockedHeader strong {
+  font-weight: 600;
+}
+.blockedList,
+.firstRunList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.blockedItem {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--b1);
+}
+.blockedItemText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.blockedItemText strong {
+  font-weight: 600;
+}
+.blockedItemText small {
+  color: var(--text2);
+}
+.blockedControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.checkRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+.statusOk {
+  color: var(--ok);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.statusMuted {
+  color: var(--text2);
+  font-size: 12.5px;
+}
+.firstRunItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.firstRunItem input[type="checkbox"] {
+  margin-top: 2px;
+  flex: none;
+}
+.firstRunBadge {
+  margin-inline-start: auto;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--okBg);
+  color: var(--ok);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.firstRunFiltered {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--b1);
+  font-size: 12px;
+  color: var(--text2);
+}
+.firstRunFiltered ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }

@@ -155,7 +155,7 @@ export function Timeline() {
       )}
       {planned.more && <p className={styles.note}>{t("routines.plannedMore")}</p>}
       {!planned.loading && !planned.error && !planned.batch?.items.length && (
-        <p className={styles.note}>{t("routines.noPlan")}</p>
+        <p className={styles.note}>{t("routines.timelineNoPlan")}</p>
       )}
       {metadata.unavailable && (
         <p className={styles.note} role="status">

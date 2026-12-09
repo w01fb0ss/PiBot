@@ -435,6 +435,7 @@ function secureFrames(m) {
 function raise(m) {
   var running = $.NSRunningApplication.runningApplicationWithProcessIdentifier(m.pid);
   if (!running) return { raised: false };
+  if (m.restore) running.unhide;
   running.activateWithOptions(3);
   var app = $.AXUIElementCreateApplication(m.pid);
   var windows = attr(app, "AXWindows");
@@ -447,6 +448,7 @@ function raise(m) {
     var size = s ? axPoint(s) : null;
     if (!pos || !size) continue;
     if (Math.abs(pos.x - m.x) > 2 || Math.abs(pos.y - m.y) > 2 || Math.abs(size.w - m.width) > 2 || Math.abs(size.h - m.height) > 2) continue;
+    if (m.restore) $.AXUIElementSetAttributeValue(win, $("AXMinimized"), $.NSNumber.numberWithBool(false));
     $.AXUIElementPerformAction(win, $("AXRaise"));
     return { raised: true };
   }

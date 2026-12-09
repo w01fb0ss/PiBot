@@ -529,6 +529,24 @@ export class ConnectorsRepo {
     });
   }
 
+  /** Syncs persisted status for an `auth: "plugin"` connector without disturbing its process. */
+  setPluginSignInStatus(
+    connectorId: string,
+    status: "ready" | "needs_auth",
+    statusDetailCode: "sign_in_required" | "reauth_required" | null,
+  ): boolean {
+    const id = IdSchema.parse(connectorId);
+    const current = this.get(id);
+    if (!current?.enabled) return false;
+    if (current.status === status && current.statusDetailCode === statusDetailCode) return false;
+    this.db
+      .prepare(
+        "UPDATE connectors SET status=?,status_detail_code=?,updated_at=? WHERE id=? AND enabled=1 AND removed_at IS NULL",
+      )
+      .run(status, statusDetailCode, new Date().toISOString(), id);
+    return true;
+  }
+
   /** One bounded snapshot avoids per-tool SQLite queries during catalog default reconciliation. */
   toolPolicyStates(connectorId: string) {
     const current = this.get(connectorId);

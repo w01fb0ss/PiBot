@@ -9,7 +9,7 @@ import {
 import type { useTask } from "@pibot/renderer-kit";
 import { setupStyles as styles, TaskStatus, useRpc, useT } from "@pibot/renderer-kit";
 import { Button, Chip, TextField } from "@pibot/ui";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { requirePeer, saveKey, testProvider, writeCredential } from "../../setup/operations.ts";
 import modelStyles from "../models.module.css";
 import { ChatGPTSignIn } from "./ChatGPTSignIn.tsx";
@@ -22,6 +22,7 @@ import detailStyles from "./provider-detail.module.css";
 import { providerMonogram } from "./provider-monogram.ts";
 
 export type Task = ReturnType<typeof useTask>;
+export type ConnectionState = "unknown" | "ok" | "failed";
 export function ProviderForm({
   provider,
   testModelId,
@@ -54,6 +55,17 @@ export function ProviderForm({
   const t = useT();
   const [key, setKey] = useState("");
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const providerKey = `${provider.id}\0${provider.auth}`;
+  const [connectionState, setConnectionState] = useState<{
+    key: string;
+    state: ConnectionState;
+  }>({ key: providerKey, state: "unknown" });
+  const connection: ConnectionState =
+    provider.configured && connectionState.key === providerKey ? connectionState.state : "unknown";
+  const setConnection = useCallback(
+    (state: ConnectionState) => setConnectionState({ key: providerKey, state }),
+    [providerKey],
+  );
   useEffect(() => {
     if (provider.auth === "apiKey") onDirtyChange?.(!!key);
   }, [key, provider.auth, onDirtyChange]);
@@ -74,14 +86,41 @@ export function ProviderForm({
     saved !== undefined && provider.auth === "apiKey" && provider.configured && !key;
   const test = async () => {
     const rpc = requirePeer(peer);
-    const result = await testProvider(rpc, provider.id, testModelId);
-    task.setSuccess(
-      t(
-        result.verification === "credentials" ? "media.credentialsVerified" : "models.testSuccess",
-        { count: result.modelCount ?? 0 },
-      ),
-    );
+    setConnection("unknown");
+    try {
+      const result = await testProvider(rpc, provider.id, testModelId);
+      // Credential-only checks (image-only providers) make no live request, so keep the chip at
+      // "Saved" rather than "Connected".
+      setConnection(result.verification === "credentials" ? "unknown" : "ok");
+      task.setSuccess(
+        t(
+          result.verification === "credentials"
+            ? "media.credentialsVerified"
+            : "models.testSuccess",
+          { count: result.modelCount ?? 0 },
+        ),
+      );
+    } catch (error) {
+      setConnection("failed");
+      throw error;
+    }
   };
+  // Saved API/custom/cloud credentials are not confirmed connected until a live test passes.
+  // Drive the chip only from connection test results so unrelated errors sharing `task` (such as
+  // AddedModels, BuiltinVideoModels, remove, or selectAuth) never show a false failure state.
+  const statusChip = !provider.configured
+    ? undefined
+    : provider.auth === "oauth"
+      ? provider.chatgpt?.state === "reauthRequired"
+        ? { tone: "warn" as const, label: t("auth.state.reauthRequired") }
+        : provider.chatgpt?.state === "error"
+          ? { tone: "danger" as const, label: t("auth.state.error") }
+          : { tone: "ok" as const, label: t("auth.state.connected") }
+      : connection === "failed"
+        ? { tone: "danger" as const, label: t("auth.state.notConnected") }
+        : connection === "ok"
+          ? { tone: "ok" as const, label: t("auth.state.connected") }
+          : { tone: "neutral" as const, label: t("setup.saved") };
   return (
     <aside
       aria-label={t("models.providerSettings")}
@@ -109,9 +148,9 @@ export function ProviderForm({
               {t(`models.auth.${provider.auth}`)} · {modelCountText(provider, t)}
             </p>
           </div>
-          {provider.configured && (
-            <Chip tone="ok" className={detailStyles.connected}>
-              {t("auth.state.connected")}
+          {statusChip && (
+            <Chip tone={statusChip.tone} className={detailStyles.connected}>
+              {statusChip.label}
             </Chip>
           )}
         </div>
@@ -146,13 +185,15 @@ export function ProviderForm({
         <p className={styles.note}>{t("models.endpoint", { url: provider.baseUrl })}</p>
       )}
       {provider.id === "anthropic" && !compact && <ClaudePlanNote />}
-      {provider.configured && provider.auth !== "oauth" && (
-        <p>
-          {provider.keyHint === undefined
-            ? t("setup.saved")
-            : t("models.keySaved", { hint: provider.keyHint })}
-        </p>
-      )}
+      {provider.configured &&
+        provider.auth !== "oauth" &&
+        (compact || provider.keyHint !== undefined || statusChip?.tone !== "neutral") && (
+          <p>
+            {provider.keyHint === undefined
+              ? t("setup.saved")
+              : t("models.keySaved", { hint: provider.keyHint })}
+          </p>
+        )}
       {!compact && <TaskStatus task={task} />}
       {provider.auth === "apiKey" ? (
         <>
@@ -165,6 +206,7 @@ export function ProviderForm({
               void task.run(async () => {
                 const rpc = requirePeer(peer);
                 if (task.blocked) return;
+                setConnection("unknown");
                 try {
                   await saveKey(rpc, provider.id, key);
                 } finally {
@@ -197,6 +239,7 @@ export function ProviderForm({
                   disabled={task.busy || task.blocked || !peer}
                   onClick={() =>
                     void task.run(async () => {
+                      setConnection("unknown");
                       await writeCredential(() =>
                         requirePeer(peer).call("providers.importFromEnv", {
                           providerId: provider.id,
@@ -237,6 +280,7 @@ export function ProviderForm({
           refresh={refresh}
           task={task}
           onDirtyChange={onDirtyChange}
+          onConnectionChange={setConnection}
         />
       ) : provider.auth === "custom" ? (
         <CustomProviderForm
@@ -246,6 +290,7 @@ export function ProviderForm({
           task={task}
           refresh={refresh}
           onDirtyChange={onDirtyChange}
+          onConnectionChange={setConnection}
         />
       ) : provider.available && provider.auth === "cloud" ? (
         <CloudProviderForm
@@ -253,6 +298,7 @@ export function ProviderForm({
           task={task}
           refresh={refresh}
           onDirtyChange={onDirtyChange}
+          onConnectionChange={setConnection}
         />
       ) : (
         <>
@@ -268,6 +314,7 @@ export function ProviderForm({
               disabled={task.busy || !peer}
               onClick={() =>
                 void task.run(async () => {
+                  setConnection("unknown");
                   await requirePeer(peer).call("providers.selectAuth", {
                     providerId: provider.id,
                     auth: "apiKey",
@@ -304,6 +351,7 @@ export function ProviderForm({
                           ? { auth: provider.auth }
                           : {}),
                       });
+                      setConnection("unknown");
                       setKey("");
                       setConfirmRemove(false);
                       await refresh();

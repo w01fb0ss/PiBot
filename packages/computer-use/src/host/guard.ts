@@ -1,5 +1,6 @@
 import { type ChildProcess, execFile } from "node:child_process";
 import {
+  bringAskKey,
   type ComputerGuardAction,
   ComputerGuardActionSchema,
   type ComputerGuardEntry,
@@ -32,6 +33,7 @@ export type ComputerGuard = ReturnType<typeof createComputerGuard>;
 
 const MAX_QUEUED_ACTIONS = 50;
 const AUTOMATION_TIMEOUT_MS = 120_000;
+const ESCAPE_SHORTCUT = "Escape";
 // One harmless Apple Event ("get name") to an already running app, so macOS attributes the
 // Automation consent to Pi Bot while the user is at the screen. Not running → skipped:
 // sending the event would launch the app. The app ID is an argv value, never script text.
@@ -45,8 +47,8 @@ function shortcutFor(platform: NodeJS.Platform) {
 }
 
 /**
- * Background-process side of the run protections: the indicator window, the
- * global stop shortcut (registered only while some run holds a grant), the action queue brain
+ * Background-process side of the run protections: the indicator presentation, the
+ * global stop shortcuts (registered only while some run holds a grant), the action queue brain
  * long-polls, Automation consent warm-up and the mirrored user blocklist. Brain decides; this
  * only shows and reports. `reset()` runs when the brain that drove it exits; `dispose()` when
  * the process stops.
@@ -72,6 +74,14 @@ export function createComputerGuard(options: {
   let entries: ComputerGuardEntry[] = [];
   let language: Language = "zh";
   let shortcutRegistered = false;
+  let escapeRegistered = false;
+  // Esc is only taken while a Bot holds the mouse and keyboard (foreground). Background runs leave
+  // the person working in their own apps, so Esc must stay theirs.
+  let escapeWanted = false;
+  // The Bot's own key actions release it, or a Bot pressing Esc in a dialog would stop itself:
+  // macOS delivers synthetic key events to global hotkeys too.
+  let escapeSuspended = 0;
+  let escapeAvailable = true;
   let blocked = new Set<string>(["*"]);
   const actions: ComputerGuardAction[] = [];
   const waiters = new Set<() => void>();
@@ -101,17 +111,50 @@ export function createComputerGuard(options: {
         : entries.some((entry) => entry.botId === action.botId));
     if (known) push(action);
   };
-  const registerShortcut = (on: boolean) => {
-    if (on === shortcutRegistered) return;
-    if (on) {
-      shortcutRegistered = options.globalShortcut.register(shortcut.accelerator, () =>
-        push({ kind: "stopAll" }),
-      );
-      if (!shortcutRegistered) options.logger.warn("computer stop shortcut unavailable");
+  const syncEscape = () => {
+    const want = escapeWanted && escapeSuspended === 0;
+    if (want === escapeRegistered) return;
+    if (want) {
+      try {
+        escapeRegistered = options.globalShortcut.register(ESCAPE_SHORTCUT, () =>
+          push({ kind: "stopAll" }),
+        );
+      } catch {
+        escapeRegistered = false;
+      }
+      escapeAvailable = escapeRegistered;
+      if (!escapeRegistered) options.logger.warn("computer escape stop shortcut unavailable");
     } else {
-      options.globalShortcut.unregister(shortcut.accelerator);
-      shortcutRegistered = false;
+      try {
+        options.globalShortcut.unregister(ESCAPE_SHORTCUT);
+      } catch {
+        // Best-effort cleanup during teardown or when the OS already released the accelerator.
+      }
+      escapeRegistered = false;
     }
+  };
+  const registerShortcut = (hasEntries: boolean, hasRunning: boolean) => {
+    if (hasEntries !== shortcutRegistered) {
+      if (hasEntries) {
+        try {
+          shortcutRegistered = options.globalShortcut.register(shortcut.accelerator, () =>
+            push({ kind: "stopAll" }),
+          );
+        } catch {
+          shortcutRegistered = false;
+        }
+        if (!shortcutRegistered) options.logger.warn("computer stop shortcut unavailable");
+      } else {
+        try {
+          options.globalShortcut.unregister(shortcut.accelerator);
+        } catch {
+          // Best-effort cleanup during teardown or when the OS already released the accelerator.
+        }
+        shortcutRegistered = false;
+      }
+    }
+    escapeWanted = hasRunning;
+    syncEscape();
   };
 
   const render = (): GuardRenderState => {
@@ -123,14 +166,13 @@ export function createComputerGuard(options: {
         stop: t("computerGuard.stop"),
         allow: t("computerGuard.allow"),
         skip: t("computerGuard.skip"),
+        escHint: t("computerGuard.escHint"),
         hint: t("computerGuard.stopHint", { key: shortcut.label }),
       },
       rows: entries.map((entry) => {
-        const vars = {
-          bot: entry.botName,
-          apps: entry.apps.join(language === "zh" ? "、" : ", "),
-          step: entry.step ?? "",
-        };
+        const app = entry.apps[0]?.trim() ?? "";
+        const step = entry.step?.trim() ?? "";
+        const vars = { bot: entry.botName, app, step };
         const text =
           entry.mode === "paused"
             ? t(
@@ -142,24 +184,51 @@ export function createComputerGuard(options: {
                 vars,
               )
             : entry.mode === "waiting"
-              ? t("computerGuard.waiting", vars)
-              : entry.mode === "foreground"
-                ? t("computerGuard.foreground", vars)
-                : t("computerGuard.background", vars);
+              ? step
+                ? t("computerGuard.waiting", vars)
+                : app
+                  ? t("computerGuard.waitingNoStep", vars)
+                  : t("computerGuard.operatingGeneric", vars)
+              : app && step
+                ? t("computerGuard.operatingStep", vars)
+                : app
+                  ? t("computerGuard.operating", vars)
+                  : step
+                    ? t("computerGuard.operatingGenericStep", vars)
+                    : t("computerGuard.operatingGeneric", vars);
+        const color =
+          entry.botColor && AVATAR_COLORS.has(entry.botColor) ? entry.botColor : undefined;
+        const avatar = entry.avatar ?? {
+          shape: "blob",
+          color: color ?? "violet",
+          eyes: "marks",
+          image: null,
+        };
         return {
           botId: entry.botId,
-          ...(entry.botColor && AVATAR_COLORS.has(entry.botColor) ? { color: entry.botColor } : {}),
+          avatar,
+          ...(color ? { color } : {}),
           mode: entry.mode,
           text,
           canPause: entry.mode !== "paused",
           canResume: entry.pausedBy === "user",
+          showEscHint: entry.mode === "foreground" && escapeWanted && escapeAvailable,
           confirm: entry.confirm
             ? {
                 requestId: entry.confirm.requestId,
-                text: t("computerGuard.confirm", {
-                  bot: entry.botName,
-                  action: entry.confirm.action,
-                }),
+                ...(entry.confirm.visibilityReason && entry.confirm.windowApp
+                  ? {
+                      text: t(bringAskKey(entry.confirm.visibilityReason, platform), {
+                        app: entry.confirm.windowApp,
+                      }),
+                      allowLabel: t("computerUse.foreground.bringAllow"),
+                    }
+                  : {
+                      text: t("computerGuard.confirm", {
+                        bot: entry.botName,
+                        action: entry.confirm.action,
+                      }),
+                    }),
               }
             : null,
         };
@@ -170,7 +239,10 @@ export function createComputerGuard(options: {
   function update(params: HostComputerGuardParams["host.computerGuard.update"]) {
     language = params.language;
     entries = params.entries;
-    registerShortcut(entries.length > 0);
+    registerShortcut(
+      entries.length > 0,
+      entries.some((entry) => entry.mode === "foreground"),
+    );
     if (!entries.length) {
       window?.hide();
       setVisible(false);
@@ -263,7 +335,7 @@ export function createComputerGuard(options: {
     blocked = new Set(["*"]);
     entries = [];
     actions.length = 0;
-    registerShortcut(false);
+    registerShortcut(false, false);
     window?.hide();
     setVisible(false);
     for (const wake of [...waiters]) wake();
@@ -272,6 +344,17 @@ export function createComputerGuard(options: {
   return {
     handle,
     reset,
+    /** Runs one of the Bot's own key actions with the Esc stop released, then restores it. */
+    async withEscapeReleased<T>(fn: () => Promise<T>): Promise<T> {
+      escapeSuspended++;
+      syncEscape();
+      try {
+        return await fn();
+      } finally {
+        escapeSuspended--;
+        syncEscape();
+      }
+    },
     /** User-editable blocklist mirror for the driver's app check. */
     blocked: (app: { id: string; name: string }) =>
       blocked.has("*") || blocked.has(app.id.toLowerCase()),

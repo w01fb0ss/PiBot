@@ -90,3 +90,27 @@ Var pid
     ${endIf}
   ${endIf}
 !macroend
+
+; Issue #47: an interrupted copy during an update left resources\wasm, resources\plugins and
+; resources\licenses out of the install, and the app could not start. Check the files the
+; background service needs right after the copy; if any is missing, extract the bundled package
+; once more straight into the install folder (the same last resort electron-builder uses when
+; its atomic copy keeps failing). The package is still in $PLUGINSDIR until the installer exits.
+!macro customInstall
+  ${IfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+  ${OrIfNot} ${FileExists} "$INSTDIR\resources\bin\rg.exe"
+  ${OrIfNot} ${FileExists} "$INSTDIR\resources\wasm\web-tree-sitter.wasm"
+  ${OrIfNot} ${FileExists} "$INSTDIR\resources\wasm\tree-sitter-bash.wasm"
+  ${OrIfNot} ${FileExists} "$INSTDIR\resources\plugins\*.*"
+    DetailPrint "Some Pi Bot files are missing; extracting them again."
+    !ifndef ZIP_COMPRESSION
+      ${If} ${FileExists} "$PLUGINSDIR\app-$packageArch.7z"
+        Push $OUTDIR
+        SetOutPath $INSTDIR
+        Nsis7z::Extract "$PLUGINSDIR\app-$packageArch.7z"
+        Pop $R0
+        SetOutPath $R0
+      ${EndIf}
+    !endif
+  ${EndIf}
+!macroend

@@ -28,9 +28,10 @@ A group also has its own working folder, **The group's own folder** by default. 
 
 ## Giving work to a group
 
+- An empty topic in a new group offers three tailored starter suggestions; each group takes its coordinator's accent colour.
 - Say what you need and the coordinator decides who does it, or @mention a member to have it answer directly.
 - Groups have **Execute / Plan only** too. Let everyone analyse with Plan only, then click **Switch to execution**.
-- A group moves its own work forward: once the coordinator has split the task, implement, test and review hand off in turn without you having to chase each step. When a test or review fails, the program sends the problems back to be fixed and then hands the fix to the same role to check again; the group's summary follows what the test and review concluded.
+- A group moves its own work forward: once a member replies, the coordinator carries on automatically through implement, test and review without stalling. It stops to ask you only for scope, safety, permission or irreversible decisions, and keeps its progress across restarts. When a test or review fails, the program sends the problems back to be fixed and then hands the fix to the same role to check again; the group's summary follows what the test and review concluded.
 - Pi Bot writes one Markdown document for each development handoff note, test report, or review report. It uses the app's interface language by default. A plan can specify a different language.
 - A development plan can assign the broad change check to one step. Testers run the requirement-specific cases independently and consult the broad check record for the same changes. When a delivery check blocks a step, steps with independent inputs can continue.
 - The top of the group shows "Automatic rounds: N / M": when Bots have replied to each other that many times, they stop and wait for you; a new message from you resets the count. The **Pause automatic conversation** switch next to it is the same as the **Pause** button described below (see [Pause and continue](#pause-and-continue)).
@@ -53,7 +54,9 @@ Click **Tasks** at the top of the group to open the tasks panel:
 - **Usage this time**: tools, model requests, run time and cost across all runs in this round (with a note when some requests have no pricing).
 - **Group plan history**: earlier execution plans.
 
-For complex work the coordinator first posts an **Execution plan** card: who does each step, which steps depend on which, which can run at the same time, the deliverables, and an estimated cost. Click **Start** to run it, or **Modify** to say what to change and send it back to the coordinator.
+For complex work the coordinator first posts an **Execution plan** card: who does each step, which steps depend on which, which can run at the same time, the deliverables, the output folder (with a one-click **Open folder** button), and an estimated cost. Click **Start** to run it, or **Modify** to say what to change and send it back to the coordinator. When the plan finishes, its output files are posted directly in the group chat; review screenshots open on both desktop and phone and support drawing black-out masks before export.
+
+![Group plan advancing step by step and posting output files directly in the chat](../images/en/group-plan-output.png)
 
 An image member can own a step, for example "copy → pictures → video": it saves each picture under the file name in the plan, in the plan folder, and the video step picks them up from there; paid generation still asks you first. A review step is optional: when no member who stayed out of the earlier work can review, the coordinator drops the review step rather than letting the maker review its own work.
 
@@ -68,7 +71,7 @@ While a group is working, a bar above the input shows the running step and who i
 [![Pause and continue a group (click for the video)](../../assets/pibot-group-pause.gif)](../../assets/pibot-group-pause.mp4)
 
 - **Pause**: the running steps stop and progress is kept; the bar changes to "Paused · progress kept; step N "…" stopped here". A command running inside a step is stopped; background services (such as a local preview) keep running.
-- **Continue**: the stopped steps pick up where they stopped. The Bot that continues is told which files it had changed and which commands it had run (the one the pause cut off is marked "stopped by the pause"), and which files someone else, such as you, changed during the pause. It reruns the command that was cut off and doesn't redo finished work. The continue message names every step resumed.
+- **Continue**: both paused steps and interrupted member assignments pick up where they stopped. The Bot that continues is told which files it had changed and which commands it had run (the one the pause cut off is marked "stopped by the pause"), and which files someone else, such as you, changed during the pause. It reruns the command that was cut off and doesn't redo finished work. The continue message names every step resumed.
 - **Status**: **Paused** means the step can resume with **Continue**. **Stopped** means the plan was stopped or cancelled.
 - **Computer sleep**: During active local group work on AC power, Pi Bot asks the computer to stay awake. Work can continue with the screen locked or off. If closing the lid or putting the computer to sleep interrupts a step, Pi Bot checks the original workspace and records after wake and resumes once if it can. A decision card appears in the group when you need to check the previous outcome.
 - **Say it in the chat**: send "hold on" or "pause" to pause a group. "Go on" or "continue" resumes a paused group or shows where to see the status of a step waiting for a background command or automatic continuation. Only a message that is just that counts; a question or a message with other instructions goes to the coordinator as usual.

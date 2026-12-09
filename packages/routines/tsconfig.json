@@ -22,6 +22,9 @@
       "path": "../brain"
     },
     {
+      "path": "../client-core"
+    },
+    {
       "path": "../i18n"
     },
     {

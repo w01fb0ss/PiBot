@@ -11,6 +11,8 @@ export const settingsPhoneMethods = [
   "bots.update",
   "models.list",
   "memory.list",
+  "memory.graph.list",
+  "memory.graph.detail",
   "memory.status",
   "memory.dream.last",
   "memory.remove",
@@ -98,6 +100,12 @@ export function restrictSettingsParams(method: string, input: Record<string, unk
   if (
     method === "memory.status" &&
     (typeof input.botId !== "string" || input.scope !== undefined || input.ownerId !== undefined)
+  )
+    throw unavailable();
+  if (
+    (method === "memory.graph.list" || method === "memory.graph.detail") &&
+    ((input.scope !== "bot" && input.scope !== "group") ||
+      !IdSchema.safeParse(input.ownerId).success)
   )
     throw unavailable();
   if (method === "skills.list" && input.groupId !== undefined) throw unavailable();

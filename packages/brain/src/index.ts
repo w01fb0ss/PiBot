@@ -1,4 +1,5 @@
 // Compose and start the platform-independent brain kernel.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -33,6 +34,7 @@ import {
   type Port,
   RpcError,
   RpcErrorCodes,
+  type RunOriginRecord,
   type TeamTemplate,
   type UiNavigation,
 } from "@pibot/protocol-base";
@@ -41,6 +43,7 @@ import {
   AuditRepo,
   BackgroundPreferencesRepo,
   BrainWakeRepo,
+  configureAuditOrigin,
   type InboxSource,
   KEPT_QUEUED,
   LiveActivityRepo,
@@ -195,6 +198,10 @@ export interface BrainHost {
     pickFile(signal: AbortSignal): Promise<string | null>;
     takeDrop?(dropId: string, signal: AbortSignal): Promise<string[] | null>;
   };
+  memoryOllama?(
+    params: KernelHostParams["host.memoryOllama"],
+    signal: AbortSignal,
+  ): Promise<KernelHostResults["host.memoryOllama"]>;
   memoryDreamActivity?(signal: AbortSignal): Promise<KernelHostResults["host.memoryDreamActivity"]>;
   notify?(
     params: KernelHostParams["host.notify"],
@@ -236,6 +243,8 @@ export async function startBrain(opts: {
   /** True while the paired phone's own request is being handled (the remote kernel bridge). */
   isPhoneRequest?: () => boolean;
   phoneRequestDeviceId?: () => string | undefined;
+  channelRequestPlatform?: () => string | undefined;
+  channelRequestLabel?: () => string | undefined;
   acp?: import("@pibot/protocol-base").AcpAttachmentPort;
   host: BrainHost;
   dataDir: string;
@@ -392,6 +401,8 @@ export async function startBrain(opts: {
     for (const capability of opts.capabilities ?? []) capability.recover?.(db);
     timing.mark("capability_recover");
     const settingsRpc = piSettingsRpc(composition.methods);
+    const requestOrigin = new AsyncLocalStorage<RunOriginRecord | undefined>();
+    configureAuditOrigin(db, () => requestOrigin.getStore());
     const startup: Parameters<typeof createKernelStorage>[0] &
       Parameters<typeof registerBusinessRpc>[0] &
       Parameters<typeof registerAppRpc>[0] &
@@ -536,6 +547,7 @@ export async function startBrain(opts: {
       get redactor() {
         return redactor;
       },
+      requestOrigin,
       get agent() {
         return agent;
       },
@@ -699,6 +711,12 @@ export async function startBrain(opts: {
         ),
       sdkWarmupFailed: (code) =>
         logger.warn(JSON.stringify({ module: "agent", event: "pi_sdk_warmup_failed", code })),
+      // Whichever request triggers the first load, a later stall log can then name it.
+      sdkLoad: (event) => {
+        loopWatch?.mark(`pi_sdk.${event.phase}`);
+        if (event.phase === "done")
+          logger.info(JSON.stringify({ module: "agent", event: "pi_sdk_loaded", ...event }));
+      },
       get auth() {
         return models().auth;
       },
@@ -836,6 +854,7 @@ export async function startBrain(opts: {
       executionLocation: opts.executionLocation,
       liveActivityChanged: liveActivity.schedule,
       liveActivityReplying: liveActivity.replying,
+      markPhase: (phase) => loopWatch?.mark(phase),
       capabilityTools: composition.tools,
       orchestration: opts.orchestration,
       db,
@@ -871,6 +890,10 @@ export async function startBrain(opts: {
       opts.host.attachments,
       capabilities,
       (id) => models().credentials(id),
+      {
+        requestOrigin: () => requestOrigin.getStore(),
+        runDetached: (action) => requestOrigin.run(undefined, action),
+      },
     );
     const chat = chatService;
     const contextHints = new ContextHintService({ db, agent });
@@ -898,10 +921,11 @@ export async function startBrain(opts: {
     const botBusiness = botService;
     botBusiness.start();
     timing.mark("bot_service");
-    // A killed utilityProcess cannot resume an in-flight prompt; keep its checkpoint. A
-    // workflow run the restart kept queued keeps its waiting bubble too (`chat.recoverQueued`).
+    // A killed utilityProcess keeps its checkpoint. Recoverable queued workflows and group
+    // events retain the original waiting bubble for publication under the same run ID.
     db.prepare(
-      `UPDATE messages SET status = 'aborted', error_code = 'aborted' WHERE status = 'streaming' AND id NOT IN (SELECT e.message_id FROM runs e JOIN unattended_runs r ON r.run_id=e.id WHERE r.status IN ('waiting','scheduled') AND r.wait_checkpoint IS NOT NULL AND r.owner_token IS NULL) AND id NOT IN (SELECT r.message_id FROM runs r JOIN run_recovery x ON x.run_id=r.id WHERE r.status='queued' AND ${KEPT_QUEUED})`,
+      `UPDATE messages SET status = 'aborted', error_code = 'aborted' WHERE status = 'streaming' AND id NOT IN (SELECT e.message_id FROM runs e JOIN unattended_runs r ON r.run_id=e.id WHERE r.status IN ('waiting','scheduled') AND r.wait_checkpoint IS NOT NULL AND r.owner_token IS NULL) AND id NOT IN (SELECT r.message_id FROM runs r JOIN run_recovery x ON x.run_id=r.id WHERE r.status='queued' AND ${KEPT_QUEUED})
+        AND id NOT IN (SELECT r.message_id FROM runs r JOIN group_events e ON e.run_id=r.id WHERE r.status='queued')`,
     ).run();
     timing.mark("abort_streaming");
     groupService = opts.orchestration.createGroups({

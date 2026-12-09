@@ -96,13 +96,17 @@ On platforms with command isolation, Bots’ commands run in the sandbox by defa
 - **Linux**: needs `bubblewrap` and `socat` (see [1 · Install](01-getting-started.md#linux)).
 - **Windows**: Commands run directly as your Windows user without a command sandbox. Pi Bot can run commands without asking when it can verify they are read-only and within your file permissions. Examples in the work location include listing files with `dir` or `Get-ChildItem`, reading a file with `type`, and searching files with `Select-String`. Other ordinary commands normally ask.
 
-The first time you turn on auto-approve mode for a topic on Windows, Pi Bot explains that there is no command sandbox and asks for your consent. After that, topics with auto-approve mode on can run ordinary commands automatically. Dangerous commands or commands that touch network shares or protected locations still require confirmation or can be blocked. To withdraw consent, go to **Settings › Permissions** and choose **Withdraw** next to **Auto-approve runs commands directly on Windows**. Ordinary commands then ask again. Use the usual stop button for a command that is already running.
+The first time you turn on auto-approve mode for a topic on Windows, Pi Bot explains that there is no command sandbox and asks for your consent. After that, topics with auto-approve mode on can run read-only commands with variables or pipes and deletes inside the Bot's own folder directly; other deletes, writes, dangerous commands, network shares and protected locations still require confirmation or can be blocked. To withdraw consent, go to **Settings › Permissions** and choose **Withdraw** next to **Auto-approve runs commands directly on Windows**. Ordinary commands then ask again. Use the usual stop button for a command that is already running.
 
-When the sandbox blocks a command, the Bot explains why and can ask you to confirm running it once outside the sandbox. If you never want that offer, turn on **Strict sandbox** in Settings › Permissions › Advanced.
+When the sandbox blocks a command, the Bot explains why and can ask you to confirm running it once outside the sandbox (shown as a dangerous-action card that always requires explicit confirmation). If you never want that offer, turn on **Strict sandbox** in Settings › Permissions › Advanced.
+
+![Confirmation card for running a command outside the sandbox](../images/en/approval-outside-sandbox.png)
 
 ## Computer use
 
-Bots can operate apps on your computer the way a person does (press buttons, fill in fields, take screenshots). Each task asks with an approval card first, where you tick the apps it may use. **Ask me before taking over the foreground** is ticked by default: a step that needs the foreground and moves your mouse first shows a **Foreground confirmation** card, where you choose **Allow** or **Skip this step**. If the window is on another desktop or behind a full-screen app, the Bot tells you to switch to it. The settings are in Settings › Computer use:
+Bots can operate apps on your computer the way a person does (press buttons, fill in fields, take screenshots). Each task asks with an approval card first, where you tick the apps it may use and how long the grant lasts; choosing **Always allow** for an app sticks for later runs. **Ask me before taking over the foreground** is ticked by default: when a step needs the foreground, moves your mouse, or needs to pull forward a minimized or Stage Manager window, the Bot asks first and you choose **Allow** or **Skip this step**. If the window is on another desktop or behind a full-screen app, the Bot tells you to switch to it.
+
+While a Bot operates your computer, **Pause** and **Stop** buttons sit in the **Live Island** at the top of the screen (even if you turned the Live Island off in General settings), and you can press **`Esc`** to stop at any time. The settings are in Settings › Computer use:
 
 ![Computer use](../images/en/settings-computer-use-1.png)
 
@@ -116,7 +120,7 @@ Bots can operate apps on your computer the way a person does (press buttons, fil
 
 ## Activity records
 
-**Log** in the sidebar opens the activity records: every approval, run and outgoing action is recorded here, only on this computer, and records remain after a Bot is deleted. Filter by Bot, time and type.
+**Log** in the sidebar opens the activity records: every approval, run and outgoing action is written here in plain language (including where each run started and which device ran it), only on this computer, and records remain after a Bot is deleted. Filter by Bot, time and type, and toggle **Show internal events** when troubleshooting.
 
 ![Activity records](../images/en/activity-log.png)
 

@@ -4,15 +4,16 @@ import type {
   LocalService,
   ToolRunContext,
 } from "@pibot/brain/orchestration-kit";
-import { canAskUser, redactValue } from "@pibot/brain/orchestration-kit";
+import { canAskUser, redactValue, toolInputFailure } from "@pibot/brain/orchestration-kit";
 import {
+  AskUserToolSchema,
   type ExecutionLimits,
   type ExecutionMode,
   type ExecutionScope,
   type ExecutionSettings,
   normalizeTodoPauseInput,
   RpcError,
-  TodoPauseSchema,
+  TodoPauseToolDeclarationSchema,
   type TodoPlan,
   type TodoUpdate,
   TodoUpdateSchema,
@@ -28,6 +29,9 @@ import {
 } from "@pibot/storage";
 import { GroupExecutionService, registerGroupExecutionRpc } from "./group-execution-service.ts";
 import { executionServicePrompts } from "./prompts/execution-service.ts";
+
+const MEMBER_YIELD =
+  "成员任务已在执行或等待自己的选择卡，无需暂停计划或重复提问。请结束本轮，成员交付后会继续 / Member work is active or waiting on its own choice card. No plan pause or duplicate question is needed. End this turn; the member's delivery will continue the work.";
 
 // Commands and browser interaction are excluded even if their inputs claim to be read-only.
 const PLAN_TOOLS = new Set([
@@ -266,24 +270,67 @@ export class ExecutionService {
           return {
             text: executionServicePrompts.alreadyPaused,
           };
-        const question =
-          call.tool === "ask_user" ? UserQuestionSchema.parse(call.input) : undefined;
-        const pause = question
-          ? { reason: "needs_user" as const, summary: question.prompt, question }
-          : TodoPauseSchema.parse(normalizeTodoPauseInput(call.input));
-        if (pause.reason === "needs_user" && !pause.question && canAskUser(context))
+        // Use the same declaration as the authorization boundary, not the legacy persisted
+        // pause schema. Return field-specific, value-free guidance even on direct execution.
+        const failure = toolInputFailure(call.tool, call.input, this.local.deps.capabilityTools);
+        if (failure) return { isError: true, text: failure.text };
+        if (call.tool === "todo_pause" && context.todoRun?.yieldedToMembers)
+          return { text: MEMBER_YIELD };
+        const asked = call.tool === "ask_user" ? AskUserToolSchema.parse(call.input) : undefined;
+        const groupDecision = asked?.groupDecision;
+        const pause = asked
+          ? {
+              reason: "needs_user" as const,
+              summary: asked.prompt,
+              question: {
+                prompt: asked.prompt,
+                options: asked.options,
+                recommendedId: asked.recommendedId,
+              },
+            }
+          : {
+              ...TodoPauseToolDeclarationSchema.parse(normalizeTodoPauseInput(call.input)),
+              question: undefined,
+            };
+        if (context.groupId && pause.reason === "awaiting_reply")
           return {
             isError: true,
-            text: executionServicePrompts.askUserRequired,
+            text: "群内 reason 不支持 awaiting_reply；成员已在处理时用 waiting_tasks，真正需要用户决定时用 ask_user 并填写 groupDecision / reason: awaiting_reply is not supported in groups; use waiting_tasks for active member work, or ask_user with groupDecision for a genuine user decision.",
+          };
+        if (context.groupId && !groupDecision && pause.question)
+          return {
+            isError: true,
+            text: "群内只有范围、安全、权限或不可撤销结果的决定才用 ask_user，分别给 groupDecision 填 scope、security、permission 或 irreversible。排顺序、重试或轻微格式差异自行处理。 / Use ask_user in a group only for a scope, security, permission, or irreversible decision. Provide that value in groupDecision. Handle sequencing, retries, and minor format differences within the group.",
           };
         if (pause.question && !canAskUser(context))
-          throw new RpcError(-32602, "question_context_unavailable");
-        if (pause.reason === "waiting_tasks" && !this.local.tasks.hasPendingChildren(context))
-          throw new RpcError(-32602, "task_wait_unavailable");
+          return {
+            isError: true,
+            text: "当前运行不能向用户提问，请向父任务报告阻塞 / This run cannot ask the user; report the blocker to the parent task.",
+          };
+        const waitingForChildren =
+          (pause.reason === "waiting_tasks" || pause.reason === "blocked") &&
+          (this.local.collaboration?.hasPendingMemberReply?.(context) ||
+            this.local.tasks.hasPendingChildren(context));
+        if (
+          (pause.reason === "blocked" || pause.reason === "waiting_tasks") &&
+          !waitingForChildren &&
+          this.local.collaboration?.hasActiveDelegation?.(context)
+        ) {
+          // The member's task/card already represents the wait and its completion wakes the
+          // coordinator. A separate blocked receipt would outlive the member's answer.
+          if (context.todoRun) context.todoRun.yieldedToMembers = true;
+          return { text: MEMBER_YIELD };
+        }
+        if (pause.reason === "waiting_tasks" && !waitingForChildren)
+          return {
+            isError: true,
+            text: "reason: waiting_tasks 需要正在进行的子任务、已排队的成员回复或正在执行的成员任务。当前没有，请按实际情况继续，或用 blocked 并在 summary 说明真实阻塞 / reason: waiting_tasks requires active subtasks, a queued member reply or active assigned member work. None exists; continue, or use blocked with the actual blocker in summary.",
+          };
         if (context.todoRun)
           context.todoRun.paused = {
             reason: pause.reason,
             summary: this.local.deps.redactor.redact(pause.summary),
+            ...(context.groupId && groupDecision ? { groupDecision } : {}),
             ...(pause.question
               ? {
                   question: UserQuestionSchema.parse(

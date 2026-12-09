@@ -1,4 +1,4 @@
-import type { Routine, RoutineDraft } from "@pibot/protocol";
+import type { Routine, RoutineDraft, RoutinePatch } from "@pibot/protocol";
 import { type Peer, useRpc, useSettings, useSettingsDialog } from "@pibot/renderer-kit";
 import { Button, CloseButton, Icon, IconTile } from "@pibot/ui";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
@@ -6,7 +6,7 @@ import { useRemote, useRoutineAction } from "../shell/remote.ts";
 import styles from "../shell/routines.module.css";
 import { RunHistory } from "../timeline/RunHistory.tsx";
 import { RoutineConfirmation } from "./RoutineConfirmation.tsx";
-import { RoutineEditor, routineDraft } from "./RoutineEditor.tsx";
+import { RoutineEditor, type RoutineSubmitOptions, routineDraft } from "./RoutineEditor.tsx";
 import { useRoutineBot } from "./use-routine-bot.ts";
 
 export function RoutineDialog({
@@ -54,11 +54,25 @@ export function RoutineDialog({
   );
   const remote = useRemote(load);
   const [saved, setSaved] = useState<Routine | null | undefined>(() => (id ? undefined : null));
+  const [expectedVersion, setExpectedVersion] = useState<number>();
+  const syncLocalVersion = useRef(false);
   // The editor's original version and input lifetime survive remote reads and peer replacement.
+  // Live permission toggles made inside this dialog sync expectedVersion without remounting inputs.
   useEffect(() => {
-    if (remote.value !== undefined) setSaved((original) => original ?? remote.value);
-  }, [remote.value]);
-  const conflict = !!saved && !!remote.value && saved.version !== remote.value.version;
+    if (remote.value === undefined) return;
+    setSaved((original) => original ?? remote.value);
+    if (remote.value) {
+      if (expectedVersion === undefined || syncLocalVersion.current) {
+        setExpectedVersion(remote.value.version);
+        syncLocalVersion.current = false;
+      }
+    }
+  }, [remote.value, expectedVersion]);
+  const conflict =
+    !!saved &&
+    !!remote.value &&
+    expectedVersion !== undefined &&
+    expectedVersion !== remote.value.version;
   const executionBot = useRoutineBot(remote.value?.botId ?? saved?.botId ?? botId);
   const deleted = !!(remote.value?.deletedAt || saved?.deletedAt);
   const disabled =
@@ -71,18 +85,44 @@ export function RoutineDialog({
     if (dirty) setConfirm("leave");
     else modal.close();
   };
-  const submit = async (draft: RoutineDraft, options: { trialRunId?: string } = {}) => {
+  const submit = async (draft: RoutineDraft, options: RoutineSubmitOptions = {}) => {
     if (!peer || disabled) return;
-    const result = await action.run(() =>
-      saved
-        ? peer.call("routines.update", {
-            id: saved.id,
-            expectedVersion: saved.version,
-            patch: draft,
-          })
-        : peer.call("routines.create", { ...draft, ...options }),
-    );
-    if (result) {
+    const completed = await action.run(async () => {
+      let target: Routine;
+      if (saved) {
+        // Pre-authorizations of an existing routine are managed live through permissions RPCs;
+        // omit preauth from update unless switching Bots or clearing an invalidation state.
+        const includePreauth = draft.botId !== saved.botId || !!saved.authorizationError;
+        const patch: RoutinePatch = includePreauth
+          ? draft
+          : (({ preauth: _preauth, ...rest }) => rest)(draft);
+        target = await peer.call("routines.update", {
+          id: saved.id,
+          expectedVersion: expectedVersion ?? saved.version,
+          patch,
+        });
+      } else {
+        target = await peer.call("routines.create", draft);
+        // Transition to the created record immediately so a later step error never duplicates it.
+        setSaved(target);
+        setExpectedVersion(target.version);
+        changed();
+        if (options.pendingAutoApprove?.enabled) {
+          await peer.call("routines.autoApprove.set", {
+            id: target.id,
+            enabled: true,
+            confirmed: options.pendingAutoApprove.confirmed,
+            windowsWarningAcknowledged: options.pendingAutoApprove.windowsWarningAcknowledged,
+          });
+          setExpectedVersion((v) => (v ?? target.version) + 1);
+        }
+      }
+      if (options.runFirst) {
+        await peer.call("routines.runNow", { id: target.id });
+      }
+      return target;
+    });
+    if (completed) {
       setDirty(false);
       changed();
       modal.close();
@@ -107,6 +147,9 @@ export function RoutineDialog({
   ]
     .filter(Boolean)
     .join(" ");
+  const headerTitle = id
+    ? saved?.name || remote.value?.name || t("routines.edit")
+    : t("routines.new");
   return (
     <dialog
       ref={modal.dialog}
@@ -122,7 +165,7 @@ export function RoutineDialog({
     >
       <header className={styles.header}>
         <IconTile icon="clock" tone="orange" />
-        <h2 id={title}>{t(id ? "routines.edit" : "routines.new")}</h2>
+        <h2 id={title}>{headerTitle}</h2>
         <CloseButton ref={closeButton} label={t("workspace.close")} onClick={requestClose} />
       </header>
       <div className={`${styles.body} ${styles.stack}`}>
@@ -139,7 +182,7 @@ export function RoutineDialog({
             cancel={() => setConfirm(undefined)}
           />
         )}
-        {remote.loading && <p role="status">{t("common.loading")}</p>}
+        {remote.loading && !saved && <p role="status">{t("common.loading")}</p>}
         {remote.error && confirm !== "delete" && (
           <p role="alert" className={styles.error}>
             {t(remote.error)} <Button onClick={remote.refresh}>{t("common.retry")}</Button>
@@ -153,13 +196,21 @@ export function RoutineDialog({
         {deleted && confirm !== "delete" && <p className={styles.note}>{t("routines.deleted")}</p>}
         {saved !== undefined && (!deleted || dirty) && (
           <RoutineEditor
-            key={`${id ?? "new"}-${saved?.version ?? 0}`}
+            key={id ?? "new"}
             saved={saved ?? undefined}
             initial={saved ? routineDraft(saved) : initial}
             botId={botId}
             disabled={disabled || !!confirm}
             onSubmit={submit}
             onDirtyChange={setDirty}
+            onAutoApproveUpdated={() => {
+              syncLocalVersion.current = true;
+              changed();
+              remote.refresh();
+            }}
+            onPreauthUpdated={() => {
+              changed();
+            }}
           />
         )}
         {action.error && confirm !== "delete" && (
@@ -201,7 +252,8 @@ export function RoutineDialog({
                         .then((r) => {
                           if (r) {
                             changed();
-                            setSaved(undefined);
+                            syncLocalVersion.current = true;
+                            setSaved(r);
                             remote.refresh();
                           }
                         });
@@ -235,6 +287,7 @@ export function RoutineDialog({
                           .then((r) => {
                             if (r) {
                               changed();
+                              syncLocalVersion.current = true;
                               setSaved(undefined);
                               remote.refresh();
                             }

@@ -15,7 +15,7 @@ import {
   setupStyles as styles,
   useRpc,
   useRpcEvent,
-  useT,
+  useSettings,
   useTask,
 } from "@pibot/renderer-kit";
 import { Button } from "@pibot/ui";
@@ -31,7 +31,11 @@ import { useNewModels } from "./providers/new-models.ts";
 import { ProviderCatalog } from "./providers/ProviderCatalog.tsx";
 import { ProviderModels } from "./providers/ProviderModels.tsx";
 import { ProviderRegion } from "./providers/ProviderRegion.tsx";
-import { namedProviders, providerCatalog } from "./providers/provider-catalog.ts";
+import {
+  namedProviders,
+  providerCatalog,
+  resolveTestModelId,
+} from "./providers/provider-catalog.ts";
 import detailStyles from "./providers/provider-detail.module.css";
 import { ProviderForm } from "./providers/provider-form.tsx";
 import { AuxiliaryModelSettings } from "./selection/auxiliary-model.tsx";
@@ -54,7 +58,7 @@ export function ModelsSettings({
   searchSettings?: ReactNode;
   onDirtyChange?(dirty: boolean): void;
 }) {
-  const t = useT();
+  const { t, settings } = useSettings();
   const { peer } = useRpc();
   const magpieDetection = useMagpieDetection(active);
   const [selection, setSelection] = useState<string>();
@@ -191,13 +195,12 @@ export function ModelsSettings({
   const inDetail = Boolean(chosenIdentity || activeSubPage);
   // A saved model that has left the catalog cannot be tested; fall back to the provider default for
   // both the request and the label so they always name the same model.
-  const savedTestModel =
-    chosen && pi?.modelProvider === chosen.id ? (pi.modelId ?? undefined) : undefined;
-  const testModelId = allModels.some(
-    (model) => model.provider === chosen?.id && model.id === savedTestModel,
-  )
-    ? savedTestModel
-    : undefined;
+  const testModelId = resolveTestModelId({
+    providerId: chosen?.id,
+    models: allModels,
+    defaultModel: settings?.defaultModel,
+    mainBot: pi,
+  });
   const detailKey = chosenIdentity ?? activeSubPage;
   useLayoutEffect(() => {
     const scroller = root.current?.closest<HTMLElement>("[data-settings-scroll]");
@@ -338,7 +341,7 @@ export function ModelsSettings({
             addModelIds={adding?.identity === providerIdentity(chosen) ? adding.ids : undefined}
           />
           <ProviderModels
-            key={providerIdentity(chosen)}
+            key={`models-${providerIdentity(chosen)}`}
             provider={chosen}
             models={allModels}
             testModelId={testModelId}

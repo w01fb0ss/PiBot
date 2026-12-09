@@ -65,6 +65,8 @@ export interface State {
   auditFacts?: AuditDetail;
   directRunSaveRequested?: string;
   unisolatedApproved: boolean;
+  /** Actual resolution of this call’s approval card, if there was one. */
+  commandCardApproval?: "user" | "yolo" | "card";
   startSeen: boolean;
   started: boolean;
   finished: boolean;
@@ -75,6 +77,8 @@ export interface State {
   isolated?: boolean;
   preauthId?: string;
   preauthWriteRoot?: string;
+  /** Allowed by the routine's per-routine auto-approve toggle; rechecked before execution. */
+  routineAutoApproved?: boolean;
   /**
    * Roots outside every workplace a person allowed for this call; execution adds them to
    * this call's sandbox / file write roots only. Set only from that person's answer.

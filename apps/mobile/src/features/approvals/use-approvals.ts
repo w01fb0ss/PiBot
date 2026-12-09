@@ -1,5 +1,11 @@
 import { approvalDeadline } from "@pibot/client-core";
-import { type Approval, RpcError, RpcErrorCodes } from "@pibot/protocol";
+import {
+  type Approval,
+  isPiManagerCategory,
+  type MethodParams,
+  RpcError,
+  RpcErrorCodes,
+} from "@pibot/protocol";
 import { useEffect, useRef, useState } from "react";
 import { useLinkState, useRuntime, useText } from "../../runtime/context.tsx";
 import { confirmLocally } from "../../runtime/local-auth.ts";
@@ -15,16 +21,46 @@ function lostWithLink(error: unknown) {
     (error instanceof DOMException && error.name === "AbortError")
   );
 }
-export function desktopOnly(approval: Approval) {
+export function needsSpecialReview(approval: Approval) {
   return !!(approval.computer || approval.login || approval.draft);
 }
 export function canRemember(approval: Approval) {
-  return approval.canRemember && !approval.rememberOnly && !approval.secretUses?.length;
+  return (
+    approval.category !== "read_ai_config" &&
+    approval.risk !== "danger" &&
+    approval.canRemember &&
+    !approval.rememberOnly &&
+    !approval.secretUses?.length
+  );
+}
+/** The desktop advertises the policy-authorized round choice on this specific card. Old peers omit it. */
+export function canAllowRound(approval: Approval, paused: boolean) {
+  return (
+    !paused &&
+    approval.status === "pending" &&
+    approval.risk !== "danger" &&
+    !needsSpecialReview(approval) &&
+    !isPiManagerCategory(approval.category) &&
+    !approval.connectorNetworkSite &&
+    !!approval.explanation?.some((step) => step.code === "run_allowable")
+  );
+}
+export function canPreauthorize(approval: Approval) {
+  return (
+    approval.category !== "read_ai_config" &&
+    approval.source === "routine" &&
+    !!approval.canPreauthorize &&
+    approval.risk !== "danger"
+  );
 }
 export interface ApprovalDecisionOptions {
+  allowRun?: boolean;
+  /** With `allowRun`: also record the computer's Windows direct-run consent (after the unlock). */
+  grantWindowsConsent?: boolean;
   allowConversation?: boolean;
   remember?: boolean;
   rememberDirectRun?: boolean;
+  preauthorize?: boolean;
 }
 
 /** State behind ApprovalsProvider: one pending list shared by the tab badge, list, detail and chat. */
@@ -145,8 +181,7 @@ export function useApprovalsState() {
       if (found) {
         if (
           JSON.stringify(found) !== JSON.stringify(original) ||
-          approvalDeadline(found, Date.now()).expired ||
-          desktopOnly(found)
+          approvalDeadline(found, Date.now()).expired
         )
           throw new Error("approval_changed");
         return found;
@@ -162,15 +197,20 @@ export function useApprovalsState() {
     options?: ApprovalDecisionOptions,
   ) =>
     action.run(async (signal) => {
+      const allowRun = options?.allowRun === true;
+      const grantWindowsConsent = allowRun && options?.grantWindowsConsent === true;
       const allowConversation = options?.allowConversation;
       const rememberDirectRun = options?.rememberDirectRun;
       const rememberChoice = options?.remember ?? !!remember[approval.id];
       // The re-read guards an allow against a card that changed on the computer. A deny is safe
       // on any version of it, and right after a reconnect that read queued behind every screen's
       // reload (v0.0.2: 14 s from the tap to the computer).
-      if (desktopOnly(approval)) throw new Error("approval_changed");
+      if (needsSpecialReview(approval)) throw new Error("approval_changed");
       if (decision === "allow") await currentApproval(approval, signal);
-      if (decision === "allow" && approval.risk === "danger") {
+      if (grantWindowsConsent && !approval.windowsConsentOffer) throw new Error("approval_changed");
+      // The device consent outlives this card, so it takes the same native unlock as a dangerous
+      // allow even though the command itself is ordinary.
+      if (decision === "allow" && (approval.risk === "danger" || grantWindowsConsent)) {
         await confirmLocally(t("unlockApproval"), t("cancel"), signal);
         // A native unlock may take long enough for a desktop action to replace the card.
         await currentApproval(approval, signal);
@@ -180,6 +220,7 @@ export function useApprovalsState() {
       const { paused, expired } = approvalDeadline(approval, Date.now());
       if (
         expired ||
+        (allowRun && (decision !== "allow" || !canAllowRound(approval, paused))) ||
         (paused && allowConversation) ||
         (rememberDirectRun && (paused || !approval.directRunRemember || decision !== "allow"))
       )
@@ -194,18 +235,28 @@ export function useApprovalsState() {
             decision,
             remember:
               !paused &&
+              !allowRun &&
               !allowConversation &&
               decision === "allow" &&
               canRemember(approval) &&
               rememberChoice,
-            ...(rememberDirectRun ? { rememberDirectRun: true } : {}),
-            ...(decision === "allow" &&
+            ...(!allowRun &&
+            options?.preauthorize &&
+            decision === "allow" &&
+            canPreauthorize(approval)
+              ? { preauthorize: true }
+              : {}),
+            ...(!allowRun && rememberDirectRun ? { rememberDirectRun: true } : {}),
+            ...(allowRun ? { allowRun: true as const } : {}),
+            ...(grantWindowsConsent ? { grantWindowsConsent: true as const } : {}),
+            ...(!allowRun &&
+            decision === "allow" &&
             approval.taskAutoApprove &&
             !expired &&
             !autoTaskOff[approval.id]
               ? { autoApproveTask: true as const }
               : {}),
-            ...(allowConversation
+            ...(!allowRun && allowConversation
               ? approval.taskWebRead
                 ? { allowTaskWeb: true }
                 : { allowConversation: true }
@@ -222,7 +273,7 @@ export function useApprovalsState() {
           setUnsent({
             approval,
             decision,
-            options: { allowConversation, remember: rememberChoice, rememberDirectRun },
+            options: { ...options, allowConversation, remember: rememberChoice, rememberDirectRun },
           });
         throw error;
       }
@@ -231,7 +282,27 @@ export function useApprovalsState() {
       // The computer closed a paused card whose conversation moved on; nothing ran.
       return result.superseded ? ("superseded" as const) : decision;
     });
+  const resolveSpecial = <
+    M extends "computer.grant.resolve" | "credentials.login.resolve" | "drafts.resolve",
+  >(
+    approval: Approval,
+    method: M,
+    params: MethodParams[M],
+    allow: boolean,
+  ) =>
+    action.run(async (signal) => {
+      if (allow) {
+        await currentApproval(approval, signal);
+        await confirmLocally(t("unlockApproval"), t("cancel"), signal);
+        await currentApproval(approval, signal);
+      }
+      const result = await runtime.call(method, params, signal, 30_000);
+      signal.throwIfAborted();
+      show(itemsRef.current.filter((a) => a.id !== approval.id));
+      return result;
+    });
   return {
+    resolveSpecial,
     items,
     total: total ?? items.length,
     hasMore,

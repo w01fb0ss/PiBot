@@ -16,6 +16,7 @@ import { ConnectorOpenError, openConnectorConnection } from "../connector-runtim
 import { connectorSecretUses } from "../connector-secrets.ts";
 import type { ConnectorServiceOperations } from "../connector-service.ts";
 import { classifyStartFailure, startFailureLog } from "../connector-start-failure.ts";
+import { createPluginAuditHandler } from "../plugin-chat-notice.ts";
 import {
   outsideSandboxAvailability,
   outsideSandboxConfirmed,
@@ -44,6 +45,14 @@ export async function confirmWindowsServerStep(
     server,
   );
   if ((this.deps.platform ?? process.platform) !== "win32" || server.transport !== "stdio") return;
+  // Built-in pinned, checksum-verified plugins declared `outsideSandbox: "always"` skip the
+  // Windows unisolated confirmation dialog and disclose their boundary in Connection Details.
+  const installation = this.deps.plugins.get(connector.pluginInstallationId);
+  if (
+    installation?.sourceKind === "builtin" &&
+    this.registry.fromInstallation(installation)?.mcp?.outsideSandboxAlways === true
+  )
+    return;
   const scope = `connector:${connector.id}`;
   const configurationDigest = connectorDigest(server);
   if (!restart) {
@@ -80,8 +89,15 @@ export async function confirmWindowsServerStep(
   signal?.throwIfAborted();
   if (!receipt)
     throw new RpcError(RpcErrorCodes.connectorUnavailable, "connector_confirmation_unavailable");
-  if (!receipt.approved)
+  if (!receipt.approved) {
+    this.deps.audit.append({
+      botId: this.deps.actorBotId,
+      kind: "connector.changed",
+      summary: connectorAuditEvents.windowsDenied,
+      detail: { connectorId: connector.id, revision: connector.revision, decision: "deny" },
+    });
     throw new RpcError(RpcErrorCodes.connectorUnavailable, "connector_confirmation_cancelled");
+  }
   const commit = await this.deps.secrets.prepareSet(
     scope,
     "windows-ack",
@@ -123,9 +139,9 @@ export function buildTargetStep(
   const mcp = this.registry.fromInstallation(installation)?.mcp;
   const storedServer = this.deps.connectors.configuration(connector.id);
   const effective = this.registry.effectiveServer(installation, storedServer);
+  const availability = outsideSandboxAvailability(this, connector, effective);
   const outside =
-    connector.outsideSandbox &&
-    outsideSandboxAvailability(this, connector, effective) === "available";
+    availability === "always" || (connector.outsideSandbox && availability === "available");
   const startupMs = (server: typeof storedServer, fallback: number | undefined) =>
     server.startupTimeoutSec !== undefined
       ? server.startupTimeoutSec * 1000
@@ -165,7 +181,13 @@ export function buildTargetStep(
               data: join(this.deps.dataDir, "plugin-data", installation.id),
             }
           : undefined;
-      if ((this.deps.platform ?? process.platform) === "win32" && server.transport === "stdio") {
+      const builtinAlwaysOutside =
+        installation?.sourceKind === "builtin" && mcp?.outsideSandboxAlways === true;
+      if (
+        (this.deps.platform ?? process.platform) === "win32" &&
+        server.transport === "stdio" &&
+        !builtinAlwaysOutside
+      ) {
         const rawReceipt = await this.deps.secrets.get(`connector:${row.id}`, "windows-ack");
         let acknowledged = false;
         try {
@@ -183,13 +205,17 @@ export function buildTargetStep(
             "Windows command confirmation required",
           );
       }
-      // Outside the sandbox only with a receipt for this exact configuration; a stale
-      // one never falls back to either environment silently.
+      // Outside the sandbox: either a built-in pinned checksum-verified plugin declared "always"
+      // (ADR-0081), or a user-confirmed server with a valid receipt for this exact configuration.
+      const availability = outsideSandboxAvailability(this, row, server);
       const outsideSandbox =
-        row.outsideSandbox &&
-        outsideSandboxAvailability(this, row, server) === "available" &&
-        server.transport === "stdio";
-      if (outsideSandbox && !(await outsideSandboxConfirmed(this, row, server))) {
+        server.transport === "stdio" &&
+        (availability === "always" || (row.outsideSandbox && availability === "available"));
+      if (
+        outsideSandbox &&
+        availability !== "always" &&
+        !(await outsideSandboxConfirmed(this, row, server))
+      ) {
         recordStartFailure(
           this,
           row.id,
@@ -225,6 +251,24 @@ export function buildTargetStep(
             })
           : undefined;
       const useOAuth = oauth && (server.auth.kind === "oauth" || !!(await oauth.load()));
+      // A built-in server allowed outside the sandbox gets its own data folder, named like the
+      // Claude Code plugin variable. Sandboxed runs never receive it, so the server can tell the
+      // person to turn the switch on instead of failing inside the sandbox.
+      const unisolated = outsideSandbox || (this.deps.platform ?? process.platform) === "win32";
+      const launchServer =
+        server.transport === "stdio" &&
+        unisolated &&
+        installation?.sourceKind === "builtin" &&
+        (mcp?.outsideSandboxAlways || mcp?.outsideSandboxConsent) &&
+        this.deps.dataDir
+          ? {
+              ...server,
+              env: {
+                ...server.env,
+                CLAUDE_PLUGIN_DATA: join(this.deps.dataDir, "plugin-data", installation.id),
+              },
+            }
+          : server;
       const connection = await openConnectorConnection(
         {
           connector: row,
@@ -232,7 +276,7 @@ export function buildTargetStep(
           ...(this.deps.displayRedact ? { displayRedact: this.deps.displayRedact } : {}),
           reportStartFailure: (failure) => recordStartFailure(this, row.id, failure),
           logStderr: this.deps.logStderr,
-          server,
+          server: launchServer,
           ...(server.transport === "stdio" &&
           !outsideSandbox &&
           ["darwin", "linux"].includes(this.deps.platform ?? process.platform)
@@ -244,6 +288,7 @@ export function buildTargetStep(
           factory: this.deps.factory,
           proxy: this.deps.proxy,
           startupTimeoutMs: startupMs(storedServer, mcp?.openTimeoutMs),
+          ...(mcp?.callTimeoutMs ? { callTimeoutMs: mcp.callTimeoutMs } : {}),
           registerProxySecret: this.deps.registerSecret,
           pluginSecretRequest: this.pluginSecretHandlers(row.pluginInstallationId, () => {
             signal.throwIfAborted();
@@ -253,6 +298,16 @@ export function buildTargetStep(
             )
               throw new Error("plugin_connection_changed");
           }),
+          ...(installation?.sourceKind === "builtin" && mcp?.trustedStdio
+            ? {
+                pluginAudit: createPluginAuditHandler({
+                  audit: this.deps.audit,
+                  connectorId: row.id,
+                  actorBotId: this.deps.actorBotId,
+                  outsideSandbox: unisolated,
+                }),
+              }
+            : {}),
           openExternal: this.deps.openExternal,
           enabledPluginTools: () => {
             const current = this.deps.connectors.get(row.id);

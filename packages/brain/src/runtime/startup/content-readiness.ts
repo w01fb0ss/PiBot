@@ -31,6 +31,12 @@ export function gateAgentContent(
       ...input,
       description: redact(input.description),
     })),
+    ...(runtime.generateGroupStarters && {
+      generateGroupStarters: gate(runtime.generateGroupStarters, (input) => ({
+        ...input,
+        context: redact(input.context),
+      })),
+    }),
     ...(runtime.compactHistory && { compactHistory: gate(runtime.compactHistory) }),
     ...(runtime.estimateContext && { estimateContext: gate(runtime.estimateContext) }),
     ...(runtime.generateImage && {

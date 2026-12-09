@@ -28,7 +28,10 @@ function promptFiles(dir: string, found: string[] = []) {
     if (name === "node_modules" || name.startsWith(".") || name === "dist" || name === "out")
       continue;
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) promptFiles(path, found);
+    // Native build folders can hold dangling links (an Xcode archive's products); they hold no prompts.
+    const stats = statSync(path, { throwIfNoEntry: false });
+    if (!stats) continue;
+    if (stats.isDirectory()) promptFiles(path, found);
     else if (name.endsWith(".md") && basename(dirname(path)) === "prompts") found.push(path);
   }
   return found;

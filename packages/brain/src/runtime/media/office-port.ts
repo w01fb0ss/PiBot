@@ -1,5 +1,5 @@
 import type { LocalToolCall, LocalToolResult } from "@pibot/agent";
-import type { OfficeToolInput } from "@pibot/protocol-base";
+import type { LegacyOfficeFormat, OfficeToolInput } from "@pibot/protocol-base";
 import type { PreparedTool, ToolRunContext } from "../../core/local-types.ts";
 import type { LocalService } from "../../local-service.ts";
 export interface BinaryToolRun {
@@ -34,5 +34,11 @@ export interface OfficePort {
     input: OfficeToolInput,
     signal: AbortSignal,
   ): Promise<LocalToolResult>;
+  convertAttachment?(
+    data: Buffer,
+    format: LegacyOfficeFormat,
+    botId: string,
+    signal: AbortSignal,
+  ): Promise<{ bytes: Uint8Array; format: "docx" | "xlsx" | "pptx" | "txt" } | undefined>;
   extract(data: Buffer, format: "xlsx" | "pptx", signal: AbortSignal): Promise<ExtractedOffice>;
 }

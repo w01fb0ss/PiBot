@@ -105,12 +105,14 @@ export function createModelsOperations({
           return { ok: false, error: mapAgentError(error) };
         }
       }
-      // Without a chosen model the key is tested on the provider's default; a provider can stop
-      // serving that one (404) while the key is fine, so the next two candidates get a turn.
+      // Without a chosen model the key is tested on the provider's default; a provider can reject
+      // or stop serving that one (400/404/422) while the key is fine, so the next two candidates
+      // get a turn.
       const tried = new Set<string>();
       let result: Awaited<ReturnType<typeof testProviderModel>> | undefined;
       for (let attempt = 0; attempt < (modelId ? 1 : 3); attempt++) {
-        result = await testProviderModel(async (requestSignal) => {
+        let exhausted = false;
+        const attemptResult = await testProviderModel(async (requestSignal) => {
           const { runtime, custom } = await buildRuntime();
           requestSignal.throwIfAborted();
           if (!builtinIds.has(providerId) && !custom.some((entry) => entry.id === providerId))
@@ -122,12 +124,22 @@ export function createModelsOperations({
           );
           const selectedId = modelId ?? defaultModelFor(candidates.map(modelInfo))?.id;
           const model = models.find((entry) => entry.id === selectedId);
-          if (!model) throw new AgentError("no_model");
+          if (!model) {
+            // Preserve the previous candidate's rejection when a small catalog runs out of fallbacks.
+            if (!modelId && tried.size > 0) exhausted = true;
+            throw new AgentError("no_model");
+          }
           tried.add(model.id);
           await injectKey(runtime, providerId);
           return { runtime, model, modelCount: models.length };
         }, signal);
-        if (result.ok || result.httpStatus !== 404 || signal?.aborted) break;
+        if (exhausted) break;
+        result = attemptResult;
+        const retryableModelError =
+          !modelId &&
+          tried.size > 0 &&
+          (result.error === "provider_rejected" || result.error === "no_model");
+        if (result.ok || !retryableModelError || signal?.aborted) break;
       }
       const final = result as Awaited<ReturnType<typeof testProviderModel>>;
       // Named only when they explain something: a failure, or a fallback past the default.

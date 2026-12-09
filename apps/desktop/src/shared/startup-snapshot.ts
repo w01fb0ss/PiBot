@@ -37,6 +37,8 @@ export const StartupSnapshotSchema = z.strictObject({
         failed: z.boolean().optional(),
         avatar: look.optional(),
         ...members,
+        /** A group's colour: its coordinator Bot's avatar colour. */
+        color: z.string().max(32).optional(),
       }),
     )
     .max(50),
@@ -62,6 +64,8 @@ export const StartupSnapshotSchema = z.strictObject({
       name: label,
       avatar: look.optional(),
       ...members,
+      /** A group's colour: its coordinator Bot's avatar colour. */
+      color: z.string().max(32).optional(),
       /** True when the cached messages start at the beginning of the topic. */
       complete: z.boolean().optional(),
       messages: z

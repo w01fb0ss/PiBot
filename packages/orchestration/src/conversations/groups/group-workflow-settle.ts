@@ -7,6 +7,7 @@ import {
 } from "@pibot/storage";
 import type { HandoffGate } from "./group-handoffs.ts";
 import { pendingStepQuestion } from "./group-step-question.ts";
+import { attemptAcceptanceUnverified, stepAcceptanceUnverified } from "./group-verdict-evidence.ts";
 import { handoffReportVerdict } from "./group-verdict-results.ts";
 import { confirmationRequired, deferredManualConfirmation } from "./group-workflow-brief.ts";
 import { settleDeliveryReview } from "./group-workflow-delivery-review.ts";
@@ -72,7 +73,8 @@ export class GroupWorkflowSettlement {
     }
     const failed = gate.kind === "return" || gate.kind === "stop";
     const failures = gate.record.result?.items.filter((item) => item.status === "fail") ?? [];
-    const missingVerdict = failures.some((item) => item.reason === "verdict_missing");
+    const unverified = attemptAcceptanceUnverified(service, taskId, finishedRunId, gate.record);
+    const missingVerdict = unverified || failures.some((item) => item.reason === "verdict_missing");
     const onlyMissingVerdict =
       missingVerdict && failures.every((item) => item.reason === "verdict_missing");
     const maxFixRounds = definition.maxFixRounds ?? workflow.contract.maxFixRounds;
@@ -98,7 +100,12 @@ export class GroupWorkflowSettlement {
       service.cycles.claimWake(taskId);
       const ledger =
         workflow.source.kind === "dynamic"
-          ? progress.observe(latestRun, { ...latest, executionRunId: finishedRunId }, failed)
+          ? progress.observe(
+              latestRun,
+              { ...latest, executionRunId: finishedRunId },
+              failed,
+              !unverified,
+            )
           : undefined;
       if (!failed) {
         const report = handoffReportVerdict(gate.record.result?.items ?? []);
@@ -187,7 +194,12 @@ export class GroupWorkflowSettlement {
       progress.stop(record, "supplement_unmet");
       return true;
     }
-    if (failed && repo.byTask(taskId)?.status === "blocked" && workflow.source.kind !== "dynamic")
+    if (
+      failed &&
+      !unverified &&
+      repo.byTask(taskId)?.status === "blocked" &&
+      workflow.source.kind !== "dynamic"
+    )
       this.engine.createDecision(record, definition, current.attempt);
     // The group hears the transition from the program, whether it passed or stalled.
     this.engine.announce(this.engine.repo.get(record.id) ?? record);
@@ -203,6 +215,7 @@ export class GroupWorkflowSettlement {
       for (const state of repo.steps(record.id)) {
         const definition = workflow.contract.steps?.find((step) => step.id === state.stepId);
         if (state.status === "blocked" && !state.decisionMessageId && definition) {
+          if (stepAcceptanceUnverified(service, state)) continue;
           if (workflow.source.kind === "dynamic") {
             // The scheduler can run independent steps before requesting disposition. Recovery
             // preserves requests already in the ledger, including one awaiting the coordinator.
@@ -224,7 +237,7 @@ export class GroupWorkflowSettlement {
           run?.status === "done" &&
           state.taskId &&
           service.tasks.get(state.taskId)?.status === "done" &&
-          service.handoffs.repo.get(state.taskId)?.result &&
+          service.cycles.origin(state.taskId)?.finishedRunId === run.id &&
           service.cycles.get(record.groupId).cycleId === record.cycleId
         )
           continue;

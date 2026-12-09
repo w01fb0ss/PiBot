@@ -11,10 +11,14 @@ export function UserQuestionCard({
   message,
   pause,
   inbox = false,
+  compact = false,
+  onAnswered,
 }: {
-  message: Message;
+  message: Pick<Message, "id" | "createdAt" | "status">;
   pause: Pause;
   inbox?: boolean;
+  compact?: boolean;
+  onAnswered?(): void;
 }) {
   const { peer } = useRpc(),
     t = useT();
@@ -63,7 +67,7 @@ export function UserQuestionCard({
     ),
   );
   // The chat gets the lively card; the inbox keeps its own page look.
-  const lively = (name: keyof typeof cards) => (inbox ? "" : (cards[name] ?? ""));
+  const lively = (name: keyof typeof cards) => (inbox || compact ? "" : (cards[name] ?? ""));
   if (answered)
     return (
       <section className={`${styles.questionCard} ${lively("answered")}`} role="status">
@@ -109,6 +113,7 @@ export function UserQuestionCard({
           { signal, timeoutMs: pause.fixedOptions ? 95000 : 35000 },
         );
       if (!signal.aborted) {
+        onAnswered?.();
         setDismissed(dismiss);
         setAnswer(dismiss ? "不用继续了" : (option?.label ?? custom.trim()));
       }
@@ -126,7 +131,7 @@ export function UserQuestionCard({
       className={`${styles.questionCard} ${lively("question")}`}
       aria-label={t("execution.questionTitle")}
     >
-      {!inbox && (
+      {!inbox && !compact && (
         <div className={cards.questionHead} aria-hidden="true">
           <IconTile icon="star" tone="violet" size="lg" />
           <span>
@@ -135,10 +140,10 @@ export function UserQuestionCard({
           </span>
         </div>
       )}
-      <div className={inbox ? cards.contents : cards.questionBody}>
+      <div className={inbox || compact ? cards.contents : cards.questionBody}>
         <strong>{question.prompt}</strong>
         <fieldset disabled={busy || message.status !== "done"}>
-          <legend className={inbox ? styles.questionLegend : cards.visuallyHidden}>
+          <legend className={inbox || compact ? styles.questionLegend : cards.visuallyHidden}>
             {t("execution.questionChoose")}
           </legend>
           {question.options.map((option) => (

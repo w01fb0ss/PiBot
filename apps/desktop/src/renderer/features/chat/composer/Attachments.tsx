@@ -101,7 +101,7 @@ export function AttachmentIssues({
         <div key={issue.id} className={styles.issue}>
           <span>
             <strong className={styles.issueName}>{issue.name}</strong>
-            {t(issue.key)}
+            {t(issue.key, { agent: issue.agent ?? "" })}
           </span>
           <Button
             variant="ghost"

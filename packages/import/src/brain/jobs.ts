@@ -504,16 +504,11 @@ export class ImportJobs {
   }
 
   private changedMemories(
-    { scope, botId }: { scope: ImportMemoryScope; botId: string },
+    { scope, botId, ownerId }: { scope: ImportMemoryScope; botId: string; ownerId: string },
     reason: "added" | "removed",
   ) {
     try {
-      this.ctx.peer.emit("memory.changed", {
-        botId,
-        scope,
-        ownerId: scope === "user" ? "user" : botId,
-        reason,
-      });
+      this.ctx.peer.emit("memory.changed", { botId, scope, ownerId, reason });
     } catch {
       // Memory was already committed; readers can refresh from storage after reconnecting.
       this.ctx.logger.warn("import_memory_event_not_delivered");

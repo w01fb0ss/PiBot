@@ -1,6 +1,6 @@
 // Open and configure a managed pi session for a Bot run.
 import { join } from "node:path";
-import { setImmediate as yieldToLoop } from "node:timers/promises";
+import { setTimeout as nextTimerTurn, setImmediate as yieldToLoop } from "node:timers/promises";
 import { sanitizeBrainEnv } from "../../core/env.ts";
 import { AgentError, mapAgentError } from "../../core/errors.ts";
 import type { AgentRuntime } from "../../core/types.ts";
@@ -161,6 +161,11 @@ export function createSessionOperations({
               }
             : {}),
           memory: context?.redact(snapshot.memory) ?? snapshot.memory,
+          ...(snapshot.memoryRecall
+            ? {
+                memoryRecall: context?.redact(snapshot.memoryRecall) ?? snapshot.memoryRecall,
+              }
+            : {}),
           ...(snapshot.availableSecrets
             ? {
                 availableSecrets:
@@ -283,8 +288,12 @@ export function createSessionOperations({
         };
         if (opts.context && !opts.localTools) throw new AgentError("internal");
         phase("extensions");
-        // Registration can follow the last JSONL batch in the same microtask drain.
-        if (opts.localTools) await yieldToLoop(undefined, { signal: opts.signal });
+        // Registration can follow the last JSONL batch in the same microtask drain. A timer
+        // turn, not setImmediate: resumed from the file read's I/O callback, an immediate runs
+        // in the same loop pass before timers and I/O, so phone RPCs waited through the whole
+        // load → extensions → bind stretch (owner logs 2026-12-05: 1.0–1.4 s stalls with all
+        // three marks inside one gap).
+        if (opts.localTools) await nextTimerTurn(0, undefined, { signal: opts.signal });
         const extensions = await loadLocalExtensions(
           opts.homeDir,
           join(dataDir, "pi"),
@@ -446,7 +455,10 @@ export function createSessionOperations({
                       return;
                     const input =
                       response.usage.input + response.usage.cacheRead + response.usage.cacheWrite;
-                    const estimate = historyTokens(scopedRequest.messages);
+                    // Admission already counted this exact projected transcript, including any
+                    // trimming. Reuse its unscaled estimate rather than scanning all retained
+                    // tool results again on the response completion microtask.
+                    const estimate = fitted.estimate;
                     if (estimate > 0 && input > 0) {
                       compaction.estimateScale = Math.max(1, Math.min(4, input / estimate));
                       checkpointCache.scale(

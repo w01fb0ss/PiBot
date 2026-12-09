@@ -24,7 +24,152 @@ export const routinesEn = {
   "routines.once.future": "A new appointment must be in the future.",
   "routines.reason.once": "Once appointment",
 
-  "routines.allowFuture": "Always allow for this routine (shown scope only)",
+  "routines.allowFuture": "Always allow for this routine",
+  "routines.allowFutureScope": "Always allow for this routine (shown scope only)",
+  "routines.allowOnce": "Only this once",
+  "routines.section.when": "When",
+  "routines.section.permissions": "Permissions",
+  "routines.permissions.intro":
+    "You may not be at your computer when this runs on schedule. Actions listed here run automatically without asking; everything else still asks (you can also reply on your phone).",
+  "routines.canDo.title": "What this routine can do",
+  "routines.canDo.heading": "What this routine can do",
+  "routines.canDo.empty":
+    "No operations have been remembered for this routine yet; new operations will ask for approval.",
+  "routines.canDo.emptyGuide":
+    "None yet. On the first run, you'll be asked once for each action; choosing “Always allow for this routine” saves it here so scheduled runs won't ask again.",
+  "routines.canDo.learnedHint": "Saved when you chose “Always allow for this routine”",
+  "routines.canDo.scriptHint": "Will ask again if the script content changes",
+  "routines.canDo.revoke": "Revoke",
+  "routines.canDo.revokeShort": "Revoke",
+  "routines.canDo.nonRememberableTitle": "Operations that can never be remembered",
+  "routines.canDo.nonRememberableNote":
+    "Privilege escalation (sudo), dangerous operations, strict sandbox violations, modifying Pi Bot's own data, secrets, or other Bots, unrestricted computer use, and confirmed sends or spending will always be blocked or ask separately.",
+  "routines.nonRememberable.privilege_escalation":
+    "Privilege escalation (such as sudo) can never be remembered.",
+  "routines.nonRememberable.danger": "Dangerous or high-risk operations can never be remembered.",
+  "routines.nonRememberable.strict_sandbox":
+    "Operations leaving the sandbox or blocked by strict sandbox rules can never be remembered.",
+  "routines.nonRememberable.unrestricted_computer":
+    "Unrestricted computer use or screenshot coordinate clicks cannot be remembered; only specific apps can be pre-authorized.",
+  "routines.nonRememberable.must_ask":
+    "This operation always requires your explicit confirmation and cannot be remembered.",
+  "routines.nonRememberable.workspace_unavailable":
+    "The working folder is unavailable or read-only, so this cannot be remembered.",
+  "routines.nonRememberable.isolation_unavailable":
+    "Command isolation is unavailable, so this command cannot be remembered.",
+  "routines.nonRememberable.policy_denied": "Current permission settings forbid this operation.",
+  "routines.nonRememberable.unsupported_scope":
+    "This operation has no narrowable scope and cannot be remembered.",
+  "routines.autoApprove.title": "Auto-approve",
+  "routines.autoApprove.description":
+    "Actions this routine takes inside the sandbox run without asking. sudo, dangerous commands, and changes to Pi Bot's own data or secrets are still blocked. You'll confirm once before turning it on, and every auto-approved action is logged in Activity.",
+  "routines.autoApprove.enabled": "Auto-approve is enabled for this routine",
+  "routines.autoApprove.disabled": "Off (asks before new operations)",
+  "routines.autoApprove.confirmTitle": "Turn on Auto-approve for this routine?",
+  "routines.autoApprove.modalTitle": "Turn on Auto-approve for “{name}”?",
+  "routines.autoApprove.modalLead":
+    "Once turned on, actions this routine takes inside the sandbox run automatically without asking.",
+  "routines.autoApprove.row.willDo": "Runs directly",
+  "routines.autoApprove.row.willDoValue":
+    "Read/write files in the working folder, run commands, and visit websites",
+  "routines.autoApprove.row.willBlock": "Still blocked",
+  "routines.autoApprove.row.willBlockValue":
+    "sudo and dangerous commands, writes outside the working folder, Pi Bot's own data or secrets, and other Bots",
+  "routines.autoApprove.row.computer": "Computer use",
+  "routines.autoApprove.row.computerValue":
+    "Only runs on the apps selected above; the control bar still appears",
+  "routines.autoApprove.row.audit": "Audit & turn off",
+  "routines.autoApprove.row.auditValue":
+    "Every auto-approved action is logged in Activity; turn it off anytime in this routine",
+  "routines.autoApprove.cancelButton": "Not now",
+  "routines.autoApprove.enableButton": "Turn on Auto-approve",
+  "routines.autoApprove.pendingNote": "Auto-approve will be enabled when you save this routine.",
+  "routines.autoApprove.confirmScope":
+    "While enabled, routine operations inside the sandbox (files, commands, public websites, and ordinary connections) run without prompting. Turning this on/off and every auto-approved operation are written to the audit log.",
+  "routines.autoApprove.confirmHardLimits":
+    "Hard limits stay strictly enforced and still block or prompt:",
+  "routines.autoApprove.limit.privilege_escalation": "Privilege escalation (sudo / su / doas)",
+  "routines.autoApprove.limit.danger": "Dangerous commands and high-risk operations",
+  "routines.autoApprove.limit.pibot_self_data":
+    "Reading or modifying Pi Bot's own data, secrets, or other Bots",
+  "routines.autoApprove.limit.strict_sandbox":
+    "Leaving the sandbox or violating strict sandbox boundaries",
+  "routines.autoApprove.limit.unrestricted_computer":
+    "Computer use outside pre-authorized apps (other apps still prompt)",
+  "routines.autoApprove.limit.external_send_and_spend":
+    "Confirmed outbound sends, paid generation, and sensitive setting changes",
+  "routines.autoApprove.windowsWarning":
+    "Windows warning: Windows does not have command sandboxing. With Auto-approve enabled, ordinary commands in this routine run directly on this computer without prompting; dangerous commands, privilege escalation, writes outside the workspace, and Pi Bot data protections stay enforced.",
+  "routines.autoApprove.windowsAcknowledge":
+    "I understand Windows has no command sandboxing and still want to enable Auto-approve for this routine",
+  "routines.autoApprove.confirmButton": "Enable Auto-approve",
+  "routines.autoApprove.disableButton": "Turn off Auto-approve",
+  "routines.computerPreauth.title": "Per-app computer-use pre-authorization",
+  "routines.computerPreauth.note":
+    "Only the specific apps you select (for example, Calendar) are pre-authorized; other apps continue to prompt normally. The guard bar and emergency stop remain active, and every grant is logged and revocable per app.",
+  "routines.computerPreauth.emptyHint":
+    "Allow operating only specific apps (for example, {example}); other apps will still ask.",
+  "routines.computerPreauth.example.darwin": "Finder",
+  "routines.computerPreauth.example.win32": "File Explorer",
+  "routines.computerPreauth.example.linux": "Files",
+  "routines.computerPreauth.selectedPrefix": "Allowed apps only: ",
+  "routines.computerPreauth.selectedSuffix":
+    ". Other apps still ask; the control bar still appears while running so you can stop anytime.",
+  "routines.computerPreauth.chooseApps": "Choose apps",
+  "routines.computerPreauth.editApps": "Edit",
+  "routines.computerPreauth.allowApps": "Always allow these apps for this routine",
+  "routines.computerPreauth.noCoordinates":
+    "Screenshot coordinate clicks cannot be pre-authorized; only app-scoped UI tree actions are eligible.",
+  "routines.moreSettings": "More settings",
+  "routines.moreSettings.expand": "Expand",
+  "routines.moreSettings.collapse": "Collapse",
+  "routines.summary.botFolder": "Bot's own folder",
+  "routines.summary.folderExtra": "{name} (+{count} read-only)",
+  "routines.summary.carry": "Carry previous result",
+  "routines.summary.noCarry": "No previous result",
+  "routines.summary.notify.always": "Notify every run",
+  "routines.summary.notify.on_attention": "Notify when attention needed",
+  "routines.summary.notify.never": "No notifications",
+  "routines.summary.duration": "Up to {minutes} min",
+  "routines.summary.missed.global": "Missed while asleep: global setting",
+  "routines.summary.missed.catchup": "Catch up after sleep",
+  "routines.summary.missed.skip": "Skip if missed while asleep",
+  "routines.summary.missed.ask": "Ask if missed while asleep",
+  "routines.footer.firstRunNote":
+    "Saves and runs the first time right away: while you're watching, each action asks once and is remembered for future scheduled runs.",
+  "routines.footer.ranOnceNote": "Already ran once; future runs go automatically on schedule.",
+  "routines.saveOnly": "Save only",
+  "routines.saveAndRunFirst": "Save & run first time",
+  "routines.scope.readFolder": "Read folder “{path}”",
+  "routines.scope.listFolder": "List folder “{path}”",
+  "routines.scope.writeFolder": "Write in folder “{root}” (including subfolders)",
+  "routines.scope.script": "Run script {script} (asks again if script changes)",
+  "routines.scope.programs": "Run {programs} in “{root}”",
+  "routines.scope.domain": "Visit {domain}",
+  "routines.scope.submit": "Submit forms on {domain}",
+  "routines.scope.login": "Sign in automatically on {site}",
+  "routines.scope.paidImage": "Generate paid images with {model}",
+  "routines.scope.apps": "Operate app(s): {apps}",
+  "routines.scope.connector": "Use connected app {connector}",
+  "routines.scope.sendTarget": "Send to {target} via {tool}",
+  "routines.blockedSteps.title": "{count} step(s) skipped after unanswered approval",
+  "routines.blockedSteps.note":
+    "Remaining independent work continued; you can allow and rerun each blocked step individually.",
+  "routines.blockedSteps.rerun": "Allow and rerun this step",
+  "routines.blockedSteps.rerunAndRemember": "Always allow and rerun this step",
+  "routines.blockedSteps.rerunning": "Rerunning this step…",
+  "routines.blockedSteps.resolved": "Rerun completed",
+  "routines.blockedSteps.rerunSuccess": "Rerun started…",
+  "routines.firstRun.title": "First trial run finished",
+  "routines.firstRun.note":
+    "Promote all eligible operations used in this run into this routine's pre-authorizations in one step so scheduled runs won't ask again.",
+  "routines.firstRun.promoteAll": "Remember these operations",
+  "routines.firstRun.dismiss": "Not now",
+  "routines.firstRun.promoted": "Added {count} operation(s) to this routine's pre-authorizations.",
+  "routines.firstRun.filteredOut":
+    "{count} non-rememberable operation(s) were automatically excluded:",
+  "routines.firstRun.alreadyAuthorized": "Already allowed",
+  "routines.firstRun.emptyNote": "No additional operations needed remembering from this first run.",
   "routines.preauthGroup": "Routine preauthorizations",
   "routines.preauthGroupNote":
     "Apply only to this routine's automatic runs, never ordinary chat; current permissions and primary-folder boundaries still apply.",
@@ -51,10 +196,11 @@ export const routinesEn = {
   "routines.noPlan": "No scheduled time",
   "routines.planned": "Planned run",
   "routines.plannedMore": "More planned runs remain to be loaded.",
+  "routines.timelineNoPlan": "No runs are planned in this period.",
   "routines.morePlanned": "Load more planned runs",
   "routines.powerIncomplete":
     "Power records are incomplete. Load the remaining pages to confirm sleep intervals.",
-  "routines.powerUncertain": "Sleep state is unknown in the marked intervals.",
+  "routines.powerUncertain": "Sleep state is unknown in the hatched intervals.",
   "routines.versionConflict":
     "This routine changed elsewhere. Your input is preserved, but saving is blocked. Close and reopen to review the latest routine.",
   "routines.openTopic": "Open task topic and message",
@@ -65,8 +211,7 @@ export const routinesEn = {
   "routines.enable": "Enable",
   "routines.discard": "Discard changes",
   "routines.globalSettings": "Routines",
-  "routines.timelineNote":
-    "Loaded runs, planned points and confirmed sleep intervals are shown; hatched intervals have unknown power state.",
+  "routines.timelineNote": "Loaded runs, planned points and confirmed sleep intervals are shown.",
   "routines.morePower": "Load more power records",
   "routines.liveCounts": "Running {running} · Waiting {waiting} · Queued {queued}",
   "routines.disabled": "Disabled",
@@ -76,10 +221,10 @@ export const routinesEn = {
   "routines.cronHours": "{days} at hours {hours} · {timezone}",
   "routines.everyDay": "Every day",
   "computer.state.starting": "Starting",
-  "computer.state.ready": "Background service running normally",
+  "computer.state.ready": "Running normally",
   "computer.state.restarting": "Restarting",
-  "computer.state.failed": "Background service failed",
-  "computer.state.stopped": "Background service stopped",
+  "computer.state.failed": "Failed",
+  "computer.state.stopped": "Stopped",
   "computer.powerUnknown": "Reading power and sleep-prevention status.",
   "workspace.primaryShort": "Primary folder",
   "workspace.unverified": "Primary/read-only role not yet verified",

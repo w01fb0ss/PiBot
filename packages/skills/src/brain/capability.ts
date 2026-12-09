@@ -19,6 +19,8 @@ import {
   registerSkillCatalogRpc,
   SkillCatalogRepo,
 } from "./service/skill-catalog.ts";
+import { knownToolOffer } from "./service/skill-cli.ts";
+import { skillReadNote } from "./service/skill-read-note.ts";
 import { readSkillReference } from "./service/skill-reference.ts";
 import { registerSkillRpc } from "./service/skill-rpc.ts";
 import { SkillServices } from "./service/skill-services.ts";
@@ -30,6 +32,9 @@ import {
   workflowSkill,
 } from "./service/skill-workflows.ts";
 import { createTeach, registerTeachRpc } from "./teach/teach-rpc.ts";
+
+/** The note waits on a few PATH lookups; a slow disk must not hold up the read itself. */
+const READ_NOTE_TIMEOUT_MS = 3000;
 
 export function skillsCapability(): BrainCapability {
   return {
@@ -81,6 +86,47 @@ export function skillsCapability(): BrainCapability {
             before = page.at(-1)?.id;
           }
         },
+        cliSkill: (botId, groupId, program, requestSignal) =>
+          track(async () => {
+            const service = services.effectiveFor(botId, groupId);
+            const deadline = AbortSignal.any([signal, requestSignal, AbortSignal.timeout(3000)]);
+            service.activeBot(botId);
+            for (const row of service.repo.enabledForPrompt(botId).slice(0, 50)) {
+              deadline.throwIfAborted();
+              const programs = await services.skillPrograms(service, row, deadline).catch(() => {
+                // A concurrently removed or unreadable skill is not evidence of a dependency.
+                deadline.throwIfAborted();
+                return [] as readonly string[];
+              });
+              if (!programs.includes(program)) continue;
+              if (
+                !service.repo
+                  .enabledForPrompt(botId)
+                  .some((current) => current.id === row.id && current.updatedAt === row.updatedAt)
+              )
+                continue;
+              // The same check the skill details run, so the chat card offers exactly what the
+              // details page would (and the offer is issued for planning).
+              const offer =
+                knownToolOffer(program) ??
+                (await service
+                  .get(row.id, deadline)
+                  .then(
+                    (detail) => detail.cliPrograms?.find((item) => item.name === program)?.offer,
+                  )
+                  .catch(() => {
+                    deadline.throwIfAborted();
+                    return undefined;
+                  }));
+              return {
+                skillId: row.id,
+                name: ctx.redactor.redact(row.name),
+                ...(service !== services.skills && groupId ? { groupId } : {}),
+                ...(offer ? { offer } : {}),
+              };
+            }
+            return undefined;
+          }),
         readReference: (botId, name, groupId, language, requestSignal) =>
           track(() =>
             readSkillReference(
@@ -101,6 +147,14 @@ export function skillsCapability(): BrainCapability {
         root: (botId, groupId) => services.effectiveFor(botId, groupId).root(botId),
         roots: (botId, groupId) => services.effectiveFor(botId, groupId).roots(botId),
         packageIds: (botId, groupId) => services.effectiveFor(botId, groupId).packageIds(botId),
+        toolIds: (botId, groupId, requestSignal) =>
+          track(() =>
+            services.commandToolIds(
+              botId,
+              groupId,
+              AbortSignal.any([signal, requestSignal, AbortSignal.timeout(3000)]),
+            ),
+          ),
         commandRuntime: async (botId, groupId, paths, interpreter) => {
           if (!paths.length) return undefined;
           const effective = services.effectiveFor(botId, groupId);
@@ -197,11 +251,40 @@ export function skillsCapability(): BrainCapability {
         waitForPackageMaintenance: (requestSignal) =>
           abortable(maintenance, AbortSignal.any([signal, requestSignal])),
         copyImported: (...args) => track(() => copyImportedSkill(services, ...args)),
+        hasSkill: (skillId, botId, groupId) =>
+          services.skillsFor(groupId).repo.get(skillId)?.botId === botId,
         markUsedAt: (botId, path, groupId) => {
           const service = services.effectiveFor(botId, groupId);
           const record = service.skillAt(botId, path);
           if (record) service.markUsed(record);
           return record?.name;
+        },
+        readNote: async (botId, path, groupId, language, requestSignal) => {
+          try {
+            return await track(async () => {
+              const note = await skillReadNote(
+                services.effectiveFor(botId, groupId),
+                catalog,
+                botId,
+                path,
+                language,
+                AbortSignal.any([signal, requestSignal, AbortSignal.timeout(READ_NOTE_TIMEOUT_MS)]),
+              );
+              return note === undefined ? undefined : ctx.redactor.redact(note);
+            });
+          } catch (error) {
+            // The note only adds context to a read that already succeeded; losing it must not
+            // fail that read, so the failure is logged (no path or content) and dropped.
+            ctx.logger.warn(
+              JSON.stringify({
+                module: "skills",
+                event: "read_note_failed",
+                botId,
+                reason: error instanceof Error ? error.name : "unknown",
+              }),
+            );
+            return undefined;
+          }
         },
         create: (...args) => track(() => services.skills.create(...args)),
         bringOver: (botId, folder, origin, requestSignal) =>
@@ -251,6 +334,7 @@ export function skillsCapability(): BrainCapability {
             ),
           ),
         propose: (...args) => track(() => services.skills.proposals.propose(...args)),
+        proposeFromMemory: (...args) => services.skills.proposals.proposeFromMemory(...args),
         inventory: (botId, requestSignal, options) =>
           track(() =>
             services.skills.inventory(botId, AbortSignal.any([signal, requestSignal]), options),

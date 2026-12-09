@@ -50,7 +50,10 @@ export function registerAppUrlScheme(
     logger.info(JSON.stringify({ module: "app-url", event: "register_skipped", reason }));
     return;
   }
-  if (process.platform === "darwin") return;
+  // macOS reads Info.plist and Linux packages register MimeType=x-scheme-handler/pibot in
+  // pi-bot.desktop (via update-desktop-database); Electron's setAsDefaultProtocolClient only
+  // implements macOS and Windows and always returns false on Linux.
+  if (process.platform !== "win32") return;
   // Not fatal: the sign-in page still says it can be closed; only its "back to Pi Bot" link fails.
   if (!app.setAsDefaultProtocolClient(APP_URL_SCHEME))
     logger.warn("pibot:// link registration unavailable");

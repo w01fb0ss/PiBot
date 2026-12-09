@@ -28,6 +28,7 @@ const localResults = new Set([
   "extraction_disabled_or_scope_changed",
   "extraction_failed",
   "limited",
+  "memory_full",
   "no_candidates",
   "no_new_human_content",
   "organization_failed",

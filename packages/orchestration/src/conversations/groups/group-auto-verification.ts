@@ -8,7 +8,11 @@ import {
 } from "@pibot/storage";
 import type { GroupService } from "./group-service.ts";
 import { requestVerificationAssignee } from "./group-verification-assignment.ts";
-import { verificationFacts, verificationMembers } from "./group-verification-facts.ts";
+import {
+  implementationAuthors,
+  verificationFacts,
+  verificationMembers,
+} from "./group-verification-facts.ts";
 import { completedVerificationFacts } from "./group-verification-finished.ts";
 import { verificationPlan } from "./group-verification-plan.ts";
 import { selectVerifiers } from "./group-verification-selection.ts";
@@ -235,6 +239,10 @@ export class GroupAutoVerification {
       new GroupVerificationRulesRepo(this.service.deps.db).get(group.id),
     );
     if (!team) {
+      // When every member produced part of the outputs nobody independent is left to pick; asking
+      // the coordinator anyway made it retry plans the validator must refuse.
+      const authors = new Set(implementationAuthors(facts));
+      if (!members.some((bot) => bot.category !== "image" && !authors.has(bot.id))) return;
       await requestVerificationAssignee(this.service, source, facts, signal);
       return;
     }

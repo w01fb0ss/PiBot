@@ -13,11 +13,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@pibot/policy": "workspace:0.0.0",
+    "@huggingface/tokenizers": "0.2.0",
     "@pibot/agent": "workspace:0.0.0",
     "@pibot/brain": "workspace:0.0.0",
+    "@pibot/policy": "workspace:0.0.0",
     "@pibot/protocol-base": "workspace:0.0.0",
     "@pibot/storage": "workspace:0.0.0",
+    "yauzl": "3.4.0",
     "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@types/yauzl": "2.10.3"
   }
 }

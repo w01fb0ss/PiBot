@@ -3,7 +3,7 @@ import { inspectChatRecovery, resumeRun, retryRun } from "@pibot/brain/orchestra
 import { RpcError } from "@pibot/protocol-base";
 import { GroupTaskExecutionRepo, GroupTaskHistoryRepo, type RunsRepo } from "@pibot/storage";
 import { GroupAcpRuntime } from "./group-acp-runtime.ts";
-import { choosePlan, planProgress, stopPlan } from "./group-plan-progress.ts";
+import { choosePlan, planProgressForRpc, stopPlan } from "./group-plan-progress.ts";
 import { planTemplateDocument } from "./group-plan-template.ts";
 import type { GroupService } from "./group-service.ts";
 import { taskBrief } from "./group-task-brief.ts";
@@ -61,7 +61,9 @@ export function registerGroupRpc(handle: KernelRegisterRpc, groups: GroupService
   });
   handle("groups.plan.resolve", (params, { signal }) => groups.plans.resolve(params, signal));
   handle("groups.plan.template", async (params) => planTemplateDocument(groups, params));
-  handle("groups.plan.progress", async (params) => planProgress(groups, params));
+  handle("groups.plan.progress", (params, { signal }) =>
+    planProgressForRpc(groups, params, signal),
+  );
   handle("groups.plan.stop", async (params) => stopPlan(groups, params));
   handle("groups.plan.choose", async (params) => choosePlan(groups, params));
   const get = (id: string) => {
@@ -88,11 +90,12 @@ export function registerGroupRpc(handle: KernelRegisterRpc, groups: GroupService
   );
   handle("groups.topics.archive", async (params) => groups.topics.archive(params));
   handle("groups.get", async ({ groupId }) => get(groupId));
+  handle("groups.starters.ensure", async ({ groupId }) => groups.starters.ensure(groupId));
   handle("groups.folders.used", async ({ groupId }) => ({
     folders: (get(groupId).folders ?? []).map(({ id, name }) => ({ id, name })),
   }));
-  handle("groups.folders.reveal", ({ groupId, folderId }, { signal }) =>
-    groups.files.reveal(groupId, signal, folderId),
+  handle("groups.folders.reveal", ({ groupId, folderId, path }, { signal }) =>
+    groups.files.reveal(groupId, signal, folderId, path),
   );
   handle("groups.folders.add", ({ groupId, create, location, path }, { signal }) =>
     groups.folders.add(groupId, create, { location, path }, signal),
@@ -130,10 +133,19 @@ export function registerGroupRpc(handle: KernelRegisterRpc, groups: GroupService
   handle("groups.delete", ({ groupId }) => groups.remove(groupId));
   handle(
     "groups.tasks",
-    async ({ groupId, status, before, limit, origin, section, includeBackgroundStatus }) => {
+    async ({
+      groupId,
+      status,
+      before,
+      limit,
+      origin,
+      section,
+      includeBackgroundStatus,
+      includeQueueStop,
+    }) => {
       get(groupId);
       return groups.tasks
-        .list(groupId, { before, limit }, status, { origin, section })
+        .list(groupId, { before, limit }, status, { origin, section, includeQueueStop })
         .map((task) => taskWithBackgroundState(groups, task, includeBackgroundStatus));
     },
   );

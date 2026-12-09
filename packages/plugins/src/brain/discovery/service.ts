@@ -17,6 +17,7 @@ import { SkillImportDetailsSchema } from "@pibot/skills-contract";
 import type { AuditRepo } from "@pibot/storage";
 import {
   DiscoveryConsentRepo,
+  DiscoveryUnimportableRepo,
   freeInstalledName,
   installedManifestNames,
 } from "../../store/index.ts";
@@ -94,6 +95,14 @@ function reasonOf(error: unknown): BringOverReason {
   return "failed";
 }
 
+function unavailableReason(unavailable: NonNullable<ScannedItem["unavailable"]>): BringOverReason {
+  return unavailable === "internal"
+    ? "internal"
+    : unavailable === "empty"
+      ? "unsupported"
+      : "invalid";
+}
+
 /** Waits for shared work, but lets this caller leave early without cancelling it for others. */
 function raced<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason);
@@ -111,6 +120,7 @@ function raced<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  */
 export class DiscoveryService {
   private readonly consent: DiscoveryConsentRepo;
+  private readonly unimportable: DiscoveryUnimportableRepo;
   private latest = new Map<string, { item: ScannedItem; conflict: Conflict }>();
   private scanning: { work: Promise<DiscoveryResult>; stop: AbortController } | undefined;
   private bringing = false;
@@ -124,6 +134,7 @@ export class DiscoveryService {
 
   constructor(private readonly deps: DiscoveryDeps) {
     this.consent = new DiscoveryConsentRepo(deps.db);
+    this.unimportable = new DiscoveryUnimportableRepo(deps.db);
   }
 
   setConsent(allow: boolean) {
@@ -132,6 +143,7 @@ export class DiscoveryService {
       // Withdrawing stops a scan in flight; nothing it read is kept.
       this.scanning?.stop.abort();
       this.latest.clear();
+      this.unimportable.clear();
     }
     return { consent };
   }
@@ -188,12 +200,18 @@ export class DiscoveryService {
     withdrawn.throwIfAborted();
     if (!this.consent.get()) throw new RpcError(RpcErrorCodes.unsupported, "discovery_withdrawn");
     const conflict = this.conflicts();
+    const refused = this.unimportable.get();
     const latest = new Map<string, { item: ScannedItem; conflict: Conflict }>();
     const sources = scanned.map(({ layout, installed, items }) => ({
       id: layout.id,
       name: layout.name,
       installed,
-      items: items.flatMap((item) => {
+      items: items.flatMap((scannedItem) => {
+        // Refused before with exactly this content: offering it again would fail the same way.
+        const item: ScannedItem =
+          !scannedItem.unavailable && refused.get(scannedItem.key) === scannedItem.digest
+            ? { ...scannedItem, unavailable: "invalid", needsSetup: false }
+            : scannedItem;
         const state = conflict(item);
         const shown = DiscoveredItemSchema.safeParse({
           key: item.key,
@@ -207,6 +225,7 @@ export class DiscoveryService {
           conflict: state,
           ...(item.contains ? { contains: item.contains } : {}),
           ...(item.needsSetup ? { needsSetup: true } : {}),
+          ...(item.unavailable && state !== "imported" ? { unavailable: item.unavailable } : {}),
           ...(item.workingDirectory ? { workingDirectory: item.workingDirectory } : {}),
           ...(item.registrySites?.length ? { registrySites: item.registrySites } : {}),
         });
@@ -220,6 +239,14 @@ export class DiscoveryService {
     }));
     this.latest = latest;
     return { scannedAt: new Date().toISOString(), consent: true, sources };
+  }
+
+  /** An unreadable configuration stays unreadable until its file changes; see `unimportable`. */
+  private rememberRefused(key: string, result: { outcome: string; reason?: BringOverReason }) {
+    const entry = this.latest.get(key);
+    if (!entry || result.outcome !== "failed" || result.reason !== "invalid") return;
+    this.unimportable.add(key, entry.item.digest);
+    entry.item = { ...entry.item, unavailable: "invalid", needsSetup: false };
   }
 
   private conflicts() {
@@ -289,6 +316,7 @@ export class DiscoveryService {
       const result = await this.one(key, signal);
       results.push(result);
       const entry = this.latest.get(key);
+      this.rememberRefused(key, result);
       if (entry)
         this.deps.audit.append({
           botId: this.deps.actorBotId,
@@ -343,6 +371,7 @@ export class DiscoveryService {
         const results: BringOverPreview[] = [];
         for (const key of keys) {
           const result = await this.previewOne(key, stop);
+          this.rememberRefused(key, result);
           if (result.outcome === "previewed") created.push(result.preview.previewId);
           results.push(result);
           // A stop can land while the last preview is being made; without this check the call
@@ -377,6 +406,8 @@ export class DiscoveryService {
     const entry = this.latest.get(key);
     if (!entry) return { key, outcome: "failed", reason: "unknown_item" };
     if (entry.conflict === "imported") return { key, outcome: "failed", reason: "name_exists" };
+    if (entry.item.unavailable)
+      return { key, outcome: "failed", reason: unavailableReason(entry.item.unavailable) };
     const { item } = entry;
     const locator = item.locator;
     if (locator.kind !== "skill") return { key, outcome: "failed", reason: "unsupported" };
@@ -415,6 +446,8 @@ export class DiscoveryService {
     const entry = this.latest.get(key);
     if (!entry) return { key, outcome: "failed", reason: "unknown_item" };
     if (entry.conflict === "imported") return { key, outcome: "skipped", reason: "name_exists" };
+    if (entry.item.unavailable)
+      return { key, outcome: "failed", reason: unavailableReason(entry.item.unavailable) };
     const timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(new ItemTimeout()), ITEM_TIMEOUT_MS);
     const signal = AbortSignal.any([requestSignal, this.deps.shutdown, timeout.signal]);

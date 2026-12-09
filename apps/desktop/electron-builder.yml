@@ -120,6 +120,9 @@ nsis:
     - en_US
 linux:
   executableName: pi-bot
+  # Keep the installed .desktop filename and StartupWMClass aligned with package.json's
+  # desktopName ("pi-bot.desktop") so Wayland app_id and X11 WM_CLASS match the Dock icon.
+  syncDesktopName: true
   target:
     - AppImage
     - tar.gz

@@ -1,6 +1,19 @@
 import { AGENT_LOGOS } from "@pibot/external-agents-contract/logos";
 import type { TranslationKey } from "@pibot/i18n";
-import { type MethodParams, type MethodResults, RpcError, RpcErrorCodes } from "@pibot/protocol";
+import {
+  type ImportLayerSpace,
+  type LayerCandidate,
+  type MemoryLayer,
+  type MethodParams,
+  type MethodResults,
+  planMemoryLayers,
+  REFERENCE_MEMORY_CHARS,
+  REFERENCE_MEMORY_ENTRIES,
+  RESIDENT_MEMORY_CHARS,
+  RESIDENT_MEMORY_ENTRIES,
+  RpcError,
+  RpcErrorCodes,
+} from "@pibot/protocol";
 
 export const consumerSources = ["chatgpt", "claude", "gemini"] as const;
 export type ConsumerSource = (typeof consumerSources)[number];
@@ -82,7 +95,98 @@ export type ProjectChoice = {
   open: boolean;
 };
 
-export type MemoryChoice = { on?: boolean; target?: Destination };
+export type MemoryChoice = { on?: boolean; target?: Destination; layer?: MemoryLayer };
+export type MemoryPlacement = MemoryLayer | "skipped";
+
+const emptySpace: ImportLayerSpace = {
+  resident: { entries: RESIDENT_MEMORY_ENTRIES, chars: RESIDENT_MEMORY_CHARS },
+  reference: { entries: REFERENCE_MEMORY_ENTRIES, chars: REFERENCE_MEMORY_CHARS },
+};
+
+export function targetSpace(plan: Plan | undefined, target: Destination): ImportLayerSpace {
+  const found = plan?.space?.find((entry) => entry.target === target);
+  return found ? { resident: found.resident, reference: found.reference } : emptySpace;
+}
+
+/**
+ * The same placement the import makes when it writes (planMemoryLayers), per destination: what
+ * the review shows is what will be saved, unless the notebook changes before confirming.
+ */
+export function placeMemories(
+  plan: Plan | undefined,
+  items: readonly { memory: PlanMemory; target: Destination; layer?: MemoryLayer }[],
+) {
+  const byTarget = new Map<Destination, LayerCandidate[]>();
+  for (const { memory, target, layer } of items) {
+    const list = byTarget.get(target) ?? [];
+    list.push({
+      id: memory.id,
+      chars: Array.from(memory.text).length,
+      layer: layer ?? memory.layer ?? "resident",
+      tier: memory.tier ?? "procedural",
+      order: memory.order ?? 0,
+    });
+    byTarget.set(target, list);
+  }
+  const placement = new Map<string, MemoryPlacement>();
+  const overflow = new Set<string>();
+  const left = new Map<Destination, ImportLayerSpace>();
+  for (const [target, candidates] of byTarget) {
+    const space = targetSpace(plan, target);
+    const result = planMemoryLayers(candidates, space);
+    const room = { resident: { ...space.resident }, reference: { ...space.reference } };
+    for (const candidate of candidates) {
+      const layer = result.layers.get(candidate.id) ?? "skipped";
+      placement.set(candidate.id, layer);
+      if (result.overflow.has(candidate.id)) overflow.add(candidate.id);
+      if (layer !== "skipped") {
+        room[layer].entries--;
+        room[layer].chars -= candidate.chars;
+      }
+    }
+    left.set(target, room);
+  }
+  return { placement, overflow, left };
+}
+
+/**
+ * Whether a layer's character room deserves a mention next to its count: under a tenth of the
+ * limit is left, or the characters would run out before the count at the layer's average note
+ * size. Otherwise the count alone says how much fits.
+ */
+export function charsTight(
+  left: ImportLayerSpace["resident"],
+  limit: ImportLayerSpace["resident"],
+): boolean {
+  if (left.entries <= 0) return false;
+  return left.chars < limit.chars / 10 || left.chars < left.entries * (limit.chars / limit.entries);
+}
+
+export const layerLimits: ImportLayerSpace = emptySpace;
+
+/** One project of this batch whose work folder can hold project memory. */
+export type ProjectDestination = { target: Destination; key: string; name: string };
+
+function basename(path: string) {
+  return (
+    path
+      .split(/[\\/]+/u)
+      .filter(Boolean)
+      .at(-1) ?? path
+  );
+}
+
+/** The folder a project goes to, by name; the Bot's own folder holds no project memory. */
+export function projectFolderName(folder: FolderTarget, plan: Plan, key: string) {
+  const target = plan.projects.find((project) => project.key === key);
+  if (folder.kind === "home") return undefined;
+  if (folder.kind === "folder") {
+    const entry = plan.folders.find(({ id }) => id === folder.folderId);
+    return entry ? entry.name || basename(entry.display) : undefined;
+  }
+  if (folder.kind === "source") return target?.source ? basename(target.source) : undefined;
+  return target ? basename(target.newDisplay) : undefined;
+}
 
 export function known(memory: PlanMemory, target: Destination) {
   return memory.known.find((entry) => entry.target === target);
@@ -103,7 +207,7 @@ export function startParams({
   botId: string;
   conversations: boolean;
   projects: Record<string, ProjectChoice>;
-  memories: { id: string; target: Destination }[];
+  memories: { id: string; target: Destination; layer?: MemoryLayer }[];
   persona?: { reviewId: string; botId: string };
   quote?: Quote;
 }): MethodParams["import.start"] | undefined {

@@ -51,7 +51,7 @@ export const offlineZh = {
   offlineEntryHint: "电脑下发到这台手机的模型和可离线用的 Bot（只读）",
   offlineTitle: "手机直接回复",
   offlineLead:
-    "电脑连不上时，下面这些 Bot 由手机直接调用模型回复，带电脑上的人设和精选记忆，只能用手机上的能力。在电脑的「设备」页修改。",
+    "电脑连不上时，下面这些 Bot 由手机直接调用模型回复，带电脑上的人设和精选记忆，只能用手机上的能力。在电脑的「设置 › 远程访问」里修改。",
   offlineNoComputer: "还没有配对的电脑",
   offlineNotSynced: "还没有从「{name}」同步过。连上电脑后会自动同步。",
   offlineModels: "电脑下发的模型",
@@ -135,7 +135,7 @@ export const offlineEn: Record<keyof typeof offlineZh, string> = {
     "Models the computer delivered to this phone and Bots usable offline (read-only)",
   offlineTitle: "Phone replies",
   offlineLead:
-    "When the computer cannot be reached, these Bots reply from the phone by calling the model directly, with the computer's persona and selected memories, using only the phone's capabilities. Change this on the computer's Devices page.",
+    "When the computer cannot be reached, these Bots reply from the phone by calling the model directly, with the computer's persona and selected memories, using only the phone's capabilities. Change this on the computer in Settings › Remote access.",
   offlineNoComputer: "No computer is paired yet",
   offlineNotSynced: "Nothing synced from “{name}” yet. It syncs once the computer is connected.",
   offlineModels: "Models from the computer",

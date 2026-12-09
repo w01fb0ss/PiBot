@@ -40,7 +40,7 @@ export type PolicyRequest =
       targetDigest: string;
       rememberable: boolean;
     }
-  | { category: "planning" }
+  | { category: "planning"; ownerOnly?: boolean }
   | { category: "connector"; operation: "discover"; visible: boolean }
   | {
       category: "connector";
@@ -111,10 +111,10 @@ export type PolicyRequest =
     }
   | ({
       category: "memory";
-      operation: "add" | "update" | "remove";
+      operation: "add" | "update" | "remove" | "move" | "project_file";
     } & import("./memory-write.ts").MemoryWriteFacts)
   /** Reading the Bot's own memory notes reaches nothing new; no confirmation needed. */
-  | { category: "memory_read" }
+  | { category: "memory_read"; groupOnly?: boolean }
   /** A review note in Pi Bot's own database; reads and writes no files. */
   | { category: "review" }
   /** Read data on the paired phone; the phone's own switches and consent decide. */
@@ -301,6 +301,8 @@ export interface ScriptPin {
   canonicalPath?: string;
 }
 export interface EvaluationInput {
+  /** Trusted kernel provenance from an authorized contact's messaging request. */
+  externalRequest?: boolean;
   /** Current effective skill runtime read roots, supplied by brain; never writable grants. */
   commandReadRoots?: readonly string[];
   /** Trusted target probe for command risk and automatic execution; absent means unconfirmed. */
@@ -399,6 +401,10 @@ export interface EvaluationInput {
    * only for chat runs, never for routines.
    */
   yolo?: boolean;
+  /** True when evaluating a tool call inside an unattended routine / trial run. */
+  routineRun?: boolean;
+  /** Public network domains pre-authorized specifically for this routine (never local/private). */
+  routineAllowedDomains?: readonly string[];
   signal: AbortSignal;
   /** Canonical workspace roots that brain has reverified for this decision. Never tool input. */
   verifiedWorkspacePaths?: ReadonlyMap<string, string>;

@@ -1,45 +1,17 @@
 import { spawn } from "node:child_process";
 import { stallTolerantTimeout } from "../core/deadline.ts";
 import { ExecError } from "../core/types.ts";
+import { type SnapshotReporter, windowsSnapshot } from "./windows-snapshot.ts";
 
 export type ProcessRow = { pid: number; parent: number; group: number; started: string };
-// Busy brain callbacks can delay delivery of a completed ps result beyond the former 1s limit.
-// Windows starts a PowerShell per snapshot and measured 1.7–3.1 s on a loaded VM, so a 5 s limit
-// turned ordinary load into failed commands; the cleanup budget in process.ts allows it.
-const SNAPSHOT_TIMEOUT_MS = { win32: 10_000, default: 5_000 };
-// Windows starts a PowerShell per snapshot (p50 ~650 ms on a VM), so a 100 ms poll would only queue
-// another one behind the running scan. Poll less often there; POSIX `ps` stays cheap.
+// Cold PowerShell startup on loaded Windows machines can exceed 10 seconds; warm requests
+// normally only pay for WMI. POSIX ps still uses its original deadline and cadence.
+const SNAPSHOT_TIMEOUT_MS = { win32: 15_000, default: 5_000 };
 const POLL_INTERVAL_MS = { win32: 1_000, default: 100 };
-// A transient stall (Defender / AMSI or the CIM service) must not end a running command: one
-// snapshot over the deadline is not evidence that the tree is unknown.
 const POLL_FAILURE_LIMIT = 3;
-// Windows membership only sees children of a parent that is still alive in a snapshot, so a gap
-// without a successful snapshot lets short-lived intermediates start descendants that final
-// cleanup never learns about. Time counts even before the failure limit is reached (W6-1 review):
-// two timed-out snapshots put the real blind window at roughly 11s, not the 6s threshold alone.
-const POLL_BLIND_MS = 6_000;
+const POLL_BLIND_MS = { win32: 12_000, default: 6_000 };
 /** .NET ticks (100 ns since 0001-01-01) of the Unix epoch, the unit of Windows CreationDate. */
 const EPOCH_TICKS = 621355968000000000n;
-
-// Loading the CIM cmdlets on every scan can exceed the cleanup deadline on Windows.
-const WINDOWS_SNAPSHOT_SCRIPT = [
-  "$ErrorActionPreference='Stop';",
-  "$searcher=[Management.ManagementObjectSearcher]::new('root\\cimv2','SELECT ProcessId,ParentProcessId,CreationDate FROM Win32_Process');",
-  "try {",
-  "  $rows=$searcher.Get();",
-  "  try {",
-  "    foreach ($row in $rows) {",
-  "      try {",
-  "        $created=$row.CreationDate;",
-  "        if ($created) {",
-  "          $started=[Management.ManagementDateTimeConverter]::ToDateTime($created).ToUniversalTime().Ticks;",
-  "          '{0} {1} 0 {2}' -f $row.ProcessId,$row.ParentProcessId,$started",
-  "        }",
-  "      } finally { $row.Dispose() }",
-  "    }",
-  "  } finally { $rows.Dispose() }",
-  "} finally { $searcher.Dispose() }",
-].join(" ");
 
 function ticks(value: string | undefined) {
   if (value === undefined || !/^\d+$/.test(value)) return undefined;
@@ -51,13 +23,13 @@ export async function snapshot(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
   timeoutMs?: number,
+  report?: SnapshotReporter,
+  fresh = true,
 ): Promise<ProcessRow[]> {
+  if (platform === "win32")
+    return windowsSnapshot(env, timeoutMs ?? SNAPSHOT_TIMEOUT_MS.win32, fresh, report);
   return new Promise((resolve, reject) => {
-    const windows = platform === "win32";
-    const args = windows
-      ? ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_SNAPSHOT_SCRIPT]
-      : ["-A", "-o", "pid=,ppid=,pgid=,lstart="];
-    const ps = spawn(windows ? (env.SHELL as string) : "/bin/ps", args, {
+    const ps = spawn("/bin/ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="], {
       env,
       stdio: ["ignore", "pipe", "ignore"],
       // A console child of a windowless process otherwise opens a visible console on Windows.
@@ -66,15 +38,12 @@ export async function snapshot(
     let text = "";
     // A stalled brain must not turn a finished snapshot into a timeout (Windows 2026-11-21: a
     // ~9 s stall failed a worktree add's cleanup as unconfirmed although nothing was left).
-    const timer = stallTolerantTimeout(
-      () => {
-        ps.kill("SIGKILL");
-        reject(new ExecError("command_failed", "process_snapshot_timeout"));
-        ps.stdout.destroy();
-        ps.unref();
-      },
-      timeoutMs ?? SNAPSHOT_TIMEOUT_MS[windows ? "win32" : "default"],
-    );
+    const timer = stallTolerantTimeout(() => {
+      ps.kill("SIGKILL");
+      reject(new ExecError("command_failed", "process_snapshot_timeout"));
+      ps.stdout.destroy();
+      ps.unref();
+    }, timeoutMs ?? SNAPSHOT_TIMEOUT_MS.default);
     ps.stdout.on("data", (chunk: Buffer) => {
       text += chunk.toString("utf8");
       if (text.length > 4 * 1024 * 1024) {
@@ -174,6 +143,7 @@ export function trackProcessTree(
   platform: NodeJS.Platform,
   onFailure: (error: unknown) => void,
   spawnedAt = Date.now(),
+  report?: SnapshotReporter,
 ) {
   const state = createTreeState(root, platform, spawnedAt);
   let latest: ProcessRow[] = [];
@@ -182,14 +152,49 @@ export function trackProcessTree(
   let pollFailures = 0;
   let lastSuccess = Date.now();
   let monitorFailed = false;
-  const scan = () => {
+  let retained: ProcessRow[] = [];
+  let hasSnapshot = false;
+  const checkCoverage = () => {
+    if (disposed || monitorFailed) return;
+    const blindMs = platform === "win32" ? POLL_BLIND_MS.win32 : POLL_BLIND_MS.default;
+    if (pollFailures >= POLL_FAILURE_LIMIT || Date.now() - lastSuccess >= blindMs) {
+      monitorFailed = true;
+      if (platform === "win32") retained = latest;
+      onFailure(new ExecError("command_failed", "process_monitor_failed"));
+    }
+  };
+  const scan = (requireFresh = false) => {
     if (disposed) return Promise.reject(new ExecError("closed"));
-    scanning ??= snapshot(env, platform)
-      .then((rows) => {
-        if (disposed) throw new ExecError("closed");
-        latest = state.update(rows);
-        return latest;
-      })
+    // The first table must postdate this root's spawn. Joining an older shared scan could
+    // misclassify a not-yet-visible root as an exited process with a reused PID.
+    scanning ??= snapshot(
+      env,
+      platform,
+      undefined,
+      report,
+      requireFresh || (platform === "win32" && !hasSnapshot),
+    )
+      .then(
+        (rows) => {
+          if (disposed) throw new ExecError("closed");
+          if (platform === "win32") {
+            // A recovery after failed reads cannot reconstruct the intervening ancestry.
+            if (pollFailures > 0) checkCoverage();
+            lastSuccess = Date.now();
+            pollFailures = 0;
+          }
+          latest = state.update(rows);
+          hasSnapshot = true;
+          return latest;
+        },
+        (error: unknown) => {
+          if (platform === "win32") {
+            pollFailures += 1;
+            checkCoverage();
+          }
+          throw error;
+        },
+      )
       .finally(() => {
         scanning = undefined;
       });
@@ -198,10 +203,29 @@ export function trackProcessTree(
   // A scan already running may have read the table before the exit or kill it must confirm.
   const fresh = async () => {
     await scanning?.catch(() => {});
-    return scan();
+    if (platform === "win32") {
+      // Another consumer may have started a scan while this caller awaited the previous one.
+      while (scanning) await scanning.catch(() => {});
+    }
+    try {
+      return await scan(true);
+    } catch (error) {
+      if (disposed || !(error instanceof ExecError) || error.reason !== "process_snapshot_timeout")
+        throw error;
+      // The kill and exit checks need a snapshot; one PowerShell that started too slowly under
+      // load is not proof the tree is unknown, so read once more before reporting a failure.
+      return scan(true);
+    }
   };
-  // Only the kill paths below are hard errors: they cannot afford to guess without a snapshot.
-  const poll = () =>
+  const poll = () => {
+    if (platform === "win32") {
+      // Count completed Windows requests in scan(), not every tick waiting for the same read.
+      if (!scanning)
+        void scan().catch(() => {
+          // The request logged its failure and retained the coverage state for cleanup.
+        });
+      return;
+    }
     void scan().then(
       () => {
         pollFailures = 0;
@@ -210,21 +234,15 @@ export function trackProcessTree(
       (error: unknown) => {
         if (disposed || monitorFailed) return;
         pollFailures += 1;
-        // Silent retries hid just how long Windows was going without snapshots; one line per
-        // failed attempt makes the blind window visible without judging the command.
         const reason = error instanceof ExecError ? (error.reason ?? error.code) : "unknown";
         process.emitWarning(
           `process snapshot failed (${reason}, attempt ${pollFailures}/${POLL_FAILURE_LIMIT})`,
           "PibotProcessMonitor",
         );
-        if (pollFailures >= POLL_FAILURE_LIMIT || Date.now() - lastSuccess >= POLL_BLIND_MS) {
-          monitorFailed = true;
-          // The command may still be alive and even finish; only the monitor is lost. Wrap the
-          // reason so the desktop does not read this as "the command already ran" (W6-1 review).
-          onFailure(new ExecError("command_failed", "process_monitor_failed"));
-        }
+        checkCoverage();
       },
     );
+  };
   const timer = setInterval(
     poll,
     platform === "win32" ? POLL_INTERVAL_MS.win32 : POLL_INTERVAL_MS.default,
@@ -235,7 +253,18 @@ export function trackProcessTree(
     members: (requireFresh = false) => (requireFresh ? fresh() : scan()),
     record: () => ({
       group: root,
-      processes: latest.map(({ pid, started }) => ({ pid, started })),
+      // Retain pre-gap identities for the later cleanup retry even if a subsequent
+      // table is empty. The retry checks both PID and creation time before signalling.
+      processes: retained.length
+        ? [
+            ...new Map(
+              [...retained, ...latest].map((row) => [
+                `${row.pid}:${row.started}`,
+                { pid: row.pid, started: row.started },
+              ]),
+            ).values(),
+          ]
+        : latest.map(({ pid, started }) => ({ pid, started })),
     }),
     async signal(signal: NodeJS.Signals, cancellation?: AbortSignal): Promise<boolean> {
       const rows = await scan();

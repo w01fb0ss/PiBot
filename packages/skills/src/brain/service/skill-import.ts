@@ -26,6 +26,7 @@ import {
   type SkillImportDetails,
   SkillImportDetailsSchema,
 } from "@pibot/skills-contract/full";
+import { declaredSkillBins, isInstallationTemplate, previewCliPrograms } from "./skill-cli.ts";
 import {
   allowedToolValues,
   compatibilityFrontmatter,
@@ -98,6 +99,7 @@ export async function readImportSource(
   from: "file" | "folder",
   signal: AbortSignal,
   activity?: () => void,
+  allowTemplate = false,
 ): Promise<Source> {
   const extension = extname(path).toLowerCase();
   const kind = from === "folder" ? "folder" : extension === ".zip" ? "zip" : "file";
@@ -108,6 +110,8 @@ export async function readImportSource(
   } catch (error) {
     importError(error);
   }
+  if (!allowTemplate && isInstallationTemplate(pack.skillText))
+    throw invalid("skill_installation_template");
   let document: SkillDocument;
   let sourceFields: Source["sourceFields"];
   try {
@@ -147,6 +151,7 @@ async function referencedDocuments(
 }
 
 interface PreviewOptions {
+  installCommands?: Readonly<Record<string, string>>;
   linkOrigin?: SkillDocument["linkOrigin"];
   rename?: (name: string) => string;
   create?: Pick<
@@ -222,7 +227,7 @@ export class SkillImports {
     const deadline = work.signal;
     let source: Source;
     try {
-      source = await readImportSource(path, from, deadline, work.touch);
+      source = await readImportSource(path, from, deadline, work.touch, true);
     } catch (error) {
       this.throwIfStopped(deadline, signal);
       if (error instanceof RpcError) throw error;
@@ -236,6 +241,15 @@ export class SkillImports {
       parseSkillFile(source.pack.skillText).fields["allowed-tools"],
     );
     const documents = await referencedDocuments(source.pack, source.document.body, deadline);
+    const cliPrograms = await previewCliPrograms(
+      source.document.body,
+      [...documents, ...(source.pack.installationDocuments ?? [])],
+      options?.installCommands,
+      this.skills.deps.local?.deps,
+      deadline,
+      declaredSkillBins(source.pack.skillText),
+      this.skills.deps.tools,
+    );
     const document = SkillDocumentSchema.parse(
       redactValue(source.document, this.skills.deps.redactor),
     );
@@ -263,6 +277,8 @@ export class SkillImports {
           totalBytes: pack.totalBytes,
           skipped: pack.skipped,
           summary: pack.summary,
+          ...(isInstallationTemplate(pack.skillText) ? { installationTemplate: true } : {}),
+          ...(cliPrograms?.length ? { cliPrograms } : {}),
           compatibility: skillCompatibility({
             frontmatter: compatibilityFrontmatter(source.sourceFields),
             body: source.document.body,
@@ -378,6 +394,8 @@ export class SkillImports {
     const entry = this.previews.get(previewId);
     if (!entry) return Promise.reject(invalid("skill_preview_expired"));
     if (entry.running) return entry.running;
+    if (isInstallationTemplate(entry.source.pack.skillText))
+      return Promise.reject(invalid("skill_installation_template"));
     const variables = entry.source.pack.summary.bindableEnvironmentVariables ?? [];
     if (bindings?.length)
       this.skills.validateSecretBindings(entry.preview.botId, bindings, variables);

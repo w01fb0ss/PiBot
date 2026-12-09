@@ -66,11 +66,8 @@ export interface AgentDescriptor {
   /** The terminal command the user runs to sign in; Pi Bot never runs or proxies it. */
   loginCommand: string;
   allowances: Partial<Record<"darwin" | "linux" | "win32", AgentAllowances>>;
-  /**
-   * macOS / Linux: the agent runs commands without asking each time (Codex without its own
-   * sandbox has no setting that asks per command; maintainers 2026-11-14 option A). Pi Bot says so.
-   */
-  noPerCommandAsk?: boolean;
+  /** macOS / Linux: Pi Bot explains which commands reach its approval gate. */
+  codexCommandApprovals?: boolean;
   /**
    * Protected folders (home-relative) the agent lists at every turn without needing them: their
    * refusal stays in force but is not shown in the chat as if something had gone wrong.
@@ -143,7 +140,7 @@ export const AGENTS: readonly AgentDescriptor[] = [
       },
     },
     installUrl: "https://developers.openai.com/codex/cli",
-    noPerCommandAsk: true,
+    codexCommandApprovals: true,
     loginCommand: "codex login",
     allowances: {
       ...posix({

@@ -1,9 +1,15 @@
 import {
   AbsolutePathSchema,
   ActivityCountQuerySchema,
+  ApprovalCategorySchema,
   ConnectionCheckIdSchema,
   IdSchema,
+  IsolationSchema,
+  LocalizedTextSchema,
   PageSchema,
+  RoutineHardLimitCodeSchema,
+  RoutineNonRememberableReasonSchema,
+  RoutinePreauthInputSchema,
 } from "@pibot/protocol-base";
 import { z } from "zod";
 import {
@@ -17,6 +23,7 @@ import {
   RoutinePreauthSchema,
   RoutineProposalSchema,
   RoutineRunSchema,
+  RoutineRunStatusSchema,
   RoutineRunViewSchema,
   RoutineSchema,
   RoutineSettingsPatchSchema,
@@ -100,6 +107,57 @@ export const RoutineControlSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("routines-pause"), until: CanonicalTimeSchema }),
   z.strictObject({ type: z.literal("routines-resume") }),
 ]);
+export const RoutineHardLimitItemSchema = z.strictObject({
+  code: RoutineHardLimitCodeSchema,
+  zh: z.string().min(1).max(400),
+  en: z.string().min(1).max(400),
+});
+export const RoutineAutoApproveStateSchema = z.strictObject({
+  routineId: IdSchema,
+  enabled: z.boolean(),
+  enabledAt: CanonicalTimeSchema.nullable(),
+  windowsAcknowledged: z.boolean(),
+  platform: z.enum(["darwin", "win32", "linux"]),
+  isolation: IsolationSchema,
+  requiresWindowsWarning: z.boolean(),
+  confirmation: z.strictObject({
+    scope: LocalizedTextSchema,
+    hardLimits: z.array(RoutineHardLimitItemSchema).max(20),
+    windowsWarning: LocalizedTextSchema.nullable(),
+  }),
+});
+export const RoutinePermissionsSummarySchema = z.strictObject({
+  routineId: IdSchema,
+  autoApprove: RoutineAutoApproveStateSchema,
+  preauth: z.array(RoutinePreauthSchema).max(200),
+  nonRememberable: z.array(RoutineHardLimitItemSchema).max(20),
+});
+export const RoutineFirstRunFilteredItemSchema = z.strictObject({
+  category: ApprovalCategorySchema,
+  reason: RoutineNonRememberableReasonSchema,
+  summary: LocalizedTextSchema,
+  reasonText: LocalizedTextSchema,
+});
+export const RoutineFirstRunSummarySchema = z.strictObject({
+  routineId: IdSchema,
+  routineRunId: IdSchema,
+  runStatus: RoutineRunStatusSchema,
+  promotedAt: CanonicalTimeSchema.nullable(),
+  eligible: z
+    .array(
+      z.strictObject({
+        operation: RoutinePreauthInputSchema,
+        summary: LocalizedTextSchema,
+        alreadyAuthorized: z.boolean(),
+      }),
+    )
+    .max(200),
+  nonRememberable: z.array(RoutineFirstRunFilteredItemSchema).max(100),
+});
+export type RoutineHardLimitItem = z.infer<typeof RoutineHardLimitItemSchema>;
+export type RoutineAutoApproveState = z.infer<typeof RoutineAutoApproveStateSchema>;
+export type RoutinePermissionsSummary = z.infer<typeof RoutinePermissionsSummarySchema>;
+export type RoutineFirstRunSummary = z.infer<typeof RoutineFirstRunSummarySchema>;
 export const RoutineMethods = {
   "routines.validateCron": {
     params: z.strictObject({ expr: z.string().max(200), timezone: z.string().min(1).max(200) }),
@@ -241,7 +299,61 @@ export const RoutineMethods = {
     params: page.extend({ routineId: IdSchema.optional(), botId: IdSchema.optional() }),
     result: z.array(RoutinePreauthSchema).max(200),
   },
+  "routines.preauth.add": {
+    params: z.strictObject({
+      routineId: IdSchema,
+      operation: RoutinePreauthInputSchema,
+    }),
+    result: z.array(RoutinePreauthSchema).max(50),
+  },
   "routines.preauth.revoke": { params: id, result: ok },
+  "routines.permissions.get": {
+    params: id,
+    result: RoutinePermissionsSummarySchema,
+  },
+  "routines.autoApprove.get": {
+    params: id,
+    result: RoutineAutoApproveStateSchema,
+  },
+  "routines.autoApprove.set": {
+    params: z.strictObject({
+      id: IdSchema,
+      enabled: z.boolean(),
+      confirmed: z.boolean().optional(),
+      windowsWarningAcknowledged: z.boolean().optional(),
+    }),
+    result: RoutineAutoApproveStateSchema,
+  },
+  "routines.rerunBlockedStep": {
+    params: z.strictObject({
+      routineRunId: IdSchema,
+      stepId: IdSchema,
+      preauthorize: z.boolean().optional(),
+    }),
+    result: z.strictObject({
+      runId: IdSchema,
+      preauthorized: z.boolean(),
+    }),
+  },
+  "routines.firstRun.summary": {
+    params: z.union([
+      z.strictObject({ routineRunId: IdSchema }),
+      z.strictObject({ routineId: IdSchema }),
+    ]),
+    result: RoutineFirstRunSummarySchema.nullable(),
+  },
+  "routines.firstRun.promote": {
+    params: z.strictObject({
+      routineRunId: IdSchema,
+      operations: z.array(RoutinePreauthInputSchema).max(200).optional(),
+      dismiss: z.boolean().optional(),
+    }),
+    result: z.strictObject({
+      routine: RoutineSchema,
+      promoted: z.array(RoutinePreauthSchema).max(200),
+      filteredOut: z.array(RoutineFirstRunFilteredItemSchema).max(100),
+    }),
+  },
   "routines.pauseAll": { params: z.strictObject({ until: CanonicalTimeSchema }), result: ok },
   "routines.resumeAll": { params: noParams, result: ok },
   "routines.resumeAway": {

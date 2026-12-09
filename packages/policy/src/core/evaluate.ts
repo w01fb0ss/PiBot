@@ -2,7 +2,8 @@ import { evaluateComputer } from "../targets/computer.ts";
 import { agentDelegationPolicy } from "./agent-delegation.ts";
 import { ownBackgroundDecision } from "./background-decision.ts";
 import { commandNetwork } from "./command-consent.ts";
-import { createPolicyTrace } from "./explain.ts";
+import { createPolicyTrace, explainPolicyResult } from "./explain.ts";
+import { externalOwnerOnly, externalRequestDecision } from "./external-request.ts";
 import { finish } from "./finish.ts";
 import { intrinsicDecision } from "./intrinsic-decisions.ts";
 import { effectiveLevel } from "./levels.ts";
@@ -25,8 +26,31 @@ export function createEvaluator(
 ) {
   const decide = judge(options, analyze);
   // YOLO is one more input of the single gate, applied to the final decision.
-  return async (raw: EvaluationInput): Promise<PolicyResult> =>
-    applyYolo(await decide(raw), raw.yolo === true);
+  return async (raw: EvaluationInput): Promise<PolicyResult> => {
+    if (!raw.externalRequest) return applyYolo(await decide(raw), raw.yolo === true);
+    raw.signal.throwIfAborted();
+    if (externalOwnerOnly(raw.request))
+      return explainPolicyResult(
+        {
+          decision: "deny",
+          reason: "external_request_owner_only",
+          risk: "normal",
+          facts: [],
+          canRemember: false,
+        },
+        "boundary",
+        "external_request_owner_only",
+      );
+    const result = await decide({
+      ...raw,
+      yolo: false,
+      grants: [],
+      conversationWebDomains: [],
+      taskWebReadAllowed: false,
+      rememberedWritePaths: undefined,
+    });
+    return externalRequestDecision(result, raw.request);
+  };
 }
 function judge(
   options: PolicyOptions,

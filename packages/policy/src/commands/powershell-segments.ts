@@ -54,3 +54,32 @@ export function powershellSegments(command: string) {
     tooLong: command.length > 32_768,
   };
 }
+
+const keywords = new Set(
+  "if elseif else foreach for while do until switch try catch finally function filter param begin process end return break continue throw trap exit".split(
+    " ",
+  ),
+);
+/**
+ * Names in command position (`Get-Process`, `git`, `C:\tools\rg.exe` → `rg.exe`), for the
+ * activity log's title only: never a policy fact. Variables, expressions, quoted or computed heads
+ * name nothing and are skipped, so `$n * 2` yields no name rather than a guess.
+ */
+export function powershellCommandNames(command: string, limit = 3) {
+  const { pieces, tooLong } = powershellSegments(command);
+  if (tooLong) return [];
+  const names: string[] = [];
+  for (const piece of pieces) {
+    const head = piece.tokens[0];
+    if (!head || !/^(?:[A-Za-z]:)?[\w\\/.-]+$/u.test(head) || /^[\d.-]/u.test(head)) continue;
+    const name = head.split(/[\\/]/u).at(-1) ?? "";
+    if (
+      /^[A-Za-z][\w.-]*$/u.test(name) &&
+      !keywords.has(name.toLowerCase()) &&
+      !names.includes(name)
+    )
+      names.push(name);
+    if (names.length >= limit) break;
+  }
+  return names;
+}

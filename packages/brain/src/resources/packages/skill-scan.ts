@@ -44,6 +44,8 @@ export interface ScannedSkillPackage {
   totalBytes: number;
   skipped: number;
   summary: SkillPackageSummary;
+  /** Bounded README text for advisory installation detection; never added to the saved files. */
+  installationDocuments?: string[];
 }
 export interface SkillCopyProgress {
   files: number;
@@ -172,8 +174,17 @@ export async function scanSkillPackage(
         ? await zipEntries(path, signal, activity)
         : { files: [await sourceFile(path, "SKILL.md")], skipped: 0 };
   const depth = (file: SkillSourceFile) => file.path.split("/").length;
+  const ignoredSkillRoot =
+    /^(?:node_modules|\.git|tests?|fixtures?|examples?|__tests__|__pycache__|\.venv|venv|vendor|dist|build)$/i;
   const candidates = entries.files
-    .filter((file) => basename(file.path).toLowerCase() === "skill.md")
+    .filter(
+      (file) =>
+        basename(file.path).toLowerCase() === "skill.md" &&
+        !file.path
+          .split("/")
+          .slice(0, -1)
+          .some((folder) => ignoredSkillRoot.test(folder)),
+    )
     .sort((a, b) => depth(a) - depth(b));
   const skill = candidates[0];
   if (!skill || (candidates[1] && depth(candidates[1]) === depth(skill)))
@@ -183,6 +194,28 @@ export async function scanSkillPackage(
   );
   if (skillText === undefined) throw new PackageError("no_skill");
   const prefix = skill.path.slice(0, -8);
+  const installationDocuments: string[] = [];
+  // A repository may keep the installation directions at its root, not beside a nested SKILL.md.
+  // Read only already-scanned ancestor README files, within the selected package and a fixed cap.
+  if (from !== "file" && /`/.test(skillText)) {
+    for (const entry of entries.files) {
+      if (installationDocuments.length >= 4) break;
+      if (
+        !/^readme(?:[._-][A-Za-z0-9_-]+)?\.md$/i.test(basename(entry.path)) ||
+        entry.bytes > 256 * 1024
+      )
+        continue;
+      const directory = entry.path.slice(0, -basename(entry.path).length);
+      if (!prefix.startsWith(directory)) continue;
+      try {
+        const text = textOf(await readScannedFile(entry, signal, 256 * 1024, activity));
+        if (text) installationDocuments.push(text);
+      } catch {
+        signal.throwIfAborted();
+        // This README is only advisory; a changed file that will not be copied must not block import.
+      }
+    }
+  }
   const files: ScannedSkillFile[] = [];
   const folders = new Map<string, { name: string; bytes: number; fileCount: number }>();
   const summary: SkillPackageSummary = {
@@ -260,6 +293,7 @@ export async function scanSkillPackage(
     totalBytes: summary.totalBytes,
     skipped,
     summary,
+    ...(installationDocuments.length ? { installationDocuments } : {}),
   };
 }
 

@@ -71,7 +71,9 @@ export async function append(
               : code === RpcErrorCodes.scannedPdfUnsupported
                 ? "scanned_pdf_unsupported"
                 : code === RpcErrorCodes.attachmentConversion
-                  ? "attachment_conversion"
+                  ? message === "attachment_context_full"
+                    ? "attachment_context_full"
+                    : "attachment_conversion"
                   : code === RpcErrorCodes.invalidParams
                     ? "append_unavailable"
                     : undefined;

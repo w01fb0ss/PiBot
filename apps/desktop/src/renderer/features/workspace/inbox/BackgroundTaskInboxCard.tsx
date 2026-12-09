@@ -4,6 +4,7 @@ import { useNavigation, useRpc, useSettings } from "@pibot/renderer-kit";
 import { useRoutineNavigation } from "@pibot/routines/ui";
 import { Button } from "@pibot/ui";
 import { useState } from "react";
+import { useOpenMemory } from "../memory/use-open-memory.ts";
 import styles from "./inbox.module.css";
 
 export type BackgroundTaskInboxItem = Extract<InboxItem, { kind: "background_task" }>;
@@ -18,6 +19,7 @@ export function BackgroundTaskInboxCard({ item }: { item: BackgroundTaskInboxIte
   const [busy, setBusy] = useState(false);
   const { openAudit, openSettings } = useNavigation();
   const { openRoutines } = useRoutineNavigation();
+  const openMemory = useOpenMemory();
   const { task, subject, subjectName, reasonCode, streak, firstFailedAt } = item.health;
   const title = t("workspace.backgroundTask");
   const model = task === "memory_extraction" || task === "memory_organization";
@@ -74,6 +76,10 @@ export function BackgroundTaskInboxCard({ item }: { item: BackgroundTaskInboxIte
         {checkModels ? (
           <Button onClick={() => openSettings("models")}>
             {t("workspace.backgroundTaskModels")}
+          </Button>
+        ) : memoryReason === "memory_full" || memoryReason === "not_saved" ? (
+          <Button onClick={() => openMemory({ scope: "bot", ownerId: subject })}>
+            {t("memorySettings.maintenance.openMemory")}
           </Button>
         ) : task === "routine_run" ? (
           <Button onClick={() => openRoutines(subjectName ? subject : undefined)}>

@@ -105,6 +105,36 @@ export class GroupTasksRepo {
       .run(taskId);
     return this.get(taskId);
   }
+  /** Same-topic, same-cycle member work remains owned by the member, including its choice card. */
+  hasActiveDelegation(
+    groupId: string,
+    conversationId: string,
+    cycleId: string,
+    coordinatorId: string,
+  ) {
+    return !!this.db
+      .prepare(`SELECT 1 FROM group_tasks t
+      JOIN group_task_origins o ON o.task_id=t.id
+      JOIN conversations c ON c.id=t.thread_conversation_id
+      JOIN runs r ON r.id=(SELECT latest.id FROM runs latest
+        WHERE latest.task_id=t.id AND latest.group_id=t.group_id
+          AND latest.cycle_id=o.cycle_id AND latest.bot_id=t.assignee_bot_id
+        ORDER BY (latest.status='running') DESC,(latest.status='queued') DESC,
+          latest.created_at DESC,latest.rowid DESC LIMIT 1)
+      LEFT JOIN messages m ON m.id=r.message_id
+      WHERE t.group_id=? AND c.thread_of=? AND o.cycle_id=?
+        AND t.created_by_bot_id=? AND t.assignee_bot_id<>t.created_by_bot_id
+        AND t.status='open' AND (r.status IN ('queued','running')
+          OR (r.status='done' AND json_extract(m.usage,'$.executionPause.reason')='needs_user'
+            AND json_type(m.usage,'$.executionPause.question')='object'
+            AND json_type(m.usage,'$.executionPause.answer') IS NULL
+            AND json_type(m.usage,'$.executionPause.sourceMessageId') IS NULL
+            AND NOT EXISTS (SELECT 1 FROM messages newer
+              WHERE newer.conversation_id=m.conversation_id AND newer.role='user'
+                AND newer.rowid>m.rowid)))
+      LIMIT 1`)
+      .get(groupId, conversationId, cycleId, coordinatorId);
+  }
   hasPendingChildren(taskId: string) {
     return new GroupTaskSourcesRepo(this.db).hasPendingChildren(taskId);
   }
@@ -115,7 +145,10 @@ export class GroupTasksRepo {
     groupId: string,
     page: Page = {},
     status?: GroupTask["status"],
-    filter: Pick<KernelMethodParams["groups.tasks"], "origin" | "section"> = {},
+    filter: Pick<
+      KernelMethodParams["groups.tasks"],
+      "origin" | "section" | "includeQueueStop"
+    > = {},
   ): GroupTask[] {
     if (filter.origin || filter.section) {
       const { before, limit = 50 } = PageSchema.parse(page);
@@ -147,7 +180,7 @@ export class GroupTasksRepo {
           before ?? "",
           limit,
         )
-        .map((row) => new GroupTaskSourcesRepo(this.db).decorate(row));
+        .map((row) => new GroupTaskSourcesRepo(this.db).decorate(row, filter.includeQueueStop));
     }
     // A quiet task is bookkeeping for a plain chat reply, so the task panel never lists one.
     const filters: [string, string | null][] = [
@@ -161,7 +194,7 @@ export class GroupTasksRepo {
     if (status !== undefined) filters.push(["status", GroupTaskSchema.shape.status.parse(status)]);
     return readPage(this.db, "group_tasks", taskColumns, "created_at", page, filters, [
       ["group_id", groupId],
-    ]).map((r) => new GroupTaskSourcesRepo(this.db).decorate(r));
+    ]).map((r) => new GroupTaskSourcesRepo(this.db).decorate(r, filter.includeQueueStop));
   }
   /** Whole-group lifecycle operations must include tasks in inactive and archived topics. */
   listForGroup(groupId: string, page: Page = {}, status?: GroupTask["status"]): GroupTask[] {

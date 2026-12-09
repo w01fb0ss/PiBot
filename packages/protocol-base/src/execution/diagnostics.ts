@@ -64,6 +64,18 @@ export const DiagnosticRemoteLinkSchema = z.strictObject({
     })
     .optional(),
 });
+/**
+ * Why recent cards asked, as counts per policy reason code: tells "too many approvals" reports
+ * apart without any command text, path or name.
+ */
+export const DiagnosticApprovalReasonSchema = z.strictObject({
+  category: DiagnosticCodeSchema,
+  reason: DiagnosticCodeSchema,
+  risk: z.enum(["normal", "danger"]),
+  /** Asked although auto-approve was on in that conversation. */
+  yolo: z.boolean(),
+  count,
+});
 export const DiagnosticsSnapshotSchema = z.strictObject({
   schemaVersion: z.literal(1),
   capturedAt: z.iso.datetime(),
@@ -97,6 +109,9 @@ export const DiagnosticsSnapshotSchema = z.strictObject({
   runs: z.array(DiagnosticRunSchema).max(50),
   tools: z.array(DiagnosticToolSchema).max(200),
   remoteLinks: z.array(DiagnosticRemoteLinkSchema).max(64).optional(),
+  approvalReasons: z.array(DiagnosticApprovalReasonSchema).max(100).optional(),
+  /** How many of the latest approval cards the reason counts were taken from. */
+  approvalsCounted: count.optional(),
 });
 export type DiagnosticsSnapshot = z.infer<typeof DiagnosticsSnapshotSchema>;
 export type DiagnosticRun = z.infer<typeof DiagnosticRunSchema>;

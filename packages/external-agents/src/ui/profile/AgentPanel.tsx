@@ -98,10 +98,10 @@ export function AgentPanel({ botId, conversationId }: { botId: string; conversat
           {t("externalAgents.windows.band")}
         </p>
       )}
-      {defaults.notices.includes("no_per_command_ask") && (
+      {defaults.notices.includes("codex_command_approvals") && (
         <p className={styles.band} data-tone="warn">
           <Icon name="warning" size={16} />
-          {t("externalAgents.noPerCommandAsk", { name: bot.name })}
+          {t("externalAgents.codexCommandApprovals", { name: bot.name })}
         </p>
       )}
       <SettingsSection title={t("externalAgents.panel.botDefaults")}>

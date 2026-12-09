@@ -1,4 +1,5 @@
 import { activeToolLabel, toolTarget } from "@pibot/client-core";
+import type { GuardRenderState, GuardWindow } from "@pibot/computer-use/host";
 import { createTranslator, type Language } from "@pibot/i18n";
 import type { Logger } from "@pibot/observability";
 import {
@@ -6,6 +7,7 @@ import {
   LIVE_ISLAND_KINDS,
   type LiveActivity,
   type LiveActivityItem,
+  MIN_COMPUTER_USE_ISLAND_OPACITY,
   type Settings,
   type UiNavigation,
 } from "@pibot/protocol";
@@ -44,9 +46,11 @@ function statusText(item: LiveActivityItem, language: Language, t: Translate) {
 
 /**
  * Decides when the live island shows and what it says. Inputs arrive from the brain (busy Bots,
- * settings), the GUI (whether the Pi Bot window is in front) and the computer-use guard (its bar
- * takes the top of the screen while it shows). The brain owner can keep a window of its own
- * while the GUI is closed. Wayland cannot place the window and has no presenter.
+ * settings), the GUI (whether the Pi Bot window is in front) and the computer-use guard (which
+ * takes top priority in the island with a 60% opacity floor and remains visible even if the user
+ * turned the live island off). The brain owner can keep a window of its own while the GUI is
+ * closed. Wayland cannot pin windows at the top, so normal live-island activity stays off there
+ * while active computer-use still degrades to an unpinned safety control bar.
  */
 export function createLiveIsland(options: {
   dataDir?: string;
@@ -65,27 +69,114 @@ export function createLiveIsland(options: {
   let settings: Settings | undefined;
   let language: Language = "zh";
   let foreground = false;
-  let guardVisible = false;
+  let guardState: GuardRenderState | undefined;
+  let guardTitle: string | undefined;
+  let guardAction: ((raw: unknown) => void) | undefined;
+  let waylandGuardLogged = false;
   let disposed = false;
   let shown: LiveActivityItem[] = [];
   let reported: string | undefined;
   const target = (key: string) => shown.find((entry) => entry.key === key)?.target;
 
+  const ensureWindow = () => {
+    window ??= createIslandWindow({
+      dataDir: options.dataDir,
+      outputDir: options.outputDir,
+      logger: options.logger,
+      open: (key) => {
+        const navigation = target(key);
+        if (navigation) return options.open(navigation);
+      },
+      onGuardAction: (action) => guardAction?.(action),
+    });
+    return window;
+  };
+
+  const toIslandItems = (list: LiveActivityItem[], t: Translate) =>
+    list.map((item) => ({
+      key: item.key,
+      name: item.botName,
+      text: statusText(item, language, t),
+      ...(item.runnerName ? { runner: t("liveIsland.onRunner", { name: item.runnerName }) } : {}),
+      open: t("liveIsland.open", { bot: item.botName }),
+      avatar: item.avatar,
+      startedAt: Math.max(0, Date.parse(item.startedAt) || 0),
+      ...(item.kind === "waiting" ? { waiting: true } : {}),
+    }));
+
+  const labels = (t: Translate): IslandPresentation["view"]["labels"] => ({
+    previous: t("liveIsland.previous"),
+    next: t("liveIsland.next"),
+    // Templates: the window fills in the count, summary and running time itself.
+    working: t("liveIsland.working"),
+    othersWorking: t("liveIsland.othersWorking"),
+    cycle: t("liveIsland.cycle"),
+    seconds: t("liveIsland.seconds"),
+    minutes: t("liveIsland.minutes"),
+    hours: t("liveIsland.hours"),
+  });
+
   const render = () => {
-    if (disposed || support !== "supported") return;
+    if (disposed || support === "no_display") return;
     const kinds = new Set(settings?.liveIslandKinds ?? LIVE_ISLAND_KINDS);
     shown = items.filter((item) => kinds.has(item.kind));
+    const activeGuard = guardState && guardState.rows.length > 0 ? guardState : undefined;
+
+    if (activeGuard) {
+      if (support === "wayland" && !waylandGuardLogged) {
+        waylandGuardLogged = true;
+        options.logger.info(
+          JSON.stringify({ module: "live-island", event: "wayland_guard_unpinned" }),
+        );
+      }
+      const t = createTranslator(language);
+      const guardBots = new Set(activeGuard.rows.map((row) => row.botId));
+      const islandEnabled = settings?.liveIsland !== false;
+      const otherItems =
+        islandEnabled && support === "supported"
+          ? shown.filter((item) => !guardBots.has(item.botId))
+          : [];
+      const configuredOpacity = settings?.liveIslandOpacity ?? DEFAULT_LIVE_ISLAND_OPACITY;
+      const opacity = islandEnabled
+        ? Math.max(MIN_COMPUTER_USE_ISLAND_OPACITY, configuredOpacity)
+        : DEFAULT_LIVE_ISLAND_OPACITY;
+      const presentation: IslandPresentation = {
+        title: guardTitle ?? t("liveIsland.windowTitle"),
+        view: {
+          mode: settings?.liveIslandContent ?? "full",
+          opacity,
+          labels: labels(t),
+          items: toIslandItems(otherItems, t),
+          guard: activeGuard,
+        },
+      };
+      if (reported !== "computer_guard" && options.platform === "win32")
+        options.logger.info(
+          JSON.stringify({
+            module: "live-island",
+            event: "present",
+            platform: options.platform,
+            reason: "computer_guard",
+          }),
+        );
+      reported = "computer_guard";
+      ensureWindow().show(presentation, "guard");
+      return;
+    }
+
+    if (support !== "supported") {
+      window?.hide();
+      return;
+    }
     const hidden = !settings
       ? "settings_pending"
       : settings.liveIsland === false
         ? "disabled"
         : !shown.length
           ? "activity_filtered"
-          : guardVisible
-            ? "computer_guard_visible"
-            : foreground
-              ? "gui_focused"
-              : undefined;
+          : foreground
+            ? "gui_focused"
+            : undefined;
     const reason = items.length ? (hidden ?? "owner_presenter") : undefined;
     if (reason && reason !== reported && options.platform === "win32")
       options.logger.info(
@@ -102,40 +193,16 @@ export function createLiveIsland(options: {
       return;
     }
     const t = createTranslator(language);
-    const view: IslandPresentation["view"] = {
-      mode: settings?.liveIslandContent ?? "full",
-      opacity: settings?.liveIslandOpacity ?? DEFAULT_LIVE_ISLAND_OPACITY,
-      labels: {
-        previous: t("liveIsland.previous"),
-        next: t("liveIsland.next"),
-        // Templates: the window fills in the count and the running time itself.
-        working: t("liveIsland.working"),
-        seconds: t("liveIsland.seconds"),
-        minutes: t("liveIsland.minutes"),
-        hours: t("liveIsland.hours"),
+    const presentation: IslandPresentation = {
+      title: t("liveIsland.windowTitle"),
+      view: {
+        mode: settings?.liveIslandContent ?? "full",
+        opacity: settings?.liveIslandOpacity ?? DEFAULT_LIVE_ISLAND_OPACITY,
+        labels: labels(t),
+        items: toIslandItems(shown, t),
       },
-      items: shown.map((item) => ({
-        key: item.key,
-        name: item.botName,
-        text: statusText(item, language, t),
-        ...(item.runnerName ? { runner: t("liveIsland.onRunner", { name: item.runnerName }) } : {}),
-        open: t("liveIsland.open", { bot: item.botName }),
-        avatar: item.avatar,
-        startedAt: Math.max(0, Date.parse(item.startedAt) || 0),
-        ...(item.kind === "waiting" ? { waiting: true } : {}),
-      })),
     };
-    const presentation = { title: t("liveIsland.windowTitle"), view };
-    window ??= createIslandWindow({
-      dataDir: options.dataDir,
-      outputDir: options.outputDir,
-      logger: options.logger,
-      open: (key) => {
-        const navigation = target(key);
-        if (navigation) return options.open(navigation);
-      },
-    });
-    window.show(presentation);
+    ensureWindow().show(presentation, "normal");
   };
 
   return {
@@ -154,10 +221,32 @@ export function createLiveIsland(options: {
       foreground = value;
       render();
     },
-    guardVisible(value: boolean) {
-      if (guardVisible === value) return;
-      guardVisible = value;
-      render();
+    createGuardWindow(input: {
+      outputDir: string;
+      title: string;
+      onAction(raw: unknown): void;
+    }): GuardWindow {
+      guardTitle = input.title;
+      guardAction = input.onAction;
+      return {
+        show(state: GuardRenderState) {
+          guardState = state;
+          render();
+        },
+        hide() {
+          if (!guardState) return;
+          guardState = undefined;
+          render();
+        },
+        destroy() {
+          guardState = undefined;
+          guardAction = undefined;
+          render();
+        },
+      };
+    },
+    withHiddenForScreenshot<T>(fn: () => Promise<T>): Promise<T> {
+      return window ? window.withHiddenForScreenshot(fn) : fn();
     },
     resetPosition() {
       if (disposed) return;
@@ -166,6 +255,8 @@ export function createLiveIsland(options: {
     },
     dispose() {
       disposed = true;
+      guardState = undefined;
+      guardAction = undefined;
       window?.destroy();
       window = undefined;
     },

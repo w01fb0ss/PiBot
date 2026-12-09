@@ -1,0 +1,106 @@
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.line {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text2);
+  overflow-wrap: anywhere;
+}
+.line strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.ok {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ok);
+}
+.error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--danger);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mini {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--b2);
+  border-radius: 12px;
+  background: var(--card);
+}
+.card h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+.command {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.command code {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--tert);
+  color: var(--text);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.advanced summary {
+  font-size: 12px;
+  color: var(--accent);
+  cursor: pointer;
+}
+.advanced dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.advanced dt {
+  color: var(--text2);
+}
+.advanced dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.notice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--b2);
+  border-radius: 12px;
+  background: var(--warnBg);
+  color: var(--text);
+  font-size: 12.5px;
+}
+.notice p {
+  margin: 0;
+}

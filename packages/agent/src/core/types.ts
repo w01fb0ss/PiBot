@@ -258,8 +258,11 @@ export interface PromptContext {
   /**
    * SEC: memory, workplace and project notes are run context, not instructions; they reach the
    * model in a reference message (`context-reference.ts`), never in the system prompt.
+   * `memory` carries rarely changing resident notes; `memoryRecall`
+   * carries per-turn recalled notes separately so the front context block stays prefix-cached.
    */
   memory: string;
+  memoryRecall?: string;
   availableSecrets?: string;
   /** Brain-confirmed primary folder and tool cwd; does not change the SDK's isolated home. */
   workplace?: string;
@@ -322,6 +325,15 @@ export interface PersonaRequest {
   model: { provider: string; id: string };
   signal: AbortSignal;
 }
+/** Bounded group metadata (already redacted by brain) for generating three starter suggestions. */
+export interface GroupStartersRequest {
+  /** Group name, announcement, and members' roles/quick prompts; untrusted data in the prompt. */
+  context: string;
+  language: "zh" | "en";
+  model: { provider: string; id: string };
+  signal: AbortSignal;
+}
+
 /** The changes sidebar asks the conversation's model to draft a commit message. */
 export interface CommitDraftRequest {
   /** Already redacted and bounded by brain; treated as untrusted data in the prompt. */
@@ -636,6 +648,7 @@ export interface AgentRuntime {
   }): Promise<ImageModelInfo[]>;
   generateImage?(request: ImageGenerationRequest): Promise<ImageGenerationResult>;
   generatePersona(request: PersonaRequest): Promise<{ name: string; systemPrompt: string }>;
+  generateGroupStarters?(request: GroupStartersRequest): Promise<string[]>;
   draftCommitMessage?(request: CommitDraftRequest): Promise<string>;
   transformMessage?(
     request: {
@@ -696,6 +709,8 @@ export interface AgentRuntime {
    * phone runtime has (`@pibot/agent/portable`).
    */
   portableModel?(providerId: string, modelId: string): Promise<PortableModelDescriptor | undefined>;
+  /** Same eligibility as portableModel, indexed by model id for one provider catalog read. */
+  portableModels?(providerId: string): Promise<ReadonlyMap<string, PortableModelDescriptor>>;
   /**
    * Writes a new session file holding an already finished conversation (a phone's offline
    * chat), so later runs in that topic see it as ordinary history. Never overwrites a file;
@@ -765,6 +780,7 @@ export type AuxiliaryPurpose =
   | "handoff"
   | "translation"
   | "persona"
+  | "group_starters"
   | "commit"
   | "skill"
   | "memory"
@@ -781,6 +797,10 @@ export type ImageUrlFetch = (input: {
   signal: AbortSignal;
 }) => Promise<{ data: Uint8Array }>;
 
+export type PiSdkLoadEvent =
+  | { phase: "start" }
+  | { phase: "done"; durationMs: number; stages: number; yields: number };
+
 export interface AgentRuntimeDeps {
   network?: AgentNetwork;
   /** Without it, an image service's link results fail with `image_url_unavailable`. */
@@ -796,6 +816,8 @@ export interface AgentRuntimeDeps {
   auxiliaryModelFallback?(purpose: AuxiliaryPurpose, code: AgentErrorCode): void;
   /** A failed background compile-cache warm-up, as a fixed reason code. */
   sdkWarmupFailed?(code: string): void;
+  /** The SDK's first main-thread load: a mark before it, timings after (no paths or content). */
+  sdkLoad?(event: PiSdkLoadEvent): void;
   /** Persist a provider-advertised limit; never overrides a user-specified model field. */
   onCustomModelLimit?(
     providerId: string,

@@ -22,9 +22,9 @@ export async function main(root: string, argv: string[], report: (line: string) 
   process.on("SIGTERM", stop);
   let failed = 0;
   const maintenance: Record<string, Maintenance> = {};
-  const cache = { input: 0, read: 0, write: 0, rows: 0 };
+  const cache = { input: 0, read: 0, write: 0, rows: 0, recorded: 0 };
   const collect = (r: Runtime) => {
-    for (const table of ["memory_extractions", "memory_organizations"]) {
+    for (const table of ["memory_extractions", "memory_organizations", "memory_dream_runs"]) {
       const row = r.db
         .prepare(
           `SELECT count(*) AS rows, coalesce(sum(tokens),0) AS tokens, coalesce(sum(cost_usd),0) AS cost FROM ${table} WHERE status='done'`,
@@ -46,6 +46,8 @@ export async function main(root: string, argv: string[], report: (line: string) 
       };
       if (typeof usage.input === "number") {
         cache.rows++;
+        if (typeof usage.cacheRead === "number" && typeof usage.cacheWrite === "number")
+          cache.recorded++;
         cache.input += usage.input;
         cache.read += usage.cacheRead ?? 0;
         cache.write += usage.cacheWrite ?? 0;
@@ -121,11 +123,16 @@ export async function main(root: string, argv: string[], report: (line: string) 
     try {
       requireThat(
         (maintenance.memory_extractions?.rows ?? 0) >= 2 &&
-          (maintenance.memory_organizations?.rows ?? 0) >= 1,
+          (maintenance.memory_dream_runs?.rows ?? 0) >= 1,
         "maintenance_usage_missing",
       );
       requireThat(
-        Object.values(maintenance).every((m) => m.tokens > 0 && m.costUsd > 0) && cache.rows > 0,
+        [maintenance.memory_extractions, maintenance.memory_dream_runs].every(
+          (m) => m && m.tokens > 0 && m.costUsd > 0,
+        ) &&
+          cache.rows > 0 &&
+          cache.recorded > 0 &&
+          cache.input > 0,
         "usage_tokens_cost_or_cache_missing",
       );
       report(

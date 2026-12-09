@@ -7,7 +7,10 @@ type Message = ContextEvent["messages"][number];
 // signatures, usage receipts or JSONL metadata. Provider usage remains a separate lower bound.
 export function textTokens(text: string) {
   let nonAscii = 0;
-  for (const point of text) if ((point.codePointAt(0) ?? 0) > 127) nonAscii += point.length;
+  // A warmed 200-message fake-LLM run spent ~320 ms in this scan and its caller
+  // over eight requests. Count UTF-16 units directly: both halves of a surrogate pair
+  // are non-ASCII, just as the old code-point loop counted their combined length.
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 127) nonAscii++;
   return Math.ceil((text.length - nonAscii) / 4 + nonAscii);
 }
 export function messageTokens(message: Message) {

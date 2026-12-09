@@ -91,11 +91,10 @@ export async function checkDelivery(
     }
     if (acceptance.check === "verdict") {
       const verdict = reportVerdict(file.text);
-      items.push(
-        verdict
-          ? { ...base, status: "pass", reason: null, verdict }
-          : { ...base, status: "fail", reason: "verdict_missing" },
-      );
+      if (!verdict) items.push({ ...base, status: "fail", reason: "verdict_missing" });
+      else if (sources.verifyVerdict?.(acceptance.id, verdict.verdict, file.text) === false)
+        items.push({ ...base, status: "manual", reason: "needs_human" });
+      else items.push({ ...base, status: "pass", reason: null, verdict });
       continue;
     }
     if (acceptance.check === "gbt7714") {

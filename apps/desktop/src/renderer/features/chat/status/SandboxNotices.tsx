@@ -66,6 +66,11 @@ export function SandboxBlockLine({ notices }: { notices: readonly BlockWarning[]
         : undefined;
     const ruleLabel = sandboxRuleText(block.rule, t, { websiteNotAllowed: Boolean(block.website) });
     const targetText = sandboxTargetText(block, t);
+    // A process check names the program as its target; repeating it read "pgrep (pgrep)".
+    const program =
+      block.program && block.program !== block.target && block.program !== targetText
+        ? ` (${block.program})`
+        : "";
     const localService = block.kind === "local_service" || block.kind === "system_service";
     const service =
       block.kind === "system_service"
@@ -83,7 +88,7 @@ export function SandboxBlockLine({ notices }: { notices: readonly BlockWarning[]
                   ? "tool.sandboxLocalListeningBlocked"
                   : "tool.sandboxLocalBlocked",
                 {
-                  program: block.program ? ` (${block.program})` : "",
+                  program,
                   service,
                 },
               )
@@ -91,13 +96,13 @@ export function SandboxBlockLine({ notices }: { notices: readonly BlockWarning[]
               ? t("tool.sandboxBlocked", {
                   kind: t(`tool.sandboxKind.${block.kind}`),
                   target: targetText,
-                  program: block.program ? ` (${block.program})` : "",
+                  program,
                   rule: ruleLabel,
                 })
               : t("tool.sandboxBlockedNoRule", {
                   kind: t(`tool.sandboxKind.${block.kind}`),
                   target: targetText,
-                  program: block.program ? ` (${block.program})` : "",
+                  program,
                 })}
         {block.website && (
           <>
@@ -105,7 +110,13 @@ export function SandboxBlockLine({ notices }: { notices: readonly BlockWarning[]
             · <BlockedWebsite notice={notice} />
           </>
         )}
-        {approval && (
+        {block.rerun && (
+          <>
+            {" · "}
+            {t(`tool.sandboxRerun.${block.rerun}`)}
+          </>
+        )}
+        {!block.rerun && approval && (
           <>
             {" · "}
             <button
@@ -124,7 +135,7 @@ export function SandboxBlockLine({ notices }: { notices: readonly BlockWarning[]
             </button>
           </>
         )}
-        {!block.website && !approval && (
+        {!block.website && !approval && block.rerun !== "done" && (
           <>
             {" · "}
             <button

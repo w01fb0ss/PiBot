@@ -130,9 +130,12 @@ export async function executeFileTool(
     )
       runtime.observeProjectNotes?.(prepared, path, result.text);
     runtime.auditInput({ ...auditFields, toolCallId: prepared.call.id }, { kind: "file", path });
-    const text = json(runtime, result);
+    const content = json(runtime, result);
     const skill = runtime.markSkillUsed(path);
-    if (!skill) return { text };
+    if (!skill) return { text: content };
+    // After the JSON and labelled as Pi Bot's own check, so it never reads as skill text.
+    const note = await runtime.skillReadNote?.(path, signal);
+    const text = note ? `${content}\n\n${note}` : content;
     return {
       text,
       summary: runtime.redact(

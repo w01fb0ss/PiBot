@@ -427,7 +427,10 @@ export class GroupMemberWorktrees {
         this.pending.delete(id);
         continue;
       }
-      if (this.pendingResources(active.member, active.tree)) continue;
+      // A plan step's tree sits under its folder's .pibot/wt; the Bot workspace that contains that
+      // folder does not hold it, the same rule the step merge applies.
+      const planStep = await isPlanStepWorkspace(this.service.deps.local, active.member.taskId);
+      if (this.pendingResources(active.member, active.tree, planStep)) continue;
       this.pending.delete(id);
       this.state(active.member, "awaiting_integration");
       if (record.taskId) this.service.wakes.enqueue(record.taskId);

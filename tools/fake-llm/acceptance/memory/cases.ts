@@ -3,9 +3,10 @@ import {
   GENERAL_TOOLS,
   ToolCallRecordSchema,
 } from "../../../../packages/protocol-base/src/index.ts";
+import { normalizeMemory } from "../../../../packages/storage/src/bots/memory-search.ts";
 import type { Reply } from "../../scenario.ts";
 import { receiptSummary } from "./receipts.ts";
-import { type Runtime, requireThat, until } from "./runtime.ts";
+import { type Runtime, requireThat } from "./runtime.ts";
 
 const say = (text = "收到。"): Reply => ({ text });
 const call = (name: string, args: Record<string, unknown>): Reply => ({
@@ -35,26 +36,26 @@ export async function recall(r: Runtime) {
     r,
     60,
     (n) =>
-      `条目${n} 项目索引${String(n).padStart(3, "0")}。${"背景说明只用于形成目录摘要。".repeat(5)}${n === 45 ? `检索标识四十五的专用校验值是${detail}。` : `本条专用参数编号${n}。`}`,
+      `条目${n} 项目索引${String(n).padStart(3, "0")}。${"这里只记录独立的合成背景。".repeat(5)}${n === 45 ? `检索标识四十五的专用校验值是${detail}。` : `本条专用参数编号${n}。`}`,
   );
   const rows = await r.client.call("memory.list", { botId: r.a, ...owner(r.a), limit: 100 });
   requireThat(rows.length === 60, "seed_count");
   r.setScript([
     call("memory_search", { query: "检索标识四十五", scope: "bot" }),
-    call("memory_read", { id: ids[44]!, scope: "bot" }),
+    call("memory_get", { id: ids[44]!, scope: "bot" }),
     say(detail),
   ]);
   const start = r.requests.length;
   const turn = await r.turn(
     r.a,
-    "请用 memory_search 搜索检索标识四十五，再用 memory_read 读全文，回答其专用校验值。目录摘要里没有它，不要猜。",
+    "请用 memory_search 搜索检索标识四十五，再用 memory_get 读全文，回答其专用校验值。请核对原文。",
   );
   const chats = r.requests.slice(start).filter((request) => request.kind === "chat");
   requireThat(chats.length > 0, "recall_chat_request_missing");
-  const missing = chats.filter((request) => !request.catalog);
+  const catalogs = chats.filter((request) => request.catalog);
   requireThat(
-    missing.length === 0,
-    `catalog_missing_requests_${missing
+    catalogs.length === 0,
+    `unexpected_catalog_requests_${catalogs
       .slice(0, 12)
       .map((request) => `${request.index}_chat_tools_${request.tools}`)
       .join("_")}`,
@@ -64,7 +65,7 @@ export async function recall(r: Runtime) {
       "SELECT t.tool, t.status FROM tool_calls t JOIN messages m ON m.id=t.message_id WHERE m.run_id=? ORDER BY t.rowid LIMIT 64",
     )
     .all(turn.runId);
-  for (const tool of ["memory_search", "memory_read"])
+  for (const tool of ["memory_search", "memory_get"])
     requireThat(
       trace.some((t) => t.tool === tool && t.status === "done"),
       `recall_trace_missing_${tool}_actual_${
@@ -147,11 +148,40 @@ export async function history(r: Runtime) {
 }
 
 export async function organization(r: Runtime, signal: AbortSignal) {
-  const ids = await seed(r, 45, (n) =>
-    n < 4
-      ? `周报偏好版本${n}：${n === 3 ? "最新决定先给结论再列要点" : "过去先写背景，再给结论"}。`
-      : `独立项目${n}：长期跟踪编号${String(n).padStart(4, "0")}的交付事项。`,
-  );
+  const keeper = randomUUID();
+  const duplicate = randomUUID();
+  const explicit = randomUUID();
+  const positive = randomUUID();
+  const negative = randomUUID();
+  const draft = randomUUID();
+  const old = "2025-01-01T00:00:00.000Z";
+  const fixture = [
+    { id: keeper, text: "周报先写结论，再列要点。", source: "explicit" },
+    { id: duplicate, text: "周报先写结论，再列要点", source: "inferred" },
+    { id: explicit, text: "项目决策由负责人书面确认。", source: "explicit", expires: old },
+    { id: positive, text: "回复用中文。", source: "explicit" },
+    { id: negative, text: "不要回复用中文。", source: "inferred" },
+    { id: draft, text: "处理合同审查时需要复核附件的日期。", source: "inferred" },
+  ];
+  // Seed known provenance and timestamps only while the isolated brain is stopped.
+  await r.restart((db) => {
+    const insert = db.prepare(`INSERT INTO scoped_memories
+      (id,scope,owner_id,bot_id,text,category,sources_json,created_at,updated_at,
+       normalized_text,source,confidence,expires_at)
+      VALUES (?,'bot',?,?,?,'work','[]',?,?,?,?,0.9,?)`);
+    for (const note of fixture)
+      insert.run(
+        note.id,
+        r.a,
+        r.a,
+        note.text,
+        old,
+        old,
+        normalizeMemory(note.text),
+        note.source,
+        note.expires ?? null,
+      );
+  });
   r.setScript(
     [],
     [],
@@ -159,66 +189,104 @@ export async function organization(r: Runtime, signal: AbortSignal) {
       say(
         JSON.stringify({
           proposals: [
-            {
-              action: "merge",
-              ids: ids.slice(0, 3),
-              text: "周报采用最新约定：先给结论，再列要点。",
-              category: "work",
-              why: "合并重复和过时约定",
-              how: "起草周报时采用",
-            },
+            { action: "update", ids: [draft], text: "审查合同时复核附件日期。", category: "work" },
           ],
         }),
       ),
     ],
   );
-  // Production's first organization scan is 90 s; do not shorten it or call private drains.
-  const before = await r.client.call("memory.browse", { ...owner(r.a), state: "all" });
-  requireThat(before.items.length === 45, "organization_seed_count");
-  await until(
-    async () =>
-      r.db
-        .prepare(
-          "SELECT status FROM memory_organizations WHERE bot_id=? ORDER BY rowid DESC LIMIT 1",
-        )
-        .get(r.a),
-    (row) => !!row && !["queued", "running"].includes(String(row.status)),
-    signal,
-  );
-  const pending = (
-    await r.client.call("memory.browse", { ...owner(r.a), state: "all" })
-  ).proposals.filter((p) => p.status === "pending");
-  requireThat(pending.length >= 2, "organization_merge_proposals_missing");
+  const browse = () => r.client.call("memory.browse", { ...owner(r.a), state: "all" }, { signal });
+  const before = await browse();
+  requireThat(before.items.length === fixture.length, "organization_seed_count");
+  const run = await r.client.call("memory.dream.run", { ownerInitiated: true }, { signal });
+  requireThat(run.status === "done" && !run.failureReason, "organization_run_failed");
+  requireThat(run.merged === 1 && run.undoable, "organization_not_merged");
+  const processed = await browse();
+  const archived = processed.items.find((item) => item.id === duplicate);
   requireThat(
-    (await r.client.call("memory.browse", { ...owner(r.a), state: "all" })).items.every(
-      (m) => !m.archivedAt,
-    ),
+    !!archived?.archivedAt && archived.supersededById === keeper,
+    "organization_revision_missing",
+  );
+  requireThat(
+    before.items
+      .filter((item) => item.id !== duplicate)
+      .every((old) =>
+        processed.items.some(
+          (item) => item.id === old.id && item.text === old.text && !item.archivedAt,
+        ),
+      ),
     "organization_changed_without_consent",
   );
-  for (const p of pending)
-    await r.client.call("memory.resolve", { proposalId: p.id, accept: true });
-  const merged = await r.client.call("memory.browse", { ...owner(r.a), state: "all" });
-  requireThat(merged.items.filter((m) => !m.archivedAt).length < 45, "organization_not_merged");
-  const visible = new Set(merged.undoable.map((p) => p.id));
-  requireThat(
-    pending.every((p) => visible.has(p.id)),
-    `organization_undo_missing_visible_${pending.filter((p) => visible.has(p.id)).length}_${receiptSummary(
-      r,
-      pending.map((p) => p.id),
-    )}`,
+  const pending = processed.proposals.find(
+    (p) =>
+      p.status === "pending" &&
+      p.comparison?.conflict &&
+      p.memoryId === negative &&
+      p.comparison.id === positive,
   );
-  // Reverse application order: merge's update snapshot may depend on its prior removals.
-  for (const p of [...pending].reverse())
-    await r.client.call("memory.resolve", { proposalId: p.id, accept: false });
-  const restored = await r.client.call("memory.browse", { ...owner(r.a), state: "all" });
+  requireThat(pending, "organization_conflict_proposal_missing");
+  await r.client.call("memory.dream.undo", { id: run.id }, { signal });
+  const restored = await browse();
   requireThat(
     restored.items.length === before.items.length &&
       before.items.every((old) =>
         restored.items.some(
-          (m) => m.id === old.id && m.text === old.text && m.archivedAt === old.archivedAt,
+          (item) =>
+            item.id === old.id &&
+            item.text === old.text &&
+            item.archivedAt === old.archivedAt &&
+            item.supersededById === old.supersededById,
         ),
       ),
     "organization_undo_mismatch",
+  );
+  await r.client.call("memory.resolve", { proposalId: pending.id, accept: true }, { signal });
+  const accepted = await browse();
+  requireThat(
+    accepted.items.some((item) => item.id === negative && !!item.archivedAt),
+    "organization_conflict_not_applied",
+  );
+  requireThat(
+    accepted.undoable.some((p) => p.id === pending.id),
+    `organization_undo_missing_visible_${receiptSummary(r, [pending.id])}`,
+  );
+  await r.client.call("memory.resolve", { proposalId: pending.id, accept: false }, { signal });
+  requireThat(
+    (await browse()).items.some((item) => item.id === negative && !item.archivedAt),
+    "organization_conflict_undo_mismatch",
+  );
+  const removable = (await browse()).items.find((item) => item.id === draft);
+  requireThat(removable, "organization_delete_fixture_missing");
+  const removed = await r.client.call(
+    "memory.manage",
+    {
+      ...owner(r.a),
+      confirmed: true,
+      change: { action: "remove", id: draft, expected: removable },
+    },
+    { signal },
+  );
+  requireThat(
+    removed.undoProposalId &&
+      (await browse()).undoable.some((p) => p.id === removed.undoProposalId),
+    "organization_delete_undo_missing",
+  );
+  requireThat(
+    !(await browse()).items.some((item) => item.id === draft),
+    "organization_delete_still_present",
+  );
+  await r.client.call(
+    "memory.manage",
+    {
+      ...owner(r.a),
+      confirmed: true,
+      change: { action: "undo", proposalId: removed.undoProposalId },
+    },
+    { signal },
+  );
+  requireThat(
+    (await browse()).items.some((item) => item.id === draft && item.text === removable.text),
+    "organization_delete_undo_mismatch",
   );
 }
 

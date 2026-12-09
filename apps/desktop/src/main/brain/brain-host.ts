@@ -4,6 +4,7 @@
  * that do not need the lifecycle are next to this file: `host-services.ts` (browsers, storage,
  * capabilities), `login-item-runtime.ts`, `background-control.ts`, `host-options.ts`.
  */
+
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { rulesGuard, type UserBrowser } from "@pibot/browser/host";
@@ -44,6 +45,7 @@ import { createUserBrowser } from "../browser-extension/user-browser.ts";
 import { registerHostRpc } from "../host/host-rpc.ts";
 import { trashKnowledgeNote } from "../host/knowledge-trash.ts";
 import { trashOnLinux } from "../host/linux-trash.ts";
+import { memoryOllamaApplication } from "../host/ollama-application.ts";
 import { createLinkBridge } from "../link-bridge/index.ts";
 import { desktopRegistrationSkipReason } from "../window/login-item-scope.ts";
 import { createBackgroundControl } from "./background-control.ts";
@@ -375,6 +377,13 @@ export function startBrainHost(options: BrainHostOptions) {
     hostPort = hostChannel.port1;
     host = registerHostRpc(mainPort(hostChannel.port1), {
       storage,
+      memoryOllama: memoryOllamaApplication({
+        platform: process.platform,
+        home: () => app.getPath("home"),
+        localAppData: process.env.LOCALAPPDATA,
+        programFiles: process.env.ProgramFiles,
+        openPath: (path) => shell.openPath(path),
+      }),
       memoryDreamActivity: () => {
         const idleSeconds = powerMonitor.getSystemIdleTime();
         return Number.isFinite(idleSeconds) && idleSeconds >= 0

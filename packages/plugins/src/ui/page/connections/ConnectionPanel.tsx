@@ -114,7 +114,11 @@ export function ConnectionPanel({
       ) : null}
       {summary.skillCount > 0 && (
         <section className={styles.section}>
-          <p className={styles.note}>{t("connections.panel.skillsNote")}</p>
+          <p className={styles.note}>
+            {/* A skills-only package lists each skill in the skills list, where 「给 Bot 用」
+                gives one; 分配 here is the whole package. */}
+            {first ? t("connections.panel.skillsNote") : t("connections.panel.assignAll")}
+          </p>
           <ImportedSkillAssignment installationId={summary.installationId} changed={changed} />
         </section>
       )}

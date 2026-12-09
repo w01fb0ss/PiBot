@@ -7,6 +7,7 @@ import {
   type SidebarEntry,
 } from "@pibot/protocol";
 import { optional, type Peer, type Summary } from "@pibot/renderer-kit";
+import { findBots } from "./bot-directory.ts";
 
 async function metadata<T>(request: Promise<T>): Promise<T | undefined> {
   try {
@@ -145,18 +146,12 @@ export async function hydrateEntries(
         [...groupMap.values()].flatMap((group) => group.members.map((member) => member.botId)),
       ),
     ].filter((id) => !botMap.has(id));
-    index = 0;
-    await Promise.all(
-      Array.from({ length: Math.min(4, members.length) }, async () => {
-        while (index < members.length && !signal.aborted) {
-          const id = members[index++];
-          if (!id) return;
-          const profile = await metadata(peer.call("bots.profile", { botId: id }, { signal }));
-          if (profile && profile.bot.id === id && !profile.bot.archivedAt)
-            botMap.set(id, profile.bot);
-        }
-      }),
-    );
+    if (members.length) {
+      const found = await metadata(
+        findBots(members, (page) => peer.call("bots.list", page, { signal }), signal),
+      );
+      for (const [id, bot] of found ?? []) if (!bot.archivedAt) botMap.set(id, bot);
+    }
     signal.throwIfAborted();
     return { bots: [...botMap.values()], groups: [...groupMap.values()] };
   } finally {

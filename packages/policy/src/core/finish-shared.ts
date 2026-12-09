@@ -27,6 +27,7 @@ import {
   outsideSandboxDecision,
 } from "./outside-sandbox.ts";
 import type { RequestFacts } from "./request-facts.ts";
+import { ROUTINE_DOMAIN_APPROVAL_REASON } from "./routine-auto-approve.ts";
 import type { EvaluationInput, PolicyOptions, PolicyResult } from "./types.ts";
 
 export interface FinishPorts {
@@ -342,6 +343,14 @@ export function finishShared(
     );
     result.facts.push({ kind: "warning", value: OUTSIDE_WRITE_REASON, risk: "danger" });
     trace.step("danger", OUTSIDE_WRITE_REASON, "info");
+    return trace.result(result, "boundary");
+  }
+  if (prepared.routineDomainAsk && scope?.kind === "domain") {
+    result.decision = "ask";
+    result.reason = ROUTINE_DOMAIN_APPROVAL_REASON;
+    result.risk = "normal";
+    result.canRemember = true;
+    result.grantScope = scope;
     return trace.result(result, "boundary");
   }
   const service = serviceDecision(

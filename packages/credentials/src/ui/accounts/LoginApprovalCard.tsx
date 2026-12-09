@@ -79,7 +79,9 @@ export function LoginApprovalCard({
         if (active.current) setError(true);
       });
   }, [remaining, approval.status, refresh]);
+  const isRoutineCard = approval.source === "routine" || approval.source === "trial";
   const routine = approval.source === "routine" && !!approval.canPreauthorize;
+  const preauthorizePrimary = routine && approval.preauthorizeDefault === true;
   const canAlways = !paused && (approval.canRemember || routine) && approval.risk !== "danger";
   const site = credentialSiteLabel(request.site);
   const resolve = async (kind: "deny" | "once" | "always") => {
@@ -178,6 +180,9 @@ export function LoginApprovalCard({
             {t("approval.error")}
           </p>
         )}
+        {isRoutineCard && !routine && approval.nonPreauthorizableReason && (
+          <small>{t(`routines.nonRememberable.${approval.nonPreauthorizableReason}`)}</small>
+        )}
         <div className={approvalStyles.actions}>
           <Button
             variant="secondary"
@@ -189,22 +194,25 @@ export function LoginApprovalCard({
             {t("approval.deny")}
           </Button>
           <Button
-            variant={canAlways ? "secondary" : "primary"}
-            className={canAlways ? undefined : approvalStyles.allow}
+            variant={canAlways && (!routine || preauthorizePrimary) ? "secondary" : "primary"}
+            className={
+              canAlways && (!routine || preauthorizePrimary) ? undefined : approvalStyles.allow
+            }
             loading={busy === "once"}
             disabled={disabled || !chosen}
             onClick={() => void resolve("once")}
           >
-            {t("approval.allowOnce")}
+            {t(isRoutineCard ? "routines.allowOnce" : "approval.allowOnce")}
           </Button>
           {canAlways && (
             <Button
-              className={approvalStyles.allow}
+              variant={routine && !preauthorizePrimary ? "secondary" : "primary"}
+              className={routine && !preauthorizePrimary ? undefined : approvalStyles.allow}
               loading={busy === "always"}
               disabled={disabled || !chosen}
               onClick={() => void resolve("always")}
             >
-              {t("approval.allowAlways")}
+              {t(routine ? "routines.allowFuture" : "approval.allowAlways")}
             </Button>
           )}
           {(error || expired) && (

@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 // The SDK's own tables (pinned 0.0.81): naming them twice would let the two drift apart.
@@ -9,9 +10,11 @@ import {
 } from "@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-utils.js";
 import { within } from "../core/paths.ts";
 import type { SandboxBlock, SandboxBlockItem, SandboxBlockKind } from "../core/types.ts";
+import { refusedProcessTool } from "./process-inspection.ts";
 import { violationItems } from "./sandbox-violations.ts";
 
 const MAX_ITEMS = 8;
+const OWN_DESCRIPTOR = /^\/(?:dev\/(?:fd\/\d+|stdin|stdout|stderr)|proc\/(?:self|\d+)\/fd\/\d+)$/;
 const dangerousFiles = new Set<string>(DANGEROUS_FILES);
 const dangerousDirectories = getDangerousDirectories();
 const dependencyDirectories = new Set<string>(DEPENDENCY_DIRECTORIES);
@@ -81,6 +84,7 @@ function classifyPath(
   denyWrite: readonly string[],
   platform?: NodeJS.Platform,
   profileCwd = cwd,
+  tempRoots: readonly string[] = [],
 ): SandboxBlockItem | undefined {
   // Seatbelt's mandatory literal .git/hooks rule also pins its parent against creation.
   if (platform === "darwin" && path === join(profileCwd, ".git"))
@@ -93,8 +97,28 @@ function classifyPath(
       rule: "explicit_deny",
       target: path,
     };
-  if (!allowWrite.some((root) => within(root, path)))
+  if (!allowWrite.some((root) => within(root, path))) {
+    // Pi Bot's own temp folders sit in the system temp folder (pibot-a<uid> holds every external
+    // agent's private TMPDIR, pibot-run-/pibot-job- every command's). This command's own folder is
+    // in allowWrite above; anything else there belongs to other runs, so opening it on a card would
+    // hand them over. Never a path to allow, only one plain rule.
+    if (
+      tempRoots.some(
+        (root) =>
+          within(root, path) &&
+          path !== root &&
+          (relative(root, path).split(sep)[0] ?? "").startsWith("pibot-"),
+      )
+    )
+      return { kind: "other", rule: "shared_temp", target: "sandbox" };
+    // A file straight in the system temp folder (Apple's diff writes /tmp//diff.XXXXXXXX whatever
+    // TMPDIR says) or that folder itself. As a write target the only root a card could open is the
+    // whole shared folder, where other runs keep their private temp folders; so it is never named
+    // as a path to allow, only as one plain rule. The target is a placeholder the chat hides.
+    if (tempRoots.some((root) => path === root || dirname(path) === root))
+      return { kind: "other", rule: "system_temp", target: "sandbox" };
     return { kind: "outside_workplace_write", rule: "write_root", target: path };
+  }
   // Writable and no deny rule: an ordinary permission error, not the sandbox.
   return undefined;
 }
@@ -117,6 +141,8 @@ export function classifySandboxBlock(input: {
   listening?: ReadonlySet<number>;
   /** Credential tools that ran without the user's login (credential-tools.ts); always strong. */
   credentials?: readonly SandboxBlockItem[];
+  /** Process tools that cannot see outside the sandbox (process-inspection.ts); always strong. */
+  processes?: readonly SandboxBlockItem[];
   /** The user's and the Bot's homes, for `~/…` names of credential stores. */
   homes?: readonly string[];
   /** Exit 0: only strong violation evidence is a block; output hints are not collected then. */
@@ -132,6 +158,11 @@ export function classifySandboxBlock(input: {
   const cwd = canonical(input.cwd);
   const allowWrite = literalPaths(input.config.filesystem?.allowWrite).map(canonical);
   const denyWrite = literalPaths(input.config.filesystem?.denyWrite).map(canonical);
+  // The real paths of /tmp and the OS temp folder (/private/tmp, /private/var/folders/…/T).
+  const tempRoots =
+    (input.platform ?? process.platform) === "win32"
+      ? []
+      : [...new Set(["/tmp", tmpdir()].map(canonical))];
   const items: SandboxBlockItem[] = [];
   const seen = new Set<string>();
   const push = (item: SandboxBlockItem) => {
@@ -140,6 +171,7 @@ export function classifySandboxBlock(input: {
     items.push(item);
   };
   for (const item of input.credentials ?? []) push(item);
+  for (const item of input.processes ?? []) push(item);
   if (input.violations?.length) {
     const found = violationItems(input.violations, {
       homes: [...new Set((input.homes ?? []).map(canonical))],
@@ -147,7 +179,15 @@ export function classifySandboxBlock(input: {
       platform: input.platform ?? process.platform,
       ...(input.quietLoginKeychainMetadata ? { quietLoginKeychainMetadata: true } : {}),
       classifyWrite: (path) =>
-        classifyPath(canonical(path), cwd, allowWrite, denyWrite, input.platform, input.profileCwd),
+        classifyPath(
+          canonical(path),
+          cwd,
+          allowWrite,
+          denyWrite,
+          input.platform,
+          input.profileCwd,
+          tempRoots,
+        ),
       ...(input.listening ? { listening: input.listening } : {}),
     });
     // Reads first: a missing login explains the rest of a failure better than a cache write.
@@ -159,8 +199,30 @@ export function classifySandboxBlock(input: {
   for (const candidate of input.candidates) {
     // `~` in output is the Bot's own HOME, not a path this call can attribute reliably.
     if (candidate.startsWith("~/")) continue;
+    // The command's own descriptor (`diff <(…)` reads /dev/fd/11) is never what was refused, and
+    // canonicalizing it here would resolve this process's descriptor instead. Apple's diff copies
+    // such an operand to /tmp//diff.XXXXXXXX whatever TMPDIR says and then names the operand in
+    // the error, so on macOS it stands for that system temp write; elsewhere it names nothing.
+    if (OWN_DESCRIPTOR.test(candidate)) {
+      if ((input.platform ?? process.platform) === "darwin")
+        push({ kind: "other", rule: "system_temp", target: "sandbox" });
+      continue;
+    }
     const path = canonical(isAbsolute(candidate) ? resolve(candidate) : resolve(cwd, candidate));
-    const item = classifyPath(path, cwd, allowWrite, denyWrite, input.platform, input.profileCwd);
+    const refused = refusedProcessTool(path, input.platform ?? process.platform);
+    if (refused) {
+      push(refused);
+      continue;
+    }
+    const item = classifyPath(
+      path,
+      cwd,
+      allowWrite,
+      denyWrite,
+      input.platform,
+      input.profileCwd,
+      tempRoots,
+    );
     if (item) push(item);
   }
   // Path-less signals come from fixed patterns of a command that failed inside the sandbox.
@@ -173,6 +235,15 @@ export function classifySandboxBlock(input: {
     push({ kind: "system_service", rule: "pasteboard", target: pasteboard });
   if (!items.length) return undefined;
   return { kinds: kindsOf(items), items };
+}
+
+/**
+ * A write into a temp folder shared with other runs (the system temp folder or Pi Bot's own temp
+ * namespaces). It is never turned into a path a card opens: the only root to open would be the
+ * shared folder itself.
+ */
+export function isSharedTempItem(item: SandboxBlockItem) {
+  return item.rule === "system_temp" || item.rule === "shared_temp";
 }
 
 const kindsOf = (items: readonly SandboxBlockItem[]) => [

@@ -55,12 +55,23 @@ function orderedDisplays() {
  */
 export const electronDisplays: DisplayCapture = {
   displayFor(rect) {
-    const match = screen.getDisplayMatching({
+    const area = {
       x: Math.round(rect.x),
       y: Math.round(rect.y),
       width: Math.max(1, Math.round(rect.width)),
       height: Math.max(1, Math.round(rect.height)),
-    });
+    };
+    const match = screen.getDisplayMatching(area);
+    // Electron answers the nearest display even for a rect on none of them (Stage Manager parks
+    // its hidden strip's windows left of the screen); that window is on no display.
+    const b = match.bounds;
+    if (
+      area.x >= b.x + b.width ||
+      area.x + area.width <= b.x ||
+      area.y >= b.y + b.height ||
+      area.y + area.height <= b.y
+    )
+      return undefined;
     const index = orderedDisplays().findIndex((d) => d.id === match.id);
     return index < 0 ? undefined : index;
   },

@@ -35,8 +35,11 @@ async function verifySignature(application: string, signal?: AbortSignal): Promi
     killSignal: "SIGKILL",
   });
   if (/^Signature=adhoc\r?$/m.test(stderr)) return "ad-hoc";
-  const authority = /^Authority=(Apple Development: .+|Pi Bot Dev)\r?$/m.exec(stderr)?.[1];
-  assert.ok(authority, "Expected ad-hoc, Apple Development or Pi Bot Dev signature");
+  const authority =
+    /^Authority=(Developer ID Application: .+|Apple Development: .+|Pi Bot Dev)\r?$/m.exec(
+      stderr,
+    )?.[1];
+  assert.ok(authority, "Expected ad-hoc, Developer ID, Apple Development or Pi Bot Dev signature");
   const { stdout: requirement } = await promisify(execFile)(
     "/usr/bin/codesign",
     ["-d", "-r-", application],
@@ -84,7 +87,7 @@ export async function verifyMacPackage(
   verifyTargetBinary(join(resources, "bin", "rg"), "darwin", arch);
   verifyChildNode(resources, "darwin", arch);
   const archive = join(resources, "app.asar");
-  for (const plugin of ["calendar", "contacts"])
+  for (const plugin of ["calendar", "contacts", "douyin"])
     assert(
       existsSync(join(resources, "plugins", plugin, "pibot.json")),
       `Missing declarative plugin: ${plugin}`,
@@ -96,12 +99,14 @@ export async function verifyMacPackage(
   const required = [
     "out/main/index.js",
     "out/main/brain.js",
+    "out/main/win-app-list-worker.js",
     // exec spawns it per background command; without it isolated background commands fail.
     "out/main/sandbox-host.js",
     // Supervises the Seatbelt `log stream`; without it blocks go unreported.
     "out/main/violation-log.js",
     "out/main/plugin-calendar-server.js",
     "out/main/plugin-contacts-server.js",
+    "out/main/plugin-douyin-server.js",
     // The `pibot` MCP relay external agents start.
     "out/main/pibot-mcp-bridge.js",
     "out/preload/index.cjs",
@@ -261,7 +266,7 @@ export async function verifyMacPackage(
       const pkg = JSON.parse(readFileSync(packageJson, "utf8"));
       if (name === "@earendil-works/pi-coding-agent") piPackageJson = packageJson;
       if (name === "@earendil-works/pi-ai" || name === "@earendil-works/pi-coding-agent")
-        assert.equal(pkg.version, "1.7.0");
+        assert.equal(pkg.version, "1.8.0");
       for (const dependency of Object.keys(pkg.dependencies ?? {}))
         inspect(dependency, packageJson);
     };

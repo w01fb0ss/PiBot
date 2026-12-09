@@ -82,3 +82,16 @@ export function useDisplay(): DisplayValue {
     }
   );
 }
+
+/** A view can choose its own appearance while keeping the phone's language and preferences. */
+export function DisplayAppearance({
+  scheme,
+  children,
+}: {
+  scheme: DisplayValue["scheme"];
+  children: ReactNode;
+}) {
+  const parent = useDisplay();
+  const value = useMemo(() => ({ ...parent, scheme }), [parent, scheme]);
+  return <Context.Provider value={value}>{children}</Context.Provider>;
+}

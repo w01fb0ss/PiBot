@@ -1,5 +1,5 @@
 import type { ChatService } from "@pibot/brain/kit";
-import type { Routine, RoutineDraft, RoutineProposal } from "@pibot/protocol";
+import type { Routine, RoutineDraft, RoutineProposal, RunOriginRecord } from "@pibot/protocol";
 import { RpcError } from "@pibot/protocol";
 import { nextCron } from "@pibot/scheduler";
 import { ConversationsRepo, MessagesRepo } from "@pibot/storage";
@@ -16,9 +16,10 @@ export async function acceptRoutineProposal(
   p: RoutineProposal,
   old: Routine | undefined,
   draft: RoutineDraft,
+  by?: RunOriginRecord,
 ) {
-  if (old) return owner.s.withMutation(old.id, () => acceptInside(owner, chat, p, old, draft));
-  return acceptInside(owner, chat, p, old, draft);
+  if (old) return owner.s.withMutation(old.id, () => acceptInside(owner, chat, p, old, draft, by));
+  return acceptInside(owner, chat, p, old, draft, by);
 }
 async function acceptInside(
   owner: RoutineProposalService,
@@ -26,6 +27,7 @@ async function acceptInside(
   p: RoutineProposal,
   old: Routine | undefined,
   draft: RoutineDraft,
+  by: RunOriginRecord | undefined,
 ) {
   const s = owner.s,
     signal = s.signal();
@@ -107,7 +109,7 @@ async function acceptInside(
       validateNewOnce(draft, old);
       const snap = commitAssociations(s.deps.local, draft, captured, retained);
       result = owner.repo.resolve(p.id, true, draft, snap);
-      owner.audit(result.proposal);
+      owner.audit(result.proposal, undefined, by);
       // Synchronous release before queue.insert: pump runs only after the encompassing transaction commits.
       release();
     };

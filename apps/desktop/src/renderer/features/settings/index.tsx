@@ -1,7 +1,6 @@
 // Hosts the desktop settings navigation and selected settings page.
 import { ComputerUseSettings } from "@pibot/computer-use/ui";
 import { ModelsSettings } from "@pibot/models/ui";
-import { RemoteSettingsPage } from "@pibot/remote/ui";
 import {
   SETTINGS_SECTIONS,
   type SettingsSectionId,
@@ -17,6 +16,7 @@ import { BrowserSettings } from "./browser.tsx";
 import dialogStyles from "./dialog.module.css";
 import { GeneralSettings } from "./general.tsx";
 import { PermissionsSettings } from "./permissions/permissions.tsx";
+import { RemoteAccessSettings } from "./RemoteAccessSettings.tsx";
 import { ScheduleSettings } from "./ScheduleSettings.tsx";
 import { SearchSettings, SearchSettingsEntry } from "./search-settings.tsx";
 
@@ -136,7 +136,11 @@ export function SettingsScreen({
               )}
               {section === "computer" && <ComputerUseSettings />}
               {section === "routines" && <ScheduleSettings />}
-              {section === "remote" && <RemoteSettingsPage />}
+              {section === "remote" && (
+                <RemoteAccessSettings
+                  initialTab={target === "messaging" ? "messaging" : "devices"}
+                />
+              )}
               {section === "browser" && <BrowserSettings />}
               {section === "permissions" && (
                 <PermissionsSettings

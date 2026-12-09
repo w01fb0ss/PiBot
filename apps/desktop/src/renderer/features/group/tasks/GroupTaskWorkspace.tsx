@@ -68,9 +68,6 @@ export function GroupTaskWorkspace({
   return (
     <div className={styles.taskWorkspace}>
       {data.group && (
-        <CurrentGroupPlan group={data.group} bots={data.bots} onCurrent={setCurrentPlanId} />
-      )}
-      {data.group && (
         <GroupPlanHistory
           key={`${data.group.id}:${data.group.conversationId}`}
           peer={peer}
@@ -78,6 +75,9 @@ export function GroupTaskWorkspace({
           bots={data.bots}
           exclude={currentPlanId}
         />
+      )}
+      {data.group && (
+        <CurrentGroupPlan group={data.group} bots={data.bots} onCurrent={setCurrentPlanId} />
       )}
       <UnifiedGroupTasks
         peer={peer}

@@ -1,6 +1,12 @@
 import type { ChatPeer } from "@pibot/client-core";
 import type { GroupTopic, Workplaces } from "@pibot/protocol";
-import { BotAvatar, botPanelStyles as panelStyles, useNavigation, useT } from "@pibot/renderer-kit";
+import {
+  BotAvatar,
+  groupColor,
+  botPanelStyles as panelStyles,
+  useNavigation,
+  useT,
+} from "@pibot/renderer-kit";
 import { GroupAvatar } from "@pibot/ui";
 import { UsedFolders } from "../folders/UsedFolders.tsx";
 import { PanelFrame } from "../workspace/profile/BotPanelFrame.tsx";
@@ -45,7 +51,7 @@ export function GroupPanel({
   if (!group) return null;
   return (
     <PanelFrame
-      tone="teal"
+      tone={groupColor(data.bots.find((bot) => bot.id === group.coordinatorBotId))}
       id="group-panel"
       label={t("group.panel")}
       menu={

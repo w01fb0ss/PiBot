@@ -45,7 +45,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   acpDefaultBotId: null,
   backgroundCommandLimitMinutes: 120,
   commandLogRetention: {},
-  memoryDreamEnabled: false,
+  memoryDreamEnabled: true,
   memoryDreamLocalOnly: false,
   memoryDreamCostUsd: 0.05,
   memoryExtractionDailyCostUsd: 0.5,
@@ -218,6 +218,15 @@ export class MessagesRepo {
       .iterate(conversationId);
   }
   /** The program's own plan checkpoint only; explicit user pauses keep their original meaning. */
+  /** The assistant bubbles of one run, oldest first (a reply can span several, each with files). */
+  assistantIdsForRun(runId: string, limit = 50): string[] {
+    return this.db
+      .prepare(
+        "SELECT id FROM messages WHERE run_id=? AND role='assistant' ORDER BY created_at,rowid LIMIT ?",
+      )
+      .all(runId, limit)
+      .map((row) => String(row.id));
+  }
   clearPlanCheckpoint(runId: string, planId: string): Message[] {
     const rows = this.db
       .prepare(`UPDATE messages

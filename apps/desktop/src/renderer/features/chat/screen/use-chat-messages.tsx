@@ -13,6 +13,8 @@ export function useChatMessages({
   controller,
   state,
   setText,
+  draftOptions,
+  clearDraftOptions,
   retryDraft,
   reply,
   setMediaError,
@@ -178,6 +180,7 @@ export function useChatMessages({
         waiting ? "queue" : state.bot?.kind === "agent" && mode === "steer" ? "followUp" : mode,
         isDraft ? draftMode : undefined,
         ids ? undefined : reply?.draft?.message.id,
+        isDraft ? draftOptions : undefined,
       );
       if (accepted) {
         resetInputHistory();
@@ -186,6 +189,7 @@ export function useChatMessages({
           retryDraft.clear();
           if (reply?.draft) reply.clear(reply.draft.message.id);
           setText((current) => (current === value ? "" : current));
+          clearDraftOptions();
         }
       }
     },
@@ -194,6 +198,8 @@ export function useChatMessages({
       waiting,
       isDraft,
       draftMode,
+      draftOptions,
+      clearDraftOptions,
       state.bot,
       model,
       state.loading,

@@ -70,6 +70,7 @@ export interface LoginCandidates {
 export class CredentialService {
   readonly repo: SiteCredentialsRepo;
   private readonly totpStore: SecretStore;
+  private readonly resolving = new Set<string>();
   private readonly choices = new Map<string, { credentialId: string; at: number }>();
   private readonly captures = new Map<string, CredentialCapture>();
   /** Sites (and the account) the user allowed during a run: `${runId}\n${site}` → account. */
@@ -454,6 +455,17 @@ export class CredentialService {
 
   /** `credentials.login.resolve`: records the account picked on the card, then resolves it. */
   async resolveLogin(params: MethodParams["credentials.login.resolve"]) {
+    const id = params.approvalId;
+    if (this.resolving.has(id)) throw invalid("approval_changed");
+    this.resolving.add(id);
+    try {
+      return await this.resolveLoginCard(params);
+    } finally {
+      this.resolving.delete(id);
+    }
+  }
+
+  private async resolveLoginCard(params: MethodParams["credentials.login.resolve"]) {
     this.local.approvals.pauseExpiredChat(params.approvalId);
     const approval = this.local.approvals.repo.get(params.approvalId);
     if (!approval?.login || approval.status !== "pending")

@@ -4,13 +4,18 @@ import { localWorkspaceFiles, type OfficePort } from "@pibot/brain/orchestration
 import type { DeliveryItem } from "@pibot/protocol-base";
 import { checkHandoff, handoffPaths } from "./group-handoff-check.ts";
 import type { prepareHandoffCheck } from "./group-handoff-context.ts";
+import { screenshotEvidenceCriterion } from "./group-verdict-evidence.ts";
 
 type Prepared = Awaited<ReturnType<typeof prepareHandoffCheck>>;
-const SIMPLE = new Set(["exists", "sections", "verdict", "fileNaming"]);
+const SIMPLE = new Set(["exists", "sections", "fileNaming"]);
 
 async function fingerprint({ record, sources }: Prepared, signal: AbortSignal) {
   const { baseFolder: folder, spec } = record;
-  if (!folder || sources.access?.remote || spec.acceptance.some((a) => !SIMPLE.has(a.check)))
+  if (
+    !folder ||
+    sources.access?.remote ||
+    spec.acceptance.some((a) => !SIMPLE.has(a.check) || screenshotEvidenceCriterion(a))
+  )
     return;
   // Extraction services and evidence/citation checks have other mutable dependencies.
   if (spec.deliverables.some((d) => !/\.md$/iu.test(d.path))) return;

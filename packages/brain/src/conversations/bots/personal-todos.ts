@@ -8,6 +8,7 @@ import {
 } from "@pibot/protocol-base";
 import { BotsRepo, PersonalTodosRepo, transaction } from "@pibot/storage";
 import type { KernelRegisterRpc } from "../../core/business-rpc.ts";
+import { externalRequest } from "../../core/external-request.ts";
 import type { ToolRunContext } from "../../core/local-types.ts";
 import { redactValue } from "../../core/privacy.ts";
 import type { LocalService } from "../../local-service.ts";
@@ -52,7 +53,7 @@ export function executePersonalTodo(
   call: LocalToolCall,
 ): LocalToolResult {
   context.signal.throwIfAborted();
-  if (!canAskUser(context) || !context.conversationId)
+  if (!canAskUser(context) || !context.conversationId || externalRequest(local, context))
     throw new RpcError(-32602, "personal_todo_unavailable");
   // This resolves the live Bot/group/topic, including membership and archive boundaries.
   const settings = local.execution.get({

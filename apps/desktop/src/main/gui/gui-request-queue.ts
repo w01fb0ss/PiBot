@@ -27,6 +27,11 @@ interface Waiting extends Entry {
   urgent: boolean;
 }
 
+const methodValidators: Record<
+  string,
+  { params: { safeParse(value: unknown): { success: boolean } } }
+> = Methods;
+
 /** Connection-owned slots outlive a renderer's local promise and document. */
 export function createGuiRequestQueue(options: {
   send(message: GuiRpcRequest): void;
@@ -117,11 +122,12 @@ export function createGuiRequestQueue(options: {
       if (!request.success) return;
       const entry: Entry = { route: randomUUID(), document, id: request.data.id, bytes: 0 };
       const method = request.data.method;
-      if (!Object.hasOwn(Methods, method)) {
+      const validator = methodValidators[method];
+      if (!Object.hasOwn(Methods, method) || !validator) {
         error(entry, RpcErrorCodes.methodNotFound, "Method not found");
         return;
       }
-      if (!Methods[method as keyof typeof Methods].params.safeParse(request.data.params).success) {
+      if (!validator.params.safeParse(request.data.params).success) {
         error(entry, RpcErrorCodes.invalidParams, "Schema validation failed");
         return;
       }

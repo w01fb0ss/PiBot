@@ -89,6 +89,26 @@ export function windowsProtectedPathNames(): readonly string[] {
   return [...WINDOWS_SYSTEM_DIRS, ...CREDENTIAL_DIRS.win32];
 }
 
+/** Windows' own trees by name: reading them is how tools are found, writing them changes Windows. */
+export function windowsSystemDirectoryNames(): readonly string[] {
+  return WINDOWS_SYSTEM_DIRS;
+}
+
+/** Credential stores by name; these stay protected for reads as well as writes. */
+export function windowsCredentialPathNames(): readonly string[] {
+  return CREDENTIAL_DIRS.win32;
+}
+
+/**
+ * Whether a protected root is one of Windows' own trees (`C:\Program Files`) on whichever drive
+ * Windows uses. Only a tree directly under a drive root counts, so a relocated or unusual layout
+ * keeps the full protection rather than gaining a read exception by name.
+ */
+export function windowsSystemTree(path: string) {
+  const normalized = path.replaceAll("/", "\\").replace(/\\+$/, "");
+  return /^[a-z]:\\(?:windows|program files|program files \(x86\)|programdata)$/i.test(normalized);
+}
+
 export interface ProtectedPaths {
   /** Whether a canonical write target outside every workplace must be refused. */
   covers(path: string): boolean;

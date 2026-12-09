@@ -13,6 +13,7 @@ import { startBrainHost } from "../brain/brain-host.ts";
 import { createWindowFramePorts } from "../browser-frames/browser-frames-window.ts";
 import { createComputerGuard } from "../computer/computer-guard-adapter.ts";
 import { createComputerHost } from "../computer/computer-host.ts";
+import { createLiveIsland } from "../island/live-island.ts";
 import { startAppUpdates } from "../updates/update-bridge.ts";
 import { installAppMenu } from "../window/app-menu.ts";
 import { readSystemLocale } from "../window/system-locale.ts";
@@ -44,6 +45,7 @@ export async function startEmbeddedDesktop(options: {
   // Windows / Linux run the computer driver in this process; created lazily-loading.
   let computer: ReturnType<typeof createComputerHost> | undefined;
   let computerGuard: ReturnType<typeof createComputerGuard> | undefined;
+  let island: ReturnType<typeof createLiveIsland> | undefined;
   app.on("second-instance", () => openWindow?.());
   app.on("activate", () => openWindow?.());
   app.on("window-all-closed", () => {
@@ -74,6 +76,7 @@ export async function startEmbeddedDesktop(options: {
       if (!brain) await routineHost?.stop();
       await computer?.dispose();
       computerGuard?.dispose();
+      island?.dispose();
     } catch {
       quitting = false;
       return false;
@@ -226,11 +229,32 @@ export async function startEmbeddedDesktop(options: {
   routineHost = host;
   let trayVisible = true;
   let requestedLoginItem = saved.state.openAtLogin;
-  computerGuard = createComputerGuard({ logger, outputDir });
+  const ownedIsland = createLiveIsland({
+    dataDir,
+    outputDir,
+    logger,
+    platform: process.platform,
+    env: originalEnv,
+    open: (target) => {
+      openWindow?.();
+      brain?.navigate(target);
+    },
+  });
+  island = ownedIsland;
+  window.on("focus", () => ownedIsland.foreground(true));
+  window.on("blur", () => ownedIsland.foreground(false));
+  computerGuard = createComputerGuard({
+    logger,
+    outputDir,
+    createWindow: (input) => ownedIsland.createGuardWindow(input),
+  });
   computer = createComputerHost({
     logger,
+    outputDir,
     blocked: computerGuard.blocked,
     officeBlocked: computerGuard.listed,
+    withHiddenOverlay: (fn) => ownedIsland.withHiddenForScreenshot(fn),
+    withEscapeReleased: (fn) => computerGuard.withEscapeReleased(fn),
   });
   // The Bot browsers run in this process here, so overlay frames go straight to the window.
   const frames = createWindowFramePorts(window);
@@ -265,6 +289,7 @@ export async function startEmbeddedDesktop(options: {
       activeRuns = count;
       tray?.updateActiveRuns(count);
     },
+    onLiveActivity: (value) => ownedIsland.activity(value),
     onLoginItem: (openAtLogin) => {
       saved.state.openAtLogin = openAtLogin;
       saved.save();
@@ -272,6 +297,7 @@ export async function startEmbeddedDesktop(options: {
     onSettings: (settings) => {
       nativeTheme.themeSource = settings.theme;
       const nextLanguage = resolveLanguage(settings.language, systemLocale);
+      ownedIsland.settings(settings, nextLanguage);
       installAppMenu(nextLanguage, menuNavigation, reloadWindow, options.dev);
       if (language !== nextLanguage || trayVisible !== settings.showTrayIcon) {
         language = nextLanguage;

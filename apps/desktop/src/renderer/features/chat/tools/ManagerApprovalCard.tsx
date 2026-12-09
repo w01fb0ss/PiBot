@@ -149,6 +149,9 @@ export function ManagerApprovalCard({
             {t("approval.taskAutoApprove")}
           </label>
         )}
+        {approval.taskAutoApprove && approval.windowsCommandsAsk && remaining > 0 && (
+          <small>{t("approval.windowsCommandsAsk")}</small>
+        )}
         {error && (
           <p role="alert" className={styles.risk}>
             {t("approval.error")}

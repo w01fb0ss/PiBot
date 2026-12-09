@@ -3,6 +3,7 @@ export * from "./api/browser.ts";
 export * from "./api/direct.ts";
 export * from "./api/endpoints.ts";
 export * from "./api/entities.ts";
+export * from "./api/group-evidence.ts";
 export * from "./api/host.ts";
 export * from "./api/methods.ts";
 export * from "./api/offline.ts";

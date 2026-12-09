@@ -52,6 +52,7 @@ export interface AuditTotals {
   images: number;
   commands: number;
   failedCommands: number;
+  outsideSandbox: number;
   sentDrafts: number;
   delegated: number;
   blocked: number;
@@ -72,6 +73,7 @@ export function tallyAudit(rows: readonly ReceiptAuditRow[]): AuditTotals {
     images: 0,
     commands: 0,
     failedCommands: 0,
+    outsideSandbox: 0,
     sentDrafts: 0,
     delegated: 0,
     blocked: 0,
@@ -89,13 +91,18 @@ export function tallyAudit(rows: readonly ReceiptAuditRow[]): AuditTotals {
         totals.searches.add(detail.providerName ?? detail.providerId ?? "search");
         break;
       case "connector.called":
-        if (detail.reasonCode === "connector_call_done")
+        if (detail.reasonCode === "connector_call_done") {
           totals.connectors.add(
             detail.capabilityId
               ? `${detail.capabilityId}\0${detail.connectorId ?? "connector"}`
               : detail.connectorId,
           );
-        if (detail.reasonCode === "draft_sent") totals.sentDrafts++;
+          if (detail.outsideSandbox) totals.outsideSandbox++;
+        }
+        if (detail.reasonCode === "draft_sent") {
+          totals.sentDrafts++;
+          if (detail.outsideSandbox) totals.outsideSandbox++;
+        }
         break;
       case "phone.data_read":
         if (detail.reasonCode === "allowed") totals.phone.add(detail.phoneData, detail.itemCount);
@@ -108,6 +115,7 @@ export function tallyAudit(rows: readonly ReceiptAuditRow[]): AuditTotals {
         // commands even though they share the kind.
         if (detail.toolName !== "run_command" || !detail.toolCallId) break;
         totals.commands++;
+        if (detail.outsideSandbox) totals.outsideSandbox++;
         if (detail.exitCode !== 0 || detail.timedOut || detail.stopped) totals.failedCommands++;
         break;
       // A background command is one command: counted when it starts, failed if it ends failing.

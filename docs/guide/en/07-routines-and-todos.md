@@ -37,7 +37,7 @@ Click **New routine** and fill in:
 
 ![New routine](../images/en/routine-new.png)
 
-Then set triggers, preauthorizations and how it runs, and click **Save**. **Try once** runs it before saving so you can see the result.
+Then set triggers, permissions and how it runs. Click **Save and run first time** to run a trial while you are at the computer — actions are asked once and remembered so later scheduled runs don't interrupt you — or click **Save only**.
 
 ## Triggers
 
@@ -64,9 +64,17 @@ After choosing **Once at a specified time**, click **Pick a date and time**:
 
 ## Preauthorizations and how it runs
 
-![Triggers and pre-approval in the routine editor](../images/en/routine-trigger.png)
+![Routine permissions: plain-word list, per-item revoke, Auto-approve and per-app computer use](../images/en/routine-permissions.png)
 
-**Preauthorizations for this routine**: you may be away when a routine runs, so you can allow reading files, listing folders, writing files, running commands, visiting websites and so on in its work location ahead of time. They apply only to this routine and don't change chat permissions. Dangerous operations and sudo can't be preauthorized, and the current policy and isolation still apply at run time. A routine that runs a script can preauthorize that one exact script; if the script's content changes, the run asks you again. Computer use can't be allowed in advance; when it's needed, it goes to the Inbox.
+**What this routine can do (Permissions)**: you may be away when a routine runs. Its first run is the trial: approval cards default to **Always allow for this routine**, narrowed to a specific folder, command or website, so later scheduled runs run quietly. The routine editor lists every granted permission in plain words with a **Revoke** button beside each item that takes effect immediately. You can also:
+
+- **Turn on Auto-approve per routine**: sandboxed actions for this routine run without asking; `sudo`, dangerous operations, and changes to Pi Bot's own data or keys are still blocked, and every auto-approved step goes into the activity log.
+- **Allow specific apps for computer use**: click **Choose apps** to let this routine operate only chosen apps (such as Calendar or Finder); any other app still asks.
+- **Script content check**: if an allowed script changes later, the routine asks you again before running it.
+
+These permissions apply only to this routine and never change chat permissions.
+
+**One unanswered step doesn't block the rest**: if an approval goes unanswered during a scheduled run, only that step is held while independent steps finish; later you can click **Allow and rerun this step**.
 
 **How it runs**:
 
@@ -129,5 +137,5 @@ Each to-do can be marked complete (**Mark complete**), edited (**Edit to-do**) o
 1. Put a few sample files in a test folder. Open Routines → New routine and choose a Bot.
 2. Specify input and output. For example: “Read new documents in the working folder. Save a summary with filenames, key points, and any files you couldn't read. Leave originals intact.”
 3. Verify the working folder and read-only references. Choose Schedule → Weekdays, set the time, and check the time zone.
-4. Run a trial before saving. Check the work receipt for files read and the report path. Handle any approvals.
-5. Save and confirm the next run time. Run history distinguishes trial, manual, and scheduled runs.
+4. Click **Save and run first time** for a trial run. Approve the read/write actions once (defaulting to **Always allow for this routine**), then check the work receipt for files read and the report path.
+5. Later scheduled runs proceed quietly; inspect or revoke individual permissions in plain words any time, and use Run history to distinguish trial, manual and scheduled runs.

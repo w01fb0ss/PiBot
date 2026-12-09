@@ -88,6 +88,7 @@ export class ConnectionActivityRepo {
     const rows = this.db
       .prepare(`SELECT a.id, a.at, a.bot_id, a.run_id, a.kind,
         json_extract(a.detail, '$.reasonCode') AS reason_code,
+        json_extract(a.detail, '$.outsideSandbox') AS outside_sandbox,
         COALESCE(json_extract(a.detail, '$.target'), json_extract(a.detail, '$.toolName')) AS tool,
         COALESCE(r.group_id, json_extract(a.detail, '$.groupId')) AS group_id,
         b.name AS bot_name, g.name AS group_name
@@ -129,6 +130,7 @@ export class ConnectionActivityRepo {
               : "failed",
         reasonCode:
           code === "connector_call_done" || code === "connector_call_running" ? null : code,
+        ...(row.outside_sandbox === 1 ? { outsideSandbox: true as const } : {}),
       };
     });
   }

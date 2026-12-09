@@ -4,6 +4,7 @@ import type {
   ImageGenerationOptions,
   ImageOperation,
   Run,
+  RunOriginRecord,
   RunStopCause,
 } from "@pibot/protocol-base";
 import type { TaskAuthority } from "@pibot/storage";
@@ -57,6 +58,8 @@ export interface QueueInput {
   ancestry?: string[];
   triggerKey?: string;
   replyToRunId?: string;
+  /** Explicit origin metadata for non-RPC runs (routine, bot dispatch, runner, system, webhook). */
+  origin?: RunOriginRecord;
 }
 
 export interface Entry {

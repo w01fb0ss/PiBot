@@ -79,6 +79,7 @@ import { redactAiConfig } from "../../core/ai-config-redaction.ts";
 import { collaborationRefusal } from "../../core/assignment-refusal.ts";
 import { auditText, auditToolFields } from "../../core/audit-fields.ts";
 import { GroupToolError } from "../../core/collaboration-tool-error.ts";
+import { externalRequest } from "../../core/external-request.ts";
 import type { PreparedTool, ToolRunContext } from "../../core/local-types.ts";
 import {
   isAcpCreationTool,
@@ -99,12 +100,14 @@ import { CheckReceipts, type CheckScope, type PendingCheck } from "../checks/che
 import { isComputerTool } from "../computer/computer-grants-policy.ts";
 import { visualComputerTools } from "../computer/computer-tools.ts";
 import { runPostWriteHook } from "../hooks/bot-hooks.ts";
+import { memoryProjectPath } from "../memory/project.ts";
 import { canAskUser } from "../questions/user-question-tools.ts";
 import { createBrowserToolPort } from "./browser/browser-adapter.ts";
 import { isBrowserTool, visualBrowserTools } from "./browser/browser-tools.ts";
 import {
   commandBrowserOpenGuidance,
   commandFailureGuidance,
+  commandProcessGuidance,
   commandReadGuidance,
 } from "./command-guidance.ts";
 import { connectorCapabilityDefinition } from "./connectors/capability-adapter.ts";
@@ -196,6 +199,7 @@ export class LocalRun implements ToolRuntime {
   /** One read hint per run; a run is one conversation turn, not one tool call. */
   private readHintShown = false;
   private browserOpenHintShown = false;
+  private processHintShown = false;
   private closed = false;
   folderChange(prepared: PreparedTool, committed: () => void) {
     return approvalFolderChange(
@@ -251,8 +255,30 @@ export class LocalRun implements ToolRuntime {
     const mainDirect = () => (mainDirectAnswer ??= mainDirectTopic(local, context));
     let mainAcpAnswer: boolean | undefined;
     const mainAcpCreation = () => (mainAcpAnswer ??= mainAcpCreationTopic(local, context));
+    const guest = externalRequest(local, context);
+    const memoryReadAvailable =
+      !context.authorizedPerson &&
+      local.memoryReadAvailable(
+        context.botId,
+        runPermissionScope(local, context),
+        memoryProjectPath(context),
+        context.signal,
+      );
     const definitions = local.toolDefinitions.filter(
       (tool) =>
+        // Messaging-app contacts: group-scoped memory reads only, inside a linked group.
+        (!guest ||
+          (tool.name !== "personal_todo" &&
+            tool.name !== "delegate_to_agent" &&
+            (!tool.name.startsWith("memory_") ||
+              (!!context.groupId &&
+                (tool.name === "memory_get" || tool.name === "memory_search"))))) &&
+        // Non-owner origins (webhooks): no memory, message history or collaboration at all.
+        (!context.authorizedPerson ||
+          (!tool.name.startsWith("memory_") &&
+            tool.name !== "read_messages" &&
+            !isCollaboration(tool.name))) &&
+        (memoryReadAvailable || (tool.name !== "memory_search" && tool.name !== "memory_get")) &&
         (!context.executionTaskId ||
           (tool.name !== "read_messages" && !isCollaboration(tool.name))) &&
         (!isCollaboration(tool.name) || (!!context.groupId && !!local.collaboration)) &&
@@ -635,17 +661,29 @@ export class LocalRun implements ToolRuntime {
     this.context.modelAcceptsImages = input.includes("image");
     this.context.modelMaxTokens = maxTokens;
   }
+  private computerAppName(appId: string): string | undefined {
+    const apps = this.local.computerGrants.grantedApps?.(this.context.runId);
+    if (!apps?.length) return undefined;
+    const lower = appId.toLowerCase();
+    return apps.find((item) => item.id.toLowerCase() === lower)?.name;
+  }
   private state(call: LocalToolCall): State {
     // Unknown names are untrusted model text, not safe diagnostic metadata.
     if (!this.local.toolDefinitions.some((tool) => tool.name === call.tool))
       call = { ...call, tool: "unknown_tool" };
+    const summary = toolSummary(
+      call,
+      this.local.deps.redactor,
+      this.local.deps.capabilityTools,
+      (id) => this.computerAppName(id),
+    );
     let state = this.states.get(call.id);
     if (!state) {
       const record = this.local.tools.create({
         messageId: this.context.messageId,
         toolCallId: call.id,
         tool: call.tool,
-        summary: toolSummary(call, this.local.deps.redactor, this.local.deps.capabilityTools),
+        summary,
         status: "pending",
       });
       state = {
@@ -663,9 +701,7 @@ export class LocalRun implements ToolRuntime {
       this.states.set(call.id, state);
     } else {
       state.call = call;
-      this.local.tools.update(state.recordId, {
-        summary: toolSummary(call, this.local.deps.redactor, this.local.deps.capabilityTools),
-      });
+      this.local.tools.update(state.recordId, { summary });
     }
     return state;
   }
@@ -947,6 +983,26 @@ export class LocalRun implements ToolRuntime {
           runPermissionScope(this.local, this.context),
         );
   }
+  /** Programs Pi Bot installed for this Bot's skills; best-effort, never blocks the command. */
+  async commandSkillToolIds(signal: AbortSignal) {
+    if (this.remote || !this.local.skills?.toolIds) return undefined;
+    try {
+      const ids = await this.local.skills.toolIds(
+        this.context.botId,
+        runPermissionScope(this.local, this.context),
+        signal,
+      );
+      return ids.length ? ids : undefined;
+    } catch {
+      signal.throwIfAborted();
+      // Without the list the command runs with the ordinary PATH; a missing program then gets
+      // the usual explanation and install card.
+      this.local.deps.logger.warn(
+        JSON.stringify({ module: "execution", event: "skill_tool_lookup_failed" }),
+      );
+      return undefined;
+    }
+  }
   async commandSkillSecrets(prepared: PreparedToolView, signal: AbortSignal) {
     const checked = prepared as PreparedTool;
     const uses = checked.skillSecretUses;
@@ -1018,6 +1074,32 @@ export class LocalRun implements ToolRuntime {
     )
       throw new ExecError("docker_permission_changed");
   }
+  async missingSkillCli(program: string, signal: AbortSignal) {
+    if (this.remote || !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(program)) return;
+    try {
+      const found = await this.local.skills?.cliSkill?.(
+        this.context.botId,
+        this.context.groupId,
+        program,
+        signal,
+      );
+      if (found)
+        return {
+          kind: "open_skill" as const,
+          botId: this.context.botId,
+          ...found,
+          // Named for system programs too: the card then says which program is missing and
+          // offers the copy-able install command and a re-check, not just "may be unavailable".
+          program,
+        };
+    } catch {
+      signal.throwIfAborted();
+      // Advice is best-effort; never replace the result of a command with a failed lookup.
+      this.local.deps.logger.warn(
+        JSON.stringify({ module: "execution", event: "skill_cli_lookup_failed" }),
+      );
+    }
+  }
   commandFailureGuidance(
     literal: { program: string; args: string[] } | undefined,
     output: string,
@@ -1066,6 +1148,12 @@ export class LocalRun implements ToolRuntime {
     if (this.browserOpenHintShown) return undefined;
     const hint = commandBrowserOpenGuidance(this.context.language, literal);
     if (hint) this.browserOpenHintShown = true;
+    return hint;
+  }
+  commandProcessGuidance(programs: readonly string[]) {
+    if (this.processHintShown || this.remote || this.local.deps.executionLocation) return undefined;
+    const hint = commandProcessGuidance(this.context.language, this.platform, programs);
+    if (hint) this.processHintShown = true;
     return hint;
   }
   async retrySandboxWebsite(prepared: PreparedToolView, block: SandboxBlock, signal: AbortSignal) {
@@ -1564,6 +1652,17 @@ export class LocalRun implements ToolRuntime {
       path,
       runPermissionScope(this.local, this.context),
       this.context.language,
+    );
+  }
+  async skillReadNote(path: string, signal: AbortSignal) {
+    // A remote workplace reads its own copy of the skill; local skill rows say nothing about it.
+    if (this.remote) return undefined;
+    return this.local.skills?.readNote?.(
+      this.context.botId,
+      path,
+      runPermissionScope(this.local, this.context),
+      this.context.language,
+      signal,
     );
   }
   redactAiConfig(path: string, text: string) {

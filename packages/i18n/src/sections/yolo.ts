@@ -51,15 +51,16 @@ export const yoloZh = {
   "yolo.windowsReminder":
     "你已为所有开启自动批准模式的对话同意直接运行。符合规则的普通 Windows 命令可读写该设备上用户能访问的文件并联网。危险命令仍会先问你。",
   "yolo.windowsWithoutConsent":
-    "Windows 无法隔离命令。权限允许时，支持的只读命令可以直接运行。自动批准普通 Windows 命令需要你另外同意。直接运行的命令可以用该设备上用户的权限读写文件和联网。",
+    "Windows 无法隔离命令。这台电脑尚未同意直接运行普通命令，开启自动批准后普通命令仍会逐条询问，直到你在电脑上同意，或在手机审批卡上验证并同意。权限允许时，支持的只读命令可以直接运行。",
   "yolo.windowsConsentUnknown":
     "无法确认这台 Windows 设备是否已同意自动直接运行。命令直接运行时，可以用该设备上用户的权限读写文件和联网。可在电脑的权限设置查看同意状态。",
   "yolo.windowsConsentSettings": "前往权限设置撤回",
   "yolo.nothingRemembered.windows":
     "关闭后，这个对话恢复正常询问。Windows 直接运行同意可在权限设置里单独撤回。每个自动允许的操作都会写进操作记录。",
-  "yolo.audit.unisolatedOn": "开启了全局自动批准模式无隔离命令直接运行",
-  "yolo.audit.unisolatedOff": "关闭了全局自动批准模式无隔离命令直接运行",
+  "yolo.audit.unisolatedOn": "开启了「Windows 上自动批准模式直接运行命令」",
+  "yolo.audit.unisolatedOff": "关闭了「Windows 上自动批准模式直接运行命令」",
   "yolo.confirm": "开启自动批准模式",
+  "yolo.confirmWithoutConsent": "开启（命令仍会逐条询问）",
   "yolo.failed": "没能切换自动批准模式，请重试。",
   "yolo.stepAllowed": "自动批准已放行",
   "yolo.stepAllowedDanger": "自动批准已放行 · 危险操作",
@@ -124,15 +125,16 @@ export const yoloEn = {
   "yolo.windowsReminder":
     "You’ve allowed direct runs for all conversations with Auto-approve on. Eligible ordinary Windows commands can read and write files the device user can access and use the network. Dangerous commands still ask first.",
   "yolo.windowsWithoutConsent":
-    "Windows cannot isolate commands. Supported read-only commands can run directly when permissions allow. Auto-approving ordinary Windows commands requires separate consent. Commands that run directly have the device user’s file and network access.",
+    "Windows cannot isolate commands. This computer hasn’t agreed to run ordinary commands directly, so with Auto-approve on they still ask each time until you agree on the computer, or verify and agree on an approval card on your phone. Supported read-only commands can run directly when permissions allow.",
   "yolo.windowsConsentUnknown":
     "Could not confirm whether automatic direct runs are allowed on this Windows device. Directly running commands have the device user’s file and network access. Check consent in Permissions on the computer.",
   "yolo.windowsConsentSettings": "Withdraw in Permissions",
   "yolo.nothingRemembered.windows":
     "Turning this off restores normal prompts in this conversation. You can withdraw Windows direct-run consent separately in Permissions. Every automatically allowed action is logged.",
-  "yolo.audit.unisolatedOn": "Turned on global Auto-approve for unisolated commands",
-  "yolo.audit.unisolatedOff": "Turned off global Auto-approve for unisolated commands",
+  "yolo.audit.unisolatedOn": "Turned on “Auto-approve runs commands directly on Windows”",
+  "yolo.audit.unisolatedOff": "Turned off “Auto-approve runs commands directly on Windows”",
   "yolo.confirm": "Turn on Auto-approve",
+  "yolo.confirmWithoutConsent": "Turn on (commands still ask each time)",
   "yolo.failed": "Couldn't switch Auto-approve. Try again.",
   "yolo.stepAllowed": "Auto-approved",
   "yolo.stepAllowedDanger": "Auto-approved · dangerous",

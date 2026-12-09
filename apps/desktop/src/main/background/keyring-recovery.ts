@@ -79,9 +79,13 @@ export function createKeyringRecovery(deps: {
   let epoch = 0;
   let deferredSince: number | undefined;
   let noticed = false;
+  // Timeouts can simply mean the user is answering an OS keyring password/unlock dialog; only a
+  // real failure may surface a manual "please restart Pi Bot" notice.
+  let noticeAllowed = false;
   // This platform cannot restart its owner itself; only the user can, until storage recovers.
   let manual = false;
   const notice = (needed: boolean) => {
+    if (needed && !noticeAllowed) return;
     if (noticed === needed) return;
     noticed = needed;
     deps.notice(needed);
@@ -105,6 +109,7 @@ export function createKeyringRecovery(deps: {
             // Recovered and failed again during the preparation: the new fault schedules afresh.
             if (epoch !== current) return schedule();
             if (result === "unsupported") {
+              if (!noticeAllowed) return;
               manual = true;
               deps.log("keyring_restart_unsupported", attempt);
               notice(true);
@@ -135,13 +140,15 @@ export function createKeyringRecovery(deps: {
     arm(delays[attempt] ?? 600_000);
   }
   return {
-    failed() {
+    failed(reason: "error" | "timeout" = "error") {
       failed = true;
+      if (reason !== "timeout") noticeAllowed = true;
       schedule();
     },
     healthy() {
       failed = false;
       manual = false;
+      noticeAllowed = false;
       attempt = 0;
       epoch++;
       deferredSince = undefined;

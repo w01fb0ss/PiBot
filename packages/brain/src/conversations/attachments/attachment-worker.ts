@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { z } from "zod";
 
@@ -34,6 +34,9 @@ function checkDocxZip(data: Buffer) {
   }
 }
 
+class PdfPageLimitError extends Error {}
+class PdfRuntimeError extends Error {}
+
 async function extract() {
   const { data, pdf, maxPages } = request.parse(workerData);
   if (!pdf) {
@@ -48,23 +51,28 @@ async function extract() {
       pages: 0,
     };
   }
-  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const assets = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
-  const task = getDocument({
+  let pdfjs: typeof import("pdfjs-dist/legacy/build/pdf.mjs");
+  let assets: string;
+  try {
+    pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    assets = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
+  } catch {
+    throw new PdfRuntimeError();
+  }
+  // PDF.js validates a literal trailing slash even on Windows. Node reads these as native
+  // filesystem paths (not file URLs), including non-ASCII directories and arbitrary drives.
+  const task = pdfjs.getDocument({
     data,
-    cMapUrl: join(assets, "cmaps") + sep,
-    standardFontDataUrl: join(assets, "standard_fonts") + sep,
+    cMapUrl: `${join(assets, "cmaps")}/`,
+    standardFontDataUrl: `${join(assets, "standard_fonts")}/`,
     useWorkerFetch: false,
     useSystemFonts: false,
     useWasm: false,
     verbosity: 0,
   });
-  task.onPassword = () => {
-    void task.destroy();
-  };
   try {
     const document = await task.promise;
-    if (document.numPages > 1000 && maxPages === undefined) throw new Error("PDF too many pages");
+    if (document.numPages > 1000 && maxPages === undefined) throw new PdfPageLimitError();
     const parts: string[] = [];
     let totalChars = 0;
     let retained = 0;
@@ -99,5 +107,16 @@ async function extract() {
 }
 void extract().then(
   (result) => parentPort?.postMessage({ ok: true, ...result }),
-  () => parentPort?.postMessage({ ok: false }),
+  (error: unknown) =>
+    parentPort?.postMessage({
+      ok: false,
+      reason:
+        error instanceof PdfPageLimitError
+          ? "page_limit"
+          : error instanceof PdfRuntimeError
+            ? "worker_import"
+            : error instanceof Error && error.name === "PasswordException"
+              ? "encrypted"
+              : "unreadable",
+    }),
 );

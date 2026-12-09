@@ -8,6 +8,10 @@ import {
 import {
   DISPATCH_FOLDER_CONFIRM,
   DISPATCH_MODEL_CONFIRM,
+  GIT_CONFIGURATION_CONFIRMATION_REASON,
+  GIT_HOOK_CONFIRMATION_REASON,
+  GIT_HOOKS_PATH_CONFIRMATION_REASON,
+  OUTSIDE_WRITE_REASON,
   PRIVATE_NETWORK_REASON,
   SETTINGS_SECURITY_CONFIRM,
   WINDOWS_FILE_READ_CONFIRMATION,
@@ -15,12 +19,8 @@ import {
   WINDOWS_REQUIRES_APPROVAL,
 } from "./confirmation-reasons.ts";
 import { CONNECTOR_NETWORK_CONFIRMATION } from "./connector-network.ts";
-import { GIT_CONFIGURATION_CONFIRMATION_REASON } from "./git-configuration-policy.ts";
 import { GIT_ENTRY_CONFIRMATION_REASON } from "./git-entry-policy.ts";
-import { GIT_HOOK_CONFIRMATION_REASON } from "./git-hook-policy.ts";
-import { GIT_HOOKS_PATH_CONFIRMATION_REASON } from "./git-hooks-path-policy.ts";
 import { LISTED_OUTSIDE_SANDBOX_REASON, OUTSIDE_SANDBOX_REASON } from "./outside-sandbox.ts";
-import { OUTSIDE_WRITE_REASON } from "./outside-write.ts";
 import { ACP_CREATE_CONFIRM } from "./pi-manager.ts";
 import type { PolicyRequest, PolicyResult } from "./types.ts";
 
@@ -85,6 +85,9 @@ export function mustAskNow(
       result.reason === DISPATCH_MODEL_CONFIRM ||
       result.reason === "memory_after_untrusted" ||
       result.reason === "memory_sensitive" ||
+      result.reason === "memory_cross_scope_move" ||
+      result.reason === "memory_project_file" ||
+      result.reason === "memory_permanent_delete" ||
       result.reason === OUTSIDE_WRITE_REASON ||
       result.reason === PRIVATE_NETWORK_REASON)
   );
@@ -100,6 +103,10 @@ const YOLO_RELEASABLE = new Set([
   "command_install_confirmation",
   "command_background_confirmation",
   "command_network_confirmation",
+  // A proven read-only Windows command reading outside the work folder is the same read the file
+  // tools make, and YOLO answers theirs; asking only here made the stricter proof the noisier
+  // path. Credential stores and other sensitive reads never reach this reason.
+  WINDOWS_FILE_READ_CONFIRMATION,
 ]);
 
 /** `mustAskNow` as seen by YOLO: the same list minus the command consents above. */

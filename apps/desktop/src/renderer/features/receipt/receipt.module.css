@@ -38,6 +38,12 @@
   gap: 6px 8px;
   padding: 8px 8px 8px 12px;
 }
+.origin {
+  margin: 0;
+  padding: 0 12px 8px;
+  color: var(--text2);
+  overflow-wrap: anywhere;
+}
 .icon {
   flex: none;
 }

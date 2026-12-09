@@ -249,7 +249,12 @@ export class SkillLinks {
                   sourceId: id,
                   ...(selection ? { selectionId: selection.selectionId } : {}),
                   skills: extracted.candidates.map(
-                    ({ path: _path, subpath: _subpath, ...candidate }) => ({
+                    ({
+                      path: _path,
+                      subpath: _subpath,
+                      installCommands: _installCommands,
+                      ...candidate
+                    }) => ({
                       ...candidate,
                       selected: extracted.candidates.length === 1,
                     }),
@@ -345,6 +350,7 @@ export class SkillLinks {
       try {
         const preview = await imports.previewPath(botId, candidate.path, "folder", deadline, {
           linkOrigin: origin,
+          installCommands: candidate.installCommands,
           ...(team
             ? { create: { expectedHash: team.expectedHash, importSource: team.source } }
             : {}),

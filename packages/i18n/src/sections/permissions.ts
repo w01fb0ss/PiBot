@@ -6,6 +6,7 @@ export const permissionsZh = {
   "permissions.serviceNotification": "系统通知",
   "permissions.serviceKeychain": "系统钥匙串",
   "permissions.servicePasteboard": "系统剪贴板",
+  "permissions.serviceProcessList": "进程列表",
   "permissions.serviceUnknown": "其他系统服务",
   "permissions.serviceOther": "系统服务 {service}",
   "permissions.sandboxRemembered": "隔离环境里记住的授权",
@@ -201,13 +202,23 @@ export const permissionsZh = {
   "approval.deny": "拒绝",
   "approval.allowOnce": "本次允许",
   "approval.allowRound": "这一轮都允许",
+  "approval.windowsConsentAgree": "同意并直接运行",
+  "approval.windowsConsentTitle": "在这台电脑上直接运行普通命令？",
+  "approval.windowsConsentBody":
+    "Windows 没有命令沙箱。同意后，Bot 在工作文件夹里运行的普通命令（比如构建、测试、git、安装依赖）可以直接运行，不用每条都确认。这些命令以你的 Windows 账户运行，能读写你有权访问的文件，也能联网。",
+  "approval.windowsConsentStillAsks":
+    "以下情况仍会先问你：删除工作文件夹以外或无法确认的文件、需要管理员权限、写到工作文件夹以外、涉及密钥或凭据目录、更改系统设置。",
+  "approval.windowsConsentScope":
+    "只在开启了自动批准、或选了「这一轮都允许」的对话里生效；同意后这一轮里的普通命令也会直接运行。每条直接运行的命令都会写进操作记录，随时可以在「设置 › 权限」撤回。",
+  "approval.windowsCommandsAsk":
+    "这台电脑尚未同意直接运行普通命令：开启自动批准后，这个任务里的普通命令仍会逐条询问。",
   "approval.allowRoundHint":
     "这一轮里同一类操作不再问你；危险、花钱、以你名义发送的仍会问。这一轮结束就恢复，不会记住。",
   "approval.allowAlways": "一直允许",
   "approval.alwaysHint": "「一直允许」：{scope}；可在这个 Bot 资料面板的「权限」里撤销",
   "approval.sandboxRememberHint":
     "「一直允许」：{scope}。可在「设置 › 权限 › 隔离环境里记住的授权」撤销。",
-  "approval.routineRememberHint": "{scope}。可在「例行任务」中编辑这项任务，移除授权并保存。",
+  "approval.routineRememberHint": "{scope}。可以随时在这项例行任务的「权限」里撤回。",
   "approval.revokeServiceHint": "前往设置撤销服务授权",
   "approval.systemServiceDetails": "查看系统服务标识",
   "approval.rememberPrograms":
@@ -245,11 +256,25 @@ export const permissionsZh = {
   "approval.whyAsk": "为什么要问",
   "approval.yoloSkip": "自动批准开着，但{reason}，每次都要你点头。",
   "approval.yoloSkip.danger": "这一步有危险",
+  "approval.yoloSkip.windows_delete_variable": "删除目标用了变量，无法确定要删哪里",
+  "approval.yoloSkip.windows_delete_wildcard": "删除目标包含通配符（* 或 ?），可能删到多个文件",
+  "approval.yoloSkip.windows_delete_piped": "删除目标来自管道，无法提前确定要删哪些文件",
+  "approval.yoloSkip.windows_delete_outside": "删除目标在这次命令的工作文件夹之外",
+  "approval.yoloSkip.windows_delete_protected":
+    "删除目标在受保护目录里（如 Pi Bot 数据目录、命令主目录、只读文件夹或系统目录）",
+  "approval.yoloSkip.windows_delete_workplace_root": "整目录删除的目标是工作文件夹本身或它的上级",
+  "approval.yoloSkip.windows_delete_dynamic":
+    "删除藏在动态写法或子命令里（如 cmd /c、脚本块、Invoke-Expression 或别名）",
+  "approval.yoloSkip.windows_delete_unparsed": "无法解析删除命令的目标路径",
   "approval.yoloSkip.send": "这一步会以你的名义发给别人",
   "approval.yoloSkip.paid": "这一步会花钱",
   "approval.yoloSkip.stop": "这一步会停掉正在进行的任务",
   "approval.yoloSkip.unknownAgentAction": "这是外部 agent 的操作，Pi Bot 认不出它要做什么",
-  "approval.yoloSkip.windows": "Windows 上这一步不在沙箱里运行",
+  "approval.yoloSkip.windows": "Windows 上这一步没有安全隔离",
+  "approval.yoloSkip.windowsConsent":
+    "自动批准开着，但这台电脑还没有同意直接运行普通命令。请在对话的自动批准说明中查看并确认这项同意。",
+  "approval.yoloSkip.windowsCommand": "无法确认这条 Windows 命令的影响范围",
+  "approval.yoloSkip.windowsRead": "这条 Windows 命令会读取工作文件夹之外的文件",
   "approval.yoloSkip.other": "这类操作",
   "approval.connectorTitle": "{bot}想用 {name} 读取：{tool}",
   "approval.secretChanged": "密钥已在别处更新，需要重新确认。请刷新待审批请求。",
@@ -286,6 +311,22 @@ export const permissionsZh = {
   "facts.value.topic_writable_scope":
     "选择「以后允许」会覆盖本话题当前的所有可写文件夹，不适用于其他话题；移除文件夹后不再覆盖。",
   "facts.value.incomplete_analysis": "无法完全确定会做什么，不能记住授权",
+  "facts.value.command_home": "命令里的 ~ / $HOME 指 Bot 自己的文件夹",
+  "facts.value.windows_opaque_variables":
+    "命令用了变量，Pi Bot 无法确定它会操作哪里或做什么，需要本次确认",
+  "facts.value.windows_delete_variable": "删除目标用了变量，Pi Bot 无法确定要删哪里，需要本次确认",
+  "facts.value.windows_delete_wildcard":
+    "删除目标包含通配符（* 或 ?），无法确定具体会删哪些文件，需要本次确认",
+  "facts.value.windows_delete_piped":
+    "删除目标来自管道传进来的对象，无法提前确定会删哪些文件，需要本次确认",
+  "facts.value.windows_delete_outside": "删除目标在这次命令的工作文件夹之外，需要本次确认",
+  "facts.value.windows_delete_protected":
+    "删除目标在受保护目录里（Pi Bot 数据目录、命令主目录、只读文件夹或系统目录），需要本次确认",
+  "facts.value.windows_delete_workplace_root":
+    "整目录删除的目标是工作文件夹本身或它的上级，需要本次确认",
+  "facts.value.windows_delete_dynamic":
+    "删除藏在动态写法或子命令里（如 cmd /c、-Command、脚本块、Invoke-Expression 或别名），需要本次确认",
+  "facts.value.windows_delete_unparsed": "无法解析删除命令的目标路径，需要本次确认",
   "facts.value.windows_unisolated":
     "Windows 没有命令沙箱。此命令将以你的账户运行，可以读写你有权访问的文件，也可以使用你的网络。",
   "facts.value.local_service":
@@ -533,6 +574,7 @@ export const permissionsZh = {
   "tool.sandboxRule.mach_lookup": "系统服务未开放",
   "tool.sandboxRule.keychain": "不允许访问系统钥匙串",
   "tool.sandboxRule.pasteboard": "不允许访问系统剪贴板",
+  "tool.sandboxRule.process_list": "沙箱里看不到其他程序的进程，查不到不代表没有",
   "tool.sandboxRule.dev_write": "不允许写入系统设备",
   "tool.sandboxRule.credential_store": "受保护的凭据目录不可读取",
   "tool.sandboxRule.bot_home": "受保护的凭据目录不可读取",
@@ -540,6 +582,11 @@ export const permissionsZh = {
   "tool.sandboxRule.write_root": "超出当前工作文件夹范围",
   "tool.sandboxRule.explicit_deny": "受保护的位置不可修改",
   "tool.sandboxRule.file_write": "不允许写入该位置",
+  "tool.sandboxRule.system_temp": "系统临时文件夹里的临时文件（如 diff 自动建的）不能写",
+  "tool.sandboxRule.shared_temp": "Pi Bot 留给其他任务的临时文件夹不能写",
+  "tool.sandboxRerun.done": "已由 Pi Bot 代为完成",
+  "tool.sandboxRerun.failed": "已由 Pi Bot 代为运行，命令返回了非 0 结果，详情看下面的回复",
+  "tool.sandboxRerun.refused": "没有获准由 Pi Bot 代为运行",
   "tool.sandboxRule.git_metadata": "受保护的 Git 配置不可修改",
   "tool.sandboxRule.git_hooks": "受保护的 Git 钩子不可修改",
   "tool.sandboxRule.git_config": "受保护的 Git 配置不可修改",
@@ -634,6 +681,7 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "permissions.serviceNotification": "System notifications",
   "permissions.serviceKeychain": "System keychain",
   "permissions.servicePasteboard": "System clipboard",
+  "permissions.serviceProcessList": "Process list",
   "permissions.serviceUnknown": "Other system service",
   "permissions.serviceOther": "System service {service}",
   "permissions.sandboxRemembered": "Remembered isolation permissions",
@@ -842,6 +890,16 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "approval.deny": "Deny",
   "approval.allowOnce": "Allow this time",
   "approval.allowRound": "Allow for this round",
+  "approval.windowsConsentAgree": "Agree and run directly",
+  "approval.windowsConsentTitle": "Run ordinary commands directly on this computer?",
+  "approval.windowsConsentBody":
+    "Windows has no command sandbox. If you agree, ordinary commands a Bot runs in its work folder (such as builds, tests, git and installing dependencies) can run without asking each time. They run under your Windows account, so they can read and change files you can access and use the network.",
+  "approval.windowsConsentStillAsks":
+    "Pi Bot still asks first before deleting files outside the work folder or files it can’t confirm, using administrator rights, writing outside the work folder, touching keys or credential folders, or changing system settings.",
+  "approval.windowsConsentScope":
+    "This applies only in conversations where Auto-approve is on or you chose “Allow for this round”; agreeing also lets this round’s ordinary commands run directly. Every command that runs directly is logged, and you can withdraw this anytime in Settings › Permissions.",
+  "approval.windowsCommandsAsk":
+    "This computer hasn’t agreed to run ordinary commands directly: with auto-approve on, this task’s ordinary commands still ask each time.",
   "approval.allowRoundHint":
     "Don't ask again about this kind of action until this round ends. Risky, paid and sent-as-you steps still ask. Nothing is remembered.",
   "approval.allowAlways": "Always allow",
@@ -850,7 +908,7 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "approval.sandboxRememberHint":
     "Always allow: {scope}. Revoke under Settings › Permissions › Remembered isolation permissions.",
   "approval.routineRememberHint":
-    "{scope}. To revoke, edit this routine in Routines, remove the permission and save.",
+    "{scope}. You can revoke it any time under this routine's Permissions.",
   "approval.revokeServiceHint": "Revoke service access in Settings",
   "approval.systemServiceDetails": "Show system service identifier",
   "approval.rememberPrograms":
@@ -888,12 +946,31 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "approval.whyAsk": "Why am I asked?",
   "approval.yoloSkip": "Auto-approve is on, but {reason}, so it always needs your OK.",
   "approval.yoloSkip.danger": "this step is risky",
+  "approval.yoloSkip.windows_delete_variable":
+    "the delete target uses a variable, so Pi Bot cannot tell what will be removed",
+  "approval.yoloSkip.windows_delete_wildcard":
+    "the delete target uses wildcards (* or ?) and could remove multiple files",
+  "approval.yoloSkip.windows_delete_piped":
+    "the delete target comes from a pipeline, so Pi Bot cannot tell in advance what will be removed",
+  "approval.yoloSkip.windows_delete_outside":
+    "the delete target is outside this command’s working folder",
+  "approval.yoloSkip.windows_delete_protected":
+    "the delete target is inside a protected folder (such as Pi Bot data, command home, a read-only root, or a system folder)",
+  "approval.yoloSkip.windows_delete_workplace_root":
+    "the recursive delete targets the working folder itself or one of its parents",
+  "approval.yoloSkip.windows_delete_dynamic":
+    "the delete is inside dynamic or nested syntax (such as cmd /c, a script block, Invoke-Expression, or an alias)",
+  "approval.yoloSkip.windows_delete_unparsed": "the delete target path could not be resolved",
   "approval.yoloSkip.send": "this step sends something to others in your name",
   "approval.yoloSkip.paid": "this step costs money",
   "approval.yoloSkip.stop": "this step stops work in progress",
   "approval.yoloSkip.unknownAgentAction":
     "this is an external agent's action Pi Bot cannot identify",
-  "approval.yoloSkip.windows": "on Windows this step runs outside the sandbox",
+  "approval.yoloSkip.windows": "this step runs without Windows command isolation",
+  "approval.yoloSkip.windowsConsent":
+    "Auto-approve is on, but this computer has not agreed to run ordinary commands directly. Review this consent in the conversation’s Auto-approve confirmation.",
+  "approval.yoloSkip.windowsCommand": "the effects of this Windows command cannot be verified",
+  "approval.yoloSkip.windowsRead": "this Windows command reads files outside the working folders",
   "approval.yoloSkip.other": "this kind of action",
   "approval.connectorTitle": "{bot} wants to use {name} to read: {tool}",
   "approval.secretChanged":
@@ -933,6 +1010,25 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
     "Remembering covers this topic’s current writable folders only, not other topics; removing a folder removes it from that scope.",
   "facts.value.incomplete_analysis":
     "The operation cannot be fully determined; permission cannot be remembered",
+  "facts.value.command_home": "~ / $HOME in the command refers to the Bot’s own folder",
+  "facts.value.windows_opaque_variables":
+    "The command uses variables, so Pi Bot cannot determine its target or effects; approve this call individually",
+  "facts.value.windows_delete_variable":
+    "The delete target uses a variable, so Pi Bot cannot tell what will be removed; approve this call individually",
+  "facts.value.windows_delete_wildcard":
+    "The delete target uses wildcards (* or ?), so Pi Bot cannot tell exactly which files will be removed; approve this call individually",
+  "facts.value.windows_delete_piped":
+    "The delete target comes from pipeline input, so Pi Bot cannot tell in advance what will be removed; approve this call individually",
+  "facts.value.windows_delete_outside":
+    "The delete target is outside this command’s working folder; approve this call individually",
+  "facts.value.windows_delete_protected":
+    "The delete target is inside a protected folder (Pi Bot data, command home, a read-only root, or a system folder); approve this call individually",
+  "facts.value.windows_delete_workplace_root":
+    "The recursive delete targets the working folder itself or one of its parents; approve this call individually",
+  "facts.value.windows_delete_dynamic":
+    "The delete is inside dynamic or nested syntax (such as cmd /c, -Command, a script block, Invoke-Expression, or an alias); approve this call individually",
+  "facts.value.windows_delete_unparsed":
+    "The delete target path could not be resolved; approve this call individually",
   "facts.value.windows_unisolated":
     "Windows has no command sandbox. This command runs under your account. It can read and write files you can access and use your network.",
   "facts.value.local_service":
@@ -1196,6 +1292,8 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "tool.sandboxRule.mach_lookup": "system service not allowed",
   "tool.sandboxRule.keychain": "system keychain access is not allowed",
   "tool.sandboxRule.pasteboard": "system clipboard access is not allowed",
+  "tool.sandboxRule.process_list":
+    "processes outside the sandbox can't be seen, so finding none proves nothing",
   "tool.sandboxRule.dev_write": "writing to system devices is not allowed",
   "tool.sandboxRule.credential_store": "protected credential folder cannot be read",
   "tool.sandboxRule.bot_home": "protected credential folder cannot be read",
@@ -1203,6 +1301,13 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "tool.sandboxRule.write_root": "outside the current working folder",
   "tool.sandboxRule.explicit_deny": "protected location cannot be changed",
   "tool.sandboxRule.file_write": "writing to this location is not allowed",
+  "tool.sandboxRule.system_temp":
+    "temporary files in the system temp folder (such as ones diff creates) cannot be written",
+  "tool.sandboxRule.shared_temp": "Pi Bot's temp folders for other tasks cannot be written",
+  "tool.sandboxRerun.done": "Done by Pi Bot on its behalf",
+  "tool.sandboxRerun.failed":
+    "Run by Pi Bot on its behalf; the command exited non-zero, see the reply below",
+  "tool.sandboxRerun.refused": "Pi Bot was not allowed to run it on its behalf",
   "tool.sandboxRule.git_metadata": "protected Git metadata cannot be changed",
   "tool.sandboxRule.git_hooks": "protected Git hooks cannot be changed",
   "tool.sandboxRule.git_config": "protected Git config cannot be changed",

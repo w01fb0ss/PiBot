@@ -7,10 +7,9 @@ import {
   type ToolInput,
   validateImageInputs,
 } from "@pibot/brain/orchestration-kit";
-import { type Group, HANDOFF_LIMIT, RpcError, type Run } from "@pibot/protocol-base";
+import { type Group, HANDOFF_LIMIT, RpcError } from "@pibot/protocol-base";
 import { AttachmentsRepo, BotsRepo, MessagesRepo } from "@pibot/storage";
 import { pauseGroupNow, resumeGroupNow } from "./group-chat-control.ts";
-import { continueGroup } from "./group-continuation.ts";
 import type { GroupService } from "./group-service.ts";
 import { reminderTarget, taskTarget } from "./group-task-targets.ts";
 
@@ -56,10 +55,7 @@ export class GroupTools {
           "External agent members take assigned tasks, not questions; use assign_task or ask another member / 外部 Agent 成员只接分配的任务，不回答提问：用 assign_task 或问其他成员",
         );
       if (this.service.deps.local.externalAgentProvider?.stepReadiness?.(bot.id) !== "ok")
-        throw new RpcError(
-          -32602,
-          "This external agent cannot run here yet (on Windows the user must confirm it first); give the task to another member / 这个外部 Agent 现在不能运行（Windows 上要用户先确认）：交给其他成员",
-        );
+        throw new GroupToolError("assignment_external_unavailable");
     }
     return bot;
   }
@@ -323,6 +319,7 @@ export class GroupTools {
               runId: context.runId,
             }).id;
           }
+          const senderName = new BotsRepo(this.service.deps.db).get(context.botId)?.name;
           const queueInput: QueueInput = {
             bot,
             conversationId,
@@ -333,6 +330,11 @@ export class GroupTools {
             cycleId: run.cycleId ?? undefined,
             automatic: true,
             kind: input.tool === "assign_task" ? "group_task" : "wake",
+            origin: {
+              origin: "bot",
+              originBotId: context.botId,
+              ...(senderName ? { originLabel: senderName } : {}),
+            },
             parentRunId: run.id,
             ancestry: [...run.ancestry, context.botId],
             triggerKey: key,
@@ -348,7 +350,9 @@ export class GroupTools {
             images: prepared?.images,
             imageGeneration: input.args.imageGeneration,
           };
-          const record = this.service.deps.chat.queue.insert(queueInput);
+          const record = queueInput.replyToRunId
+            ? this.service.wakes.admit(group.id, run.cycleId as string, "request", key, queueInput)
+            : this.service.deps.chat.queue.insert(queueInput);
           return { record, input: queueInput, task };
         },
         kind,
@@ -392,8 +396,9 @@ export class GroupTools {
           taskId: result.value.record.taskId,
           threadId: result.value.record.conversationId,
           ...(handoff ? { handoff: true } : {}),
-          notice:
-            "Queued, not an answer. End your turn; do not wait or poll. IDs/tool names are internal; do not show them to users. / 已排队，尚非回答。请结束本轮，不要等待或轮询；不要展示内部ID或工具名。",
+          notice: result.value.input?.replyToRunId
+            ? "Queued. If your next step depends on this reply, call todo_pause with reason waiting_tasks and end your turn. The reply will continue your turn; do not poll or show internal IDs. / 已排队。如果下一步需要这条回复，用 todo_pause 的 waiting_tasks 原因暂停，再结束本轮。收到回复后会继续。请勿轮询或展示内部 ID。"
+            : "Queued, not an answer. End your turn; do not wait or poll. IDs/tool names are internal; do not show them to users. / 已排队，尚非回答。请结束本轮，不要等待或轮询；不要展示内部ID或工具名。",
         }),
       };
     } finally {
@@ -448,9 +453,5 @@ export class GroupTools {
     } finally {
       if (external) this.service.completion.release(task.id);
     }
-  }
-
-  continue(record: Run, input: QueueInput) {
-    return continueGroup(this.service, record, input);
   }
 }

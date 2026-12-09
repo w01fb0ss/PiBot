@@ -482,6 +482,13 @@
   gap: 16px;
   min-width: 0;
 }
+/* A destination group: its card and the room-left line under it. */
+.memoryGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
 .hint {
   color: var(--text2);
   font-size: 12.5px;
@@ -557,6 +564,13 @@
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+}
+/* A text-only chip in a section title (整组改到), a little lower than the row chips. */
+.chip[data-plain] {
+  flex: none;
+  height: 26px;
+  padding: 0 7px 0 10px;
+  font-size: 12.5px;
 }
 .chip:hover,
 .chip[aria-expanded="true"] {

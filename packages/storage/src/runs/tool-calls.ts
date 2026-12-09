@@ -39,6 +39,11 @@ const columns = `t.id, t.message_id AS messageId, t.tool_call_id AS toolCallId, 
   t.input_translation AS inputTranslation, t.status, t.exit_code AS exitCode, t.duration_ms AS durationMs, t.log_path AS logPath,
   t.created_at AS createdAt, t.finished_at AS finishedAt, t.denial_reason AS denialReason,
   t.yolo_risk AS yoloRisk,
+  EXISTS(SELECT 1 FROM messages tm JOIN audit_log o ON o.run_id = tm.run_id
+    WHERE tm.id = t.message_id AND tm.run_id IS NOT NULL
+    AND o.kind IN ('connector.called','exec.started','exec.finished')
+    AND json_extract(o.detail, '$.toolCallId') = t.tool_call_id
+    AND json_extract(o.detail, '$.outsideSandbox') = 1) AS outsideSandbox,
   a.status AS approvalStatus, a.remembered AS approvalRemembered, a.risk AS approvalRisk, json_extract(a.request, '$.explanation') AS approvalExplanation,
   json_extract(a.request, '$.superseded') AS approvalSuperseded`;
 const source = "tool_calls t LEFT JOIN approvals a ON a.id = t.approval_id";
@@ -56,6 +61,7 @@ function parseTool(row: Record<string, unknown>): StoredToolCall {
     approvalExplanation,
     approvalSuperseded,
     yoloRisk,
+    outsideSandbox,
     ...record
   } = row;
   const codeAnalysis = readCodeAnalysis(codeAnalysisJson);
@@ -67,6 +73,7 @@ function parseTool(row: Record<string, unknown>): StoredToolCall {
       ...(inputTranslation ? { inputTranslation } : {}),
       ...(denialReason ? { denialReason: String(denialReason) } : {}),
       ...(yoloRisk ? { yolo: { risk: yoloRisk } } : {}),
+      ...(outsideSandbox === 1 ? { outsideSandbox: true } : {}),
       ...(approvalStatus
         ? {
             approval: {

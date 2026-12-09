@@ -1,3 +1,4 @@
+import { BotChannelsSection } from "@pibot/channels/ui";
 import {
   type Bot,
   canonicalImageModelId,
@@ -316,6 +317,7 @@ export function ProfileDetails({
       )}
       {/* Folders are chosen per conversation; the Bot only lists what it has used. */}
       <UsedFolders botId={bot.id} />
+      <BotChannelsSection bot={bot} />
     </div>
   );
 }

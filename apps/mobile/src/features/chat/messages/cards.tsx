@@ -21,7 +21,7 @@ import {
   isSecuritySettingsApproval,
 } from "../../approvals/card-facts.ts";
 import { useApprovalDeadline } from "../../approvals/use-approval-deadline.ts";
-import { canRemember, desktopOnly } from "../../approvals/use-approvals.ts";
+import { canRemember, needsSpecialReview } from "../../approvals/use-approvals.ts";
 
 /** Header row of an approval card; red on `dangerBg` when the request is dangerous. */
 export function ApprovalHeader({ approval, title }: { approval: Approval; title: string }) {
@@ -192,11 +192,11 @@ export function ApprovalInlineCard({
   const target = approvalTarget(approval, language, shared);
   const danger = approval.risk === "danger";
   const deadline = useApprovalDeadline(approval);
-  const desktop = desktopOnly(approval);
-  const canDecide = !disabled && !deadline.expired && !desktop;
+  const special = needsSpecialReview(approval);
+  const canDecide = !disabled && !deadline.expired && !special;
   const windowsDirectRun = isWindowsDirectRunApproval(approval);
   const directRun = windowsDirectRun || isDirectRunApproval(approval);
-  const review = directRun || isSecuritySettingsApproval(approval);
+  const review = special || directRun || isSecuritySettingsApproval(approval);
   const text = approvalText(approval, language);
   const explanation = approvalExplanation(approval, shared);
   const lead = approvalLead(approval, language);
@@ -246,7 +246,7 @@ export function ApprovalInlineCard({
           {shared("video.model")} · {model.value}
         </Text>
       )}
-      {(danger || explanation.summary || desktop || deadline.paused || deadline.expired) && (
+      {(danger || explanation.summary || deadline.paused || deadline.expired) && (
         <Text
           style={[
             type.caption,
@@ -260,7 +260,6 @@ export function ApprovalInlineCard({
           {[
             danger && shared("approval.danger"),
             explanation.summary,
-            desktop && t("desktopOnly"),
             (deadline.paused || deadline.expired) && deadline.label,
           ]
             .filter(Boolean)
@@ -284,7 +283,7 @@ export function ApprovalInlineCard({
           variant={review ? "prim" : "ghost"}
           onPress={onView}
         />
-        {!desktop && !review && (
+        {!review && (
           <>
             <Button title={t("deny")} disabled={!canDecide} onPress={onDeny} />
             {!deadline.paused && !danger && canRemember(approval) && (

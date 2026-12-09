@@ -1,6 +1,6 @@
 import type { Memory, MemoryOwner, MethodParams, MethodResults } from "@pibot/protocol";
 import { useT } from "@pibot/renderer-kit";
-import { Button, IconTile } from "@pibot/ui";
+import { Button, Chip, IconTile } from "@pibot/ui";
 import { useState } from "react";
 import { MemoryDetails } from "./MemoryDetails.tsx";
 import { MemoryEditor } from "./MemoryEditor.tsx";
@@ -46,7 +46,14 @@ export function MemoryEntry({
             disabled={busy}
             onClick={() => setEditing(memory)}
           >
-            <span className={styles.rowText}>{memory.text}</span>
+            <span className={styles.rowText}>
+              {memory.layer === "reference" && (
+                <Chip tone="teal" title={t("memorySettings.referenceHint")} data-memory-layer>
+                  {t("memorySettings.reference")}
+                </Chip>
+              )}{" "}
+              {memory.text}
+            </span>
             <small className={styles.meta}>
               {presentation?.botName
                 ? t("memorySettings.rememberedBy", { name: presentation.botName })
@@ -79,6 +86,31 @@ export function MemoryEntry({
                 <IconTile icon="audit" tone="teal" size="sm" />
                 {t("memorySettings.details")}
               </Button>
+              {!memory.archivedAt && (
+                <Button
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() =>
+                    void change({
+                      action: "layer",
+                      id: memory.id,
+                      expected: memory,
+                      layer: memory.layer === "reference" ? "resident" : "reference",
+                    })
+                  }
+                >
+                  <IconTile
+                    icon={memory.layer === "reference" ? "pin" : "box"}
+                    tone="teal"
+                    size="sm"
+                  />
+                  {t(
+                    memory.layer === "reference"
+                      ? "memorySettings.makeResident"
+                      : "memorySettings.makeReference",
+                  )}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 disabled={busy}

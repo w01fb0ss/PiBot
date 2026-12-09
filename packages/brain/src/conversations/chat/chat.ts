@@ -7,6 +7,7 @@ import {
   type AgentErrorCode,
   type AttachmentInput,
   type Bot,
+  type DraftTopicOptions,
   type ExecutionMode,
   type FolderSelection,
   type KernelEvents,
@@ -17,6 +18,7 @@ import {
   type Peer,
   RpcError,
   RpcErrorCodes,
+  type RunOriginRecord,
 } from "@pibot/protocol-base";
 import {
   AuditRepo,
@@ -34,6 +36,11 @@ import {
   transaction,
 } from "@pibot/storage";
 import { abortable } from "../../core/abort.ts";
+import {
+  assertDraftYoloSupported,
+  type DraftYoloCommit,
+  enableDraftConversationYolo,
+} from "../../core/draft-yolo.ts";
 import { activeGroup } from "../../core/group-access.ts";
 import { resolvePersonaLanguage } from "../../core/personas/language.ts";
 import type { BrainRedactor } from "../../core/privacy.ts";
@@ -43,7 +50,11 @@ import {
   verifyDispatchFolder,
 } from "../../resources/workplaces/dispatch-folder.ts";
 import { attachmentModelForBot, validateImageInputs } from "../../runtime/media/image-preflight.ts";
-import { topicModel, validateModelOverride } from "../../runtime/models/run-model.ts";
+import {
+  topicModel,
+  validateModelOverride,
+  withModelOverride,
+} from "../../runtime/models/run-model.ts";
 import { republishQueuedWorkflows } from "../../runtime/queue/queued-recovery.ts";
 import { RunQueue } from "../../runtime/queue/run-queue.ts";
 import type { WorkflowRun } from "../../runtime/workflows/workflow-prepare.ts";
@@ -84,6 +95,10 @@ export class ChatService {
     attachmentHost?: AttachmentHost,
     readonly local?: LocalService,
     private readonly requireCredentials?: (provider: string) => Promise<void>,
+    originHooks?: {
+      requestOrigin: () => RunOriginRecord | undefined;
+      runDetached: (action: () => void) => void;
+    },
   ) {
     this.bots = new BotsRepo(db);
     this.conversations = new ConversationsRepo(db);
@@ -94,6 +109,7 @@ export class ChatService {
       dataDir,
       attachmentHost,
       local ? () => local.office : undefined,
+      logger,
     );
     this.queue = new RunQueue({
       db,
@@ -105,6 +121,8 @@ export class ChatService {
       local,
       language: () => this.language(),
       isOpen: (id) => this.openedConversation === id,
+      requestOrigin: originHooks?.requestOrigin,
+      runDetached: originHooks?.runDetached,
     });
     this.queue.preparing = (botId, conversationId) =>
       this.preparing.has(`${botId}:${conversationId}`);
@@ -289,12 +307,12 @@ export class ChatService {
     });
   }
 
-  sendSlashHelp(
+  async sendSlashHelp(
     params: KernelMethodParams["chat.send"],
     request: { command?: string },
     display: UserMessageDisplay,
     requestSignal: AbortSignal,
-  ): KernelMethodResults["chat.send"] | undefined {
+  ): Promise<KernelMethodResults["chat.send"] | undefined> {
     const local = this.local;
     if (
       !local ||
@@ -305,8 +323,18 @@ export class ChatService {
       return undefined;
     if (this.stopping || !this.interactive)
       throw new RpcError(-32001, "Interactive client unavailable");
-    const { groupId, threadId, topicId, newTopic, initialMode, workplace, replyToMessageId } =
-      params;
+    const {
+      groupId,
+      threadId,
+      topicId,
+      newTopic,
+      initialMode,
+      workplace,
+      draftOptions,
+      replyToMessageId,
+    } = params;
+    if (draftOptions && !newTopic) throw new RpcError(-32602, "Draft options require a new topic");
+    assertDraftYoloSupported(local, draftOptions);
     const lookup = (id: string) => {
       const bot = this.bots.get(id);
       return bot && !bot.archivedAt && !this.retired.has(id) ? bot : undefined;
@@ -373,6 +401,18 @@ export class ChatService {
       );
     }
     const signal = AbortSignal.any([requestSignal, this.shutdown.signal]);
+    if (newTopic && draftOptions?.modelOverride)
+      await validateModelOverride(
+        {
+          agent: this.agent,
+          credentials: this.requireCredentials,
+          images: local.imageProvider,
+        },
+        speaker,
+        draftOptions.modelOverride,
+        () => false,
+        signal,
+      );
     const body = slashHelpText(
       local,
       { bots, defaultBotId: speaker.id, groupId, conversationId, initialMode },
@@ -382,6 +422,7 @@ export class ChatService {
     );
     if (!body) return undefined;
     signal.throwIfAborted();
+    let yoloCommitted: DraftYoloCommit | undefined;
     const [id, user, reply] = transaction(this.db, () => {
       const selection = workplace ?? (newTopic ? local.workplaces.initial(speaker.id) : undefined);
       const id =
@@ -392,6 +433,27 @@ export class ChatService {
         }).id;
       if (newTopic) {
         this.conversations.switchTopic(speaker.id, id);
+        if (draftOptions?.modelOverride) {
+          this.conversations.setTopicModel(id, draftOptions.modelOverride);
+          new AuditRepo(this.db, this.redactor).append({
+            botId: speaker.id,
+            kind: "topic.model_override",
+            summary: "Topic model set / 已设置话题模型",
+            detail: {
+              actor: "user",
+              conversationId: id,
+              reasonCode: "set",
+              providerId: draftOptions.modelOverride.provider,
+              modelId: draftOptions.modelOverride.id,
+            },
+          });
+        }
+        if (draftOptions?.yolo)
+          yoloCommitted = enableDraftConversationYolo(
+            local,
+            id,
+            draftOptions.windowsYoloAcknowledged === true,
+          );
         if (initialMode)
           local.execution.initialize({ botId: speaker.id, conversationId: id }, initialMode);
       }
@@ -414,6 +476,9 @@ export class ChatService {
       });
       return [id, user, reply] as const;
     });
+    if (yoloCommitted?.updatedSettings)
+      this.peer.emit("settings.changed", yoloCommitted.updatedSettings);
+    if (yoloCommitted) this.peer.emit("conversations.yolo.changed", yoloCommitted.state);
     this.openConversation(id);
     if (groupId) this.peer.emit("groups.changed", { groupId, reason: "updated" });
     this.peer.emit("sidebar.changed", {
@@ -446,6 +511,7 @@ export class ChatService {
     display?: UserMessageDisplay,
     imageGeneration?: KernelMethodParams["chat.send"]["imageGeneration"],
     dispatchTopic?: DispatchTopicOptions,
+    draftOptions?: DraftTopicOptions,
   ) {
     const pending = this.prepare(
       botId,
@@ -462,6 +528,7 @@ export class ChatService {
       display,
       imageGeneration,
       dispatchTopic,
+      draftOptions,
     );
     this.preflights.set(pending, botId);
     void pending.finally(() => this.preflights.delete(pending)).catch(() => {});
@@ -602,12 +669,15 @@ export class ChatService {
     display?: UserMessageDisplay,
     imageGeneration?: KernelMethodParams["chat.send"]["imageGeneration"],
     dispatchTopic?: DispatchTopicOptions,
+    draftOptions?: DraftTopicOptions,
   ) {
     if (dispatchTopic && (!newTopic || !this.local))
       throw new RpcError(-32602, "dispatch_topic_unavailable");
     if (topicId && this.local?.tasks.tasks.isInternalConversation(topicId))
       throw new RpcError(-32602, "Unknown topic");
     if (initialMode && !newTopic) throw new RpcError(-32602, "Initial mode requires a new topic");
+    if (draftOptions && !newTopic) throw new RpcError(-32602, "Draft options require a new topic");
+    assertDraftYoloSupported(this.local, draftOptions);
     if (this.stopping || !this.interactive)
       throw new RpcError(-32001, "Interactive client unavailable");
     this.queue.capacity([botId]);
@@ -654,7 +724,23 @@ export class ChatService {
         newTopic && this.local ? (workplace ?? this.local.workplaces.initial(botId)) : null;
       if (folders?.writable?.length && this.local)
         await this.local.workplaces.context(botId, signal, { selection: folders });
-      const effective = selected ? topicModel(bot, selected) : bot;
+      if (draftOptions?.modelOverride)
+        await validateModelOverride(
+          {
+            agent: this.agent,
+            credentials: this.requireCredentials,
+            images: this.local?.imageProvider,
+          },
+          bot,
+          draftOptions.modelOverride,
+          () => false,
+          signal,
+        );
+      const effective = selected
+        ? topicModel(bot, selected)
+        : draftOptions?.modelOverride
+          ? withModelOverride(bot, draftOptions.modelOverride)
+          : bot;
       const deferredDispatchModel =
         !!dispatchTopic?.model ||
         (!!dispatchTopic &&
@@ -731,6 +817,7 @@ export class ChatService {
       if (dispatchFolder && this.local)
         await verifyDispatchFolder(this.local, botId, dispatchFolder, signal);
       const previousTopic = newTopic ? this.conversations.currentDmIfPresent(botId)?.id : undefined;
+      let yoloCommitted: DraftYoloCommit | undefined;
       const [conversation, user, record] = transaction(this.db, () => {
         resolveMessageQuote(
           this.db,
@@ -757,6 +844,29 @@ export class ChatService {
         if (JSON.stringify(conversation.modelOverride) !== JSON.stringify(selected?.modelOverride))
           throw new RpcError(RpcErrorCodes.busy, "model_override_changed");
         if (newTopic) this.conversations.switchTopic(botId, conversation.id);
+        if (newTopic && draftOptions?.modelOverride) {
+          this.conversations.setTopicModel(conversation.id, draftOptions.modelOverride);
+          new AuditRepo(this.db, this.redactor).append({
+            botId: bot.id,
+            kind: "topic.model_override",
+            summary: "Topic model set / 已设置话题模型",
+            detail: {
+              actor: "user",
+              conversationId: conversation.id,
+              reasonCode: "set",
+              providerId: draftOptions.modelOverride.provider,
+              modelId: draftOptions.modelOverride.id,
+            },
+          });
+        }
+        if (newTopic && draftOptions?.yolo) {
+          if (!this.local) throw new RpcError(-32001, "Yolo service unavailable");
+          yoloCommitted = enableDraftConversationYolo(
+            this.local,
+            conversation.id,
+            draftOptions.windowsYoloAcknowledged === true,
+          );
+        }
         if (dispatchTopic) {
           new TopicsRepo(this.db).rename(botId, conversation.id, dispatchTopic.title);
           dispatchTopic.recordWorkplace?.(conversation.id);
@@ -786,11 +896,16 @@ export class ChatService {
           userMessageId: user.id,
           text,
           ...(workflow ? { workflow } : {}),
+          ...(display?.runOrigin ? { origin: display.runOrigin } : {}),
         });
         return [conversation, user, record] as const;
       });
       accepted = true;
-      this.openConversation(conversation.id, previousTopic);
+      if (yoloCommitted?.updatedSettings)
+        this.peer.emit("settings.changed", yoloCommitted.updatedSettings);
+      if (yoloCommitted) this.peer.emit("conversations.yolo.changed", yoloCommitted.state);
+      if (display?.inputOrigin !== "channel" || display.channel?.role !== "authorized")
+        this.openConversation(conversation.id, previousTopic);
       this.queue.publish(record, {
         userInitiated: true,
         bot,
@@ -884,6 +999,10 @@ export class ChatService {
     this.retired.delete(botId);
     this.queue.retired.delete(botId);
     this.local?.background.foreground.restore(botId);
+  }
+  /** The conversation the desktop shows; messaging-app notices skip what the person is reading. */
+  openedConversationId(): string | undefined {
+    return this.openedConversation;
   }
   openConversation(conversationId: string, previousTopic = this.openedConversation) {
     if (this.local?.tasks.tasks.isInternalConversation(conversationId))

@@ -10,6 +10,7 @@ import { ConnectionPicker } from "./ConnectionPicker.tsx";
 import { skillError } from "./presentation.ts";
 import { SavedPlans } from "./SavedPlans.tsx";
 import { SkillDetail } from "./SkillDetail.tsx";
+import { UnusedProgramsNotice } from "./SkillProgramSetup.tsx";
 import { ListFooter, SkillRow } from "./SkillRowParts.tsx";
 import styles from "./skills.module.css";
 import { useRoleName } from "./use-role-name.ts";
@@ -61,6 +62,8 @@ export function SkillsSection({
   const [picking, setPicking] = useState(false);
   const [runSkill, setRunSkill] = useState<string>();
   const [removing, setRemoving] = useState<Skill>();
+  // Imported sibling skills the last switch-on also turned on, said once under the list.
+  const [alsoOn, setAlsoOn] = useState<string[]>();
   // Only a saved plan is edited.
   const [editWorkflow, setEditWorkflow] = useState<{ skillId: string }>();
   const workflows = useWorkflows(botId, groupId);
@@ -74,6 +77,7 @@ export function SkillsSection({
     setPicking(false);
     setEditWorkflow(undefined);
     setRemoving(undefined);
+    setAlsoOn(undefined);
   }, [peer, botId, groupId]);
   // After the reset above, which also runs on mount.
   useEffect(() => {
@@ -95,7 +99,10 @@ export function SkillsSection({
       () => peer.call("skills.setEnabled", { groupId, skillId, enabled }),
       skillError,
     );
-    if (result?.id === skillId) own.replace(result);
+    if (result?.id !== skillId) return;
+    const { alsoEnabled, ...skill } = result;
+    own.replace(skill);
+    setAlsoOn(alsoEnabled?.length ? alsoEnabled : undefined);
   };
   const remove = async (skill: Skill) => {
     if (!peer) return;
@@ -109,17 +116,20 @@ export function SkillsSection({
   };
   if (open)
     return (
-      <SkillDetail
-        groupId={groupId}
-        skillId={open}
-        botId={botId}
-        botName={botName}
-        send={send}
-        back={() => {
-          setOpen(undefined);
-          reload();
-        }}
-      />
+      <>
+        <UnusedProgramsNotice />
+        <SkillDetail
+          groupId={groupId}
+          skillId={open}
+          botId={botId}
+          botName={botName}
+          send={send}
+          back={() => {
+            setOpen(undefined);
+            reload();
+          }}
+        />
+      </>
     );
   // Saved plans are the own skills saved from a passed dynamic plan (provenance recorded
   // only by that save path); every other own skill, old contract skills included, is here.
@@ -133,6 +143,8 @@ export function SkillsSection({
   const run = allowWorkflowRun ? (skillId: string) => setRunSkill(skillId) : undefined;
   return (
     <>
+      {/* Same position as in the detail branch, so a removal there keeps the offer here. */}
+      <UnusedProgramsNotice />
       <section className={styles.section} aria-label={t("skills.section.mine")}>
         <div className={styles.head}>
           <h2>{t("skills.section.mine")}</h2>
@@ -163,6 +175,11 @@ export function SkillsSection({
               />
             ))}
           </div>
+        )}
+        {alsoOn && (
+          <p role="status" className={styles.note}>
+            {t("skills.alsoEnabled", { names: alsoOn.join(", ") })}
+          </p>
         )}
         {removing && (
           <div className={styles.confirm}>

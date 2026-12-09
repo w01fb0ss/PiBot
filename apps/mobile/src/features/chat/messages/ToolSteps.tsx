@@ -1,4 +1,5 @@
 import {
+  isQuietStep,
   toolDenialReason,
   toolGroupSummary,
   toolNameKey,
@@ -69,16 +70,19 @@ function Step({ tool }: { tool: Tool }) {
  * Tool activity of a reply as flat rows, never a bubble (desktop tool group): one summary line
  * that folds the finished steps; a step in progress stays visible while folded.
  */
-export function ToolSteps({ tools }: { tools: NonNullable<Message["tools"]> }) {
+export function ToolSteps({ tools: all }: { tools: NonNullable<Message["tools"]> }) {
   const colors = useColors(),
     shared = useSharedText();
   const [open, setOpen] = useState(false);
+  // Same steps and count as the desktop: the tool lookup is internal (client-core isQuietStep).
+  const tools = all.filter((tool) => !isQuietStep(tool));
   const summary = toolGroupSummary(tools, shared);
   const running = tools.filter((tool) => tool.status === "pending" || tool.status === "running");
   const refused = tools.filter(
     (tool) => tool.denialReason === "external_agent_explicit_always_required",
   );
   const finished = tools.filter((tool) => !running.includes(tool) && !refused.includes(tool));
+  if (!tools.length) return null;
   return (
     <View style={{ alignSelf: "stretch" }}>
       <Pressable

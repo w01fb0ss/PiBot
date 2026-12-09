@@ -51,6 +51,21 @@ export function registerAcpRpc(ctx: {
         ? event.botId
         : ctx.bots.getMain()?.id;
     if (!botId) throw new RpcError(RpcErrorCodes.closed, "acp_bot_unavailable");
+    const attached = ctx.acp?.state();
+    const activeClient =
+      client ??
+      (attached?.connected
+        ? {
+            name: ctx.redactor.redact(attached.client.name).slice(0, 120),
+            version: ctx.redactor.redact(attached.client.version).slice(0, 100),
+          }
+        : undefined);
+    const originLabel = activeClient?.name
+      ? (activeClient.version && activeClient.version !== "unknown"
+          ? `${activeClient.name} ${activeClient.version}`
+          : activeClient.name
+        ).slice(0, 200)
+      : undefined;
     ctx.audit.append({
       botId,
       kind: event.kind,
@@ -58,10 +73,16 @@ export function registerAcpRpc(ctx: {
       detail:
         event.kind === "acp.session.new" || event.kind === "acp.session.attach"
           ? {
+              origin: "editor_acp",
+              ...(originLabel ? { originLabel } : {}),
               conversationId: event.topicId,
               acpFolders: event.folders.map((path) => ctx.redactor.redact(path).slice(0, 32768)),
             }
-          : { acpClient: client },
+          : {
+              origin: "editor_acp",
+              ...(originLabel ? { originLabel } : {}),
+              acpClient: client,
+            },
     });
     if (event.kind !== "acp.session.new" && event.kind !== "acp.session.attach") {
       ctx.peer.emit("acp.changed", state());

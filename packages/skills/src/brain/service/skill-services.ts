@@ -7,9 +7,15 @@ import {
 } from "@pibot/brain/kit";
 import { RpcError, RpcErrorCodes } from "@pibot/skills-contract/full";
 import { AuditRepo, BackgroundTaskHealthRepo } from "@pibot/storage";
+import { SkillCatalogRepo, type SkillRecord } from "../../store/index.ts";
 import { SharedSkillPackages } from "./shared-packages.ts";
+import { declaredSkillBins, skillProgramNames } from "./skill-cli.ts";
 import { SkillRuntimeService } from "./skill-runtime.ts";
 import { SkillService } from "./skill-service.ts";
+import { type SkillToolAudit, SkillToolService } from "./skill-tools.ts";
+
+const MAX_PROGRAM_CACHE = 1000;
+const MAX_USAGE_SCAN = 2000;
 
 /**
  * One private store and an LRU of group stores. Group writes never reach the private store; for
@@ -20,7 +26,11 @@ export class SkillServices {
   readonly packages: SharedSkillPackages;
   /** One store of prepared runtimes for every skill of this Bot, groups included. */
   readonly runtime: SkillRuntimeService;
+  /** Command-line programs Pi Bot installed for skills, shared by every Bot and group. */
+  readonly tools: SkillToolService;
   private readonly groups = new Map<string, SkillService>();
+  /** Program names per skill row version, so a command does not reread unchanged SKILL.md files. */
+  private readonly programCache = new Map<string, readonly string[]>();
   private readonly writes = new Map<
     string,
     { identity: string; promise: Promise<unknown>; settled: boolean }
@@ -77,9 +87,19 @@ export class SkillServices {
         else if (input.result === "ready") health.recover("skill_runtime", input.skillId);
       },
     });
+    this.tools = new SkillToolService({
+      dataDir: ctx.dataDir,
+      platform: process.platform,
+      uv: this.runtime.uv,
+      proxy: ctx.local.deps.proxy,
+      local: ctx.local,
+      logger: ctx.logger,
+      audit: (input) => SkillServices.auditTool(ctx, input),
+    });
     this.skills = new SkillService({
       packages: this.packages,
       ...ctx,
+      tools: this.tools,
       roleSkillLabels: (botId, name, description) =>
         ctx.ports
           ?.get<BuiltinMethodsPort>("builtin-methods")
@@ -124,6 +144,7 @@ export class SkillServices {
           ...this.ctx,
           dataDir: join(this.ctx.dataDir, "groups", groupId),
           packages: this.packages,
+          tools: this.tools,
           roleSkillLabels: (botId, name, description) =>
             this.ctx.ports
               ?.get<BuiltinMethodsPort>("builtin-methods")
@@ -145,6 +166,101 @@ export class SkillServices {
     this.groups.delete(groupId);
     this.groups.set(groupId, skills);
     return skills;
+  }
+  private static auditTool(ctx: CapabilityContext, input: SkillToolAudit) {
+    const summary = {
+      requested: "Offered to install a program a skill needs / 提议安装技能需要的程序",
+      approved: "Approved installing a program for a skill / 已确认为技能安装程序",
+      declined: "Declined installing a program for a skill / 未安装技能需要的程序",
+      installed: "Installed a program for a skill / 已为技能安装程序",
+      failed: "Program installation failed / 程序安装失败",
+      removed: "Removed a program Pi Bot installed / 已移除 Pi Bot 安装的程序",
+    }[input.result];
+    new AuditRepo(ctx.db, ctx.redactor).append({
+      botId: input.botId,
+      kind: "skill.tool.installed",
+      summary,
+      detail: {
+        target: input.skillName.slice(0, 200),
+        // Only a click on this computer's card plans, confirms or removes a program (ACP is
+        // refused); the offer and the install itself are Pi Bot's own work.
+        actor: ["approved", "declined", "removed"].includes(input.result) ? "user" : "system",
+        skillTool: {
+          program: input.program,
+          manager: input.manager,
+          package: input.package,
+          ...(input.version ? { version: input.version } : {}),
+          source: input.source,
+          result: input.result,
+          ...(input.reasonCode ? { reasonCode: input.reasonCode.slice(0, 64) } : {}),
+        },
+      },
+    });
+  }
+  /** Program names a skill uses: its declared list, else the commands its text shows running. */
+  async skillPrograms(
+    service: SkillService,
+    record: SkillRecord,
+    signal: AbortSignal,
+  ): Promise<readonly string[]> {
+    const key = `${service.groupId ?? ""}:${record.id}:${record.updatedAt}`;
+    const cached = this.programCache.get(key);
+    if (cached) return cached;
+    const { document, text } = await service.documentWithText(record, signal);
+    const declared = declaredSkillBins(text);
+    const names = declared.length ? declared : skillProgramNames(document.body);
+    this.programCache.set(key, names);
+    while (this.programCache.size > MAX_PROGRAM_CACHE) {
+      const oldest = this.programCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.programCache.delete(oldest);
+    }
+    return names;
+  }
+  /**
+   * Programs Pi Bot installed that this Bot's enabled skills use, for its command PATH. With no
+   * installed program (the usual case) no skill file is read at all.
+   */
+  async commandToolIds(
+    botId: string,
+    groupId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<string[]> {
+    if (!(await this.tools.list()).length) return [];
+    const service = this.effectiveFor(botId, groupId);
+    const programs = new Set<string>();
+    for (const record of service.repo.enabledForPrompt(botId).slice(0, 100)) {
+      signal.throwIfAborted();
+      try {
+        for (const name of await this.skillPrograms(service, record, signal)) programs.add(name);
+      } catch {
+        signal.throwIfAborted();
+        // An unreadable or concurrently removed skill names no program for this command.
+      }
+    }
+    return this.tools.toolIds(programs);
+  }
+  /**
+   * Every program any saved skill (any Bot, any group, on or off) uses. Undefined when a skill
+   * could not be read: a program is only offered for removal when nothing could still need it.
+   */
+  async usedPrograms(signal: AbortSignal): Promise<Set<string> | undefined> {
+    const used = new Set<string>();
+    const copies = new SkillCatalogRepo(this.ctx.db).liveCopies(MAX_USAGE_SCAN + 1);
+    if (copies.length > MAX_USAGE_SCAN) return undefined;
+    for (const copy of copies) {
+      signal.throwIfAborted();
+      try {
+        const service = this.skillsFor(copy.groupId ?? undefined);
+        const record = service.repo.get(copy.id);
+        if (!record) continue;
+        for (const name of await this.skillPrograms(service, record, signal)) used.add(name);
+      } catch {
+        signal.throwIfAborted();
+        return undefined;
+      }
+    }
+    return used;
   }
   /**
    * Keeps an interactive write's result for safe timeout reconciliation. The digest binds a

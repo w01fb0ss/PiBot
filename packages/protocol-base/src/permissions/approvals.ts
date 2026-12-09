@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ComputerApprovalRequestSchema } from "../computer/apps.ts";
-import { DraftMetadataSchema } from "../connectors/drafts.ts";
+import { DraftContentSchema, DraftMetadataSchema } from "../connectors/drafts.ts";
 import { ConnectorNetworkSiteSchema } from "../connectors/network.ts";
 import { IdSchema } from "../core/ids.ts";
 import { BotPageSchema, PageSchema } from "../core/page.ts";
@@ -9,6 +9,10 @@ import { ModelPreferenceSchema } from "../providers/providers.ts";
 import { GrantScopeSchema } from "./grants.ts";
 import { PolicyStepSchema } from "./policy-explain.ts";
 import { CategorySchema, DomainSchema, IsolationSchema } from "./settings.ts";
+import {
+  RoutineNonRememberableReasonSchema,
+  RoutinePreauthInputSchema,
+} from "./unattended-preauth.ts";
 
 const text = z.string().min(1);
 const time = z.iso.datetime();
@@ -74,6 +78,12 @@ export const ApprovalSchema = z
     source: z.enum(["chat", "routine", "trial"]).optional(),
     routineRunId: IdSchema.nullable().optional(),
     canPreauthorize: z.boolean().optional(),
+    /** Primary action hint for routine cards: "Always allow for this routine" is primary, "only once" secondary. */
+    preauthorizeDefault: z.literal(true).optional(),
+    /** Narrowed scope (folder, command/script hash, domain, app) remembered when preauthorize is chosen. */
+    preauthorizeScope: RoutinePreauthInputSchema.optional(),
+    /** Why this routine/trial operation cannot be remembered into routine pre-authorizations. */
+    nonPreauthorizableReason: RoutineNonRememberableReasonSchema.optional(),
     category: ApprovalCategorySchema,
     risk: RiskSchema,
     title: text,
@@ -151,6 +161,16 @@ export const ApprovalSchema = z
      * chooses on the card ("auto-approve this task"), answered with `autoApproveTask`.
      */
     taskAutoApprove: z.literal(true).optional(),
+    /**
+     * Windows only, set when this computer has not agreed to run ordinary commands directly: on a
+     * dispatch card, auto-approve would still leave the task's commands asking.
+     */
+    windowsCommandsAsk: z.literal(true).optional(),
+    /**
+     * An ordinary Windows command card on a computer without that consent: "Agree and run
+     * directly" records the consent and allows this round, answered with `grantWindowsConsent`.
+     */
+    windowsConsentOffer: z.literal(true).optional(),
     expiresAt: time,
     isolation: IsolationSchema,
     status: ApprovalStatusSchema,
@@ -170,7 +190,9 @@ export const ApprovalSchema = z
       (source === "chat" ||
         !a.canRemember ||
         (a.category === "send_out" && a.draft?.canRememberTool === true)) &&
-      (!a.canPreauthorize || (source === "routine" && a.risk === "normal"))
+      (!a.canPreauthorize || (source === "routine" && a.risk === "normal")) &&
+      (!a.preauthorizeDefault || a.canPreauthorize === true) &&
+      (!a.preauthorizeScope || a.canPreauthorize === true)
     );
   }, "Invalid approval origin")
   .refine(
@@ -249,7 +271,22 @@ export const ApprovalPageSchema = BotPageSchema.extend({
 });
 const _botId = z.strictObject({ botId: IdSchema });
 const ok = z.strictObject({ ok: z.literal(true) });
+export const PhoneDraftReviewSchema = z.strictObject({
+  kind: z.literal("draft"),
+  content: DraftContentSchema,
+  target: DraftMetadataSchema.shape.target,
+  contentDigest: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type PhoneDraftReview = z.output<typeof PhoneDraftReviewSchema>;
 export const ApprovalMethods = {
+  "approvals.phoneReview": {
+    params: z.strictObject({ id: IdSchema }),
+    result: z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("desktop") }),
+      z.strictObject({ kind: z.literal("ready") }),
+      PhoneDraftReviewSchema,
+    ]),
+  },
   "approvals.addWritableFolder": {
     params: z.strictObject({ id: IdSchema }),
     result: z.strictObject({ added: z.boolean() }),
@@ -272,6 +309,8 @@ export const ApprovalMethods = {
       allowSession: z.boolean().optional(),
       /** "Allow this kind for the rest of this round": the card's category, this run only. */
       allowRun: z.literal(true).optional(),
+      /** With `allowRun` on a `windowsConsentOffer` card: also record this computer's consent. */
+      grantWindowsConsent: z.literal(true).optional(),
       /** Dispatch card: turn YOLO on in the topic the dispatched task opens. */
       autoApproveTask: z.literal(true).optional(),
       conversationId: IdSchema.optional(),

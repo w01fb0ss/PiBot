@@ -9,6 +9,8 @@ export const settingsPagesZh = {
   "models.contextShort": "上下文 {count} tokens",
   "search.keySaved": "已保存；要换就填新的",
   "search.removeShort": "移除",
+  "search.clearKey": "清除已保存的 API Key，仍使用 You.com",
+  "search.clearKeyShort": "清除 Key",
   "settings.lead.general": "语言、外观、启动和本机数据。",
   "settings.lead.models": "内置的模型厂商，或接本机模型和你自己的网关。",
   "settings.lead.computer": "随时停止，哪些应用不能碰，截图留多久。",
@@ -23,6 +25,8 @@ export const settingsPagesZh = {
   "search.sends.tavily": "查询词发给 Tavily（api.tavily.com），用你的 API Key。",
   "search.sends.keenable":
     "查询词发给 Keenable（api.keenable.ai），用你的 API Key。Keenable 在默认数据政策下会记录搜索请求；填 Key 不会关闭记录。",
+  "search.sends.you":
+    "查询词发给 You.com。没有 Key 时发到 api.you.com（免费额度大约每天 100 次）；保存 API Key 后发到 ydc-index.io。",
   "search.sends.searxng": "查询词只发给你填的 SearXNG 服务地址。",
   "search.rechoose": "查询词会发给 {provider}；再点一次上面选中的这项即同意并启用。",
   "search.detail.keyless": "先试 DuckDuckGo，不通时换 Bing。",
@@ -31,6 +35,8 @@ export const settingsPagesZh = {
   "search.detail.brave": "填好 API Key，离开输入框就保存。",
   "search.detail.tavily": "填好 API Key，离开输入框就保存。",
   "search.detail.keenable": "填好 API Key，离开输入框就保存。",
+  "search.detail.you":
+    "不用 Key 也可以用，免费额度大约每天 100 次。要更高额度再填 API Key，离开输入框就保存。",
   "search.detail.searxng": "填好服务地址，离开输入框就保存；只放行这一个地址。",
   "permissions.isolationOn": "命令在隔离环境里运行（已开启）",
   "permissions.advanced": "高级",
@@ -55,7 +61,7 @@ export const settingsPagesZh = {
   "startup.loginStart.backgroundNote": "只在后台运行：例行任务照常跑，不打开窗口。",
   "permissions.short.read_file": "工作文件夹以外的文件会先问你",
   "permissions.short.write_file": "工作文件夹以外的写入逐次确认",
-  "permissions.short.web": "每个网站第一次会问你",
+  "permissions.short.web": "首次自动登录或提交表单仍会问你",
   "permissions.short.computer": "每个任务先弹授权卡",
   "permissions.short.connector": "只读工具按权限调用，写入经过发送草稿",
   "permissions.short.send_out": "以你的身份发送时，每次都需要你确认",
@@ -93,6 +99,8 @@ export const settingsPagesEn = {
   "models.contextShort": "{count}-token context",
   "search.keySaved": "Saved; enter a new one to replace it",
   "search.removeShort": "Remove",
+  "search.clearKey": "Clear the saved API key and stay on You.com",
+  "search.clearKeyShort": "Clear key",
   "settings.lead.general": "Language, appearance, startup and data on this computer.",
   "settings.lead.models": "Built-in model providers, or local models and your own gateway.",
   "settings.lead.computer": "Stop any time, apps that are off limits, how long screenshots stay.",
@@ -108,6 +116,8 @@ export const settingsPagesEn = {
   "search.sends.tavily": "Search terms go to Tavily (api.tavily.com) with your API key.",
   "search.sends.keenable":
     "Search terms go to Keenable (api.keenable.ai) with your API key. Keenable logs search requests under its default data policy; adding a key does not turn logging off.",
+  "search.sends.you":
+    "Search terms go to You.com. Without a key they go to api.you.com (about 100 free requests per day); with a saved API key they go to ydc-index.io.",
   "search.sends.searxng": "Search terms go only to the SearXNG address you enter.",
   "search.rechoose":
     "Search terms will go to {provider}; click the selected option above again to agree and turn it on.",
@@ -117,6 +127,8 @@ export const settingsPagesEn = {
   "search.detail.brave": "Enter an API key; it saves when you leave the field.",
   "search.detail.tavily": "Enter an API key; it saves when you leave the field.",
   "search.detail.keenable": "Enter an API key; it saves when you leave the field.",
+  "search.detail.you":
+    "No API key needed; about 100 free searches a day. Enter a key for a higher limit; it saves when you leave the field.",
   "search.detail.searxng":
     "Enter the service address; it saves when you leave the field. Only that address is allowed.",
   "permissions.isolationOn": "Commands run in an isolated environment (on)",
@@ -143,7 +155,7 @@ export const settingsPagesEn = {
     "Background only: routines run as usual and no window opens.",
   "permissions.short.read_file": "Files outside the working folder ask first",
   "permissions.short.write_file": "Writes outside the working folder are confirmed each time",
-  "permissions.short.web": "Each website asks the first time",
+  "permissions.short.web": "First sign-in or form submission per site still asks",
   "permissions.short.computer": "Each task asks with an approval card first",
   "permissions.short.connector": "Read-only tools follow this level; writes go through a draft",
   "permissions.short.send_out": "Sending as you is confirmed every time",

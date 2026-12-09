@@ -24,6 +24,7 @@ import {
   fromOpenCodeEntry,
   type McpEntry,
 } from "./mcp.ts";
+import { mcpUnavailable, pluginServersInternal, type Unavailable } from "./unavailable.ts";
 
 /** `.claude.json` also keeps project history and grows large; other configs are small. */
 const MAX_CONFIG_BYTES = { "claude-json": 16 * 1024 * 1024, other: 1024 * 1024 } as const;
@@ -54,6 +55,8 @@ export interface ScannedItem {
   secrets: { name: string; kind: "stored" | "needed" }[];
   contains?: { mcp: boolean; skills: boolean };
   needsSetup?: boolean;
+  /** Known before bringing it over that it cannot come: shown, never offered. */
+  unavailable?: Unavailable;
   workingDirectory?: string;
   registrySites?: readonly string[];
   locator: Locator;
@@ -354,18 +357,27 @@ async function readPluginFileNoFollow(
   }
 }
 
-/** Uses the importer's setting rules without staging or reading the full plugin package. */
-async function pluginNeedsSetup(
+/**
+ * Uses the importer's setting rules without staging or reading the full plugin package: whether
+ * it needs settings typed in, and the MCP servers it declares (the import reads the same files).
+ */
+async function pluginShape(
   realFolder: string,
   manifest: Record<string, unknown>,
   signal: AbortSignal,
-): Promise<boolean> {
-  const fields = [];
+): Promise<{ needsSetup: boolean; servers: Record<string, unknown> }> {
+  const servers: Record<string, unknown> = {};
+  const merge = (value: unknown) => Object.assign(servers, record(value) ?? {});
+  const fields: ReturnType<typeof normalizePluginConfigField>[] = [];
   for (const [key, raw] of Object.entries(record(manifest.userConfig) ?? {})) {
     const field = record(raw);
     if (field) fields.push(normalizePluginConfigField(key, field));
   }
-  if (requiresPluginSetup(fields)) return true;
+  const declared = new Set(fields.map((field) => field.key));
+  const result = () => ({
+    needsSetup: requiresPluginSetup(fields) || implicitPluginConfigKeys(servers, declared).size > 0,
+    servers,
+  });
 
   const readConfig = async (filePath: string) => {
     try {
@@ -382,23 +394,24 @@ async function pluginNeedsSetup(
     }
     return undefined;
   };
-  const declared = new Set(fields.map((field) => field.key));
-  const needsImplicitSetting = (servers: unknown) => {
-    const source = record(servers);
-    return !!source && implicitPluginConfigKeys(source, declared).size > 0;
-  };
   const application = PortablePiBotApplicationSchema.safeParse(
     await readConfig(join(realFolder, "pibot.json")),
   );
-  if (application.success) return needsImplicitSetting({ env: application.data.server.env });
+  if (application.success) {
+    merge({ [application.data.id]: { env: application.data.server.env } });
+    return result();
+  }
 
   const rootMcpPath = join(realFolder, ".mcp.json");
   const rootMcp = await readConfig(rootMcpPath);
-  if (needsImplicitSetting(rootMcp?.mcpServers ?? rootMcp)) return true;
-  if (typeof manifest.mcpServers !== "string") return needsImplicitSetting(manifest.mcpServers);
+  merge(rootMcp?.mcpServers ?? rootMcp);
+  if (typeof manifest.mcpServers !== "string") {
+    merge(manifest.mcpServers);
+    return result();
+  }
 
   const declaredPath = manifest.mcpServers;
-  if (isAbsolute(declaredPath) || declaredPath.includes("${")) return false;
+  if (isAbsolute(declaredPath) || declaredPath.includes("${")) return result();
   const resolved = resolve(realFolder, declaredPath);
   if (
     resolved === rootMcpPath ||
@@ -407,9 +420,10 @@ async function pluginNeedsSetup(
       .split(sep)
       .some((part, index) => isExcludedPluginEntry(part, index === 0))
   )
-    return false;
+    return result();
   const source = await readConfig(resolved);
-  return needsImplicitSetting(source?.mcpServers ?? source);
+  merge(source?.mcpServers ?? source);
+  return result();
 }
 
 /** The manifest text and its fields; the text is what the item's digest covers. */
@@ -559,10 +573,12 @@ export async function scanSource(
         skip(layout.id, basename(file.path), "mcp_entry_unsupported");
         continue;
       }
+      const unavailable = mcpUnavailable(layout.id, entry);
       push({
         kind: "mcp",
         name,
         description: entryDescription(entry),
+        ...(unavailable ? { unavailable } : {}),
         ...(workingDirectory ? { workingDirectory } : {}),
         ...(entry.transport === "stdio" && entry.command
           ? { registrySites: packageManagerDomains(entry.command) }
@@ -605,14 +621,24 @@ export async function scanSource(
           mcp: manifest.value.mcpServers !== undefined || (await exists(join(real, ".mcp.json"))),
           skills: await isDirectory(join(real, "skills")),
         };
-        const needsSetup = await pluginNeedsSetup(real, manifest.value, signal);
+        const shape = await pluginShape(real, manifest.value, signal);
+        // Checked before settings: asking the person to fill in a variable only the source tool
+        // provides would lead nowhere.
+        const unavailable = pluginServersInternal(layout.id, shape.servers)
+          ? ("internal" as const)
+          : !Object.keys(shape.servers).length &&
+              !contains.skills &&
+              !(await exists(join(real, "commands"))) &&
+              !(await exists(join(real, "SKILL.md")))
+            ? ("empty" as const)
+            : undefined;
         push({
           kind: "plugin",
           name: clean(manifest.value.name, 200) || basename(folder),
           description: clean(manifest.value.description, 1024),
           secrets: [],
           contains,
-          ...(needsSetup ? { needsSetup: true } : {}),
+          ...(unavailable ? { unavailable } : shape.needsSetup ? { needsSetup: true } : {}),
           locator: { kind: "plugin", source: layout.id, folder: real },
           digest: digestOf(manifest.text),
         });

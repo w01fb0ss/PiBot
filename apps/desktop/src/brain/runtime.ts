@@ -31,6 +31,7 @@ export interface BrainOptions {
 export function startDesktopBrain(options: BrainOptions): ReturnType<typeof startBrain> {
   return startBrain({
     ...options,
+    ...(options.dev ? { embeddingArtifact: process.env.PIBOT_DEV_MEMORY_EMBEDDING_ARTIFACT } : {}),
     pluginDir: options.dev
       ? fileURLToPath(new URL("../plugins/", import.meta.url))
       : join(options.resourcesDir, "plugins"),

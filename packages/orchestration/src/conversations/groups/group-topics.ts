@@ -3,14 +3,20 @@
 import { randomUUID } from "node:crypto";
 import {
   abortable,
+  assertDraftYoloSupported,
   type DispatchTopicOptions,
+  type DraftYoloCommit,
+  enableDraftConversationYolo,
   GroupTopicFolderChoices,
   groupWorkplace,
+  validateModelOverride,
   verifyDispatchFolder,
   workspaceBoundary,
 } from "@pibot/brain/orchestration-kit";
-import { type Group, type KernelMethodParams, RpcError } from "@pibot/protocol-base";
+import { type Group, type KernelMethodParams, RpcError, RpcErrorCodes } from "@pibot/protocol-base";
 import {
+  AuditRepo,
+  BotsRepo,
   ConversationsRepo,
   GroupAcpRepo,
   GroupTopicsRepo,
@@ -184,13 +190,33 @@ export class GroupTopicsService {
   ) {
     const signal = this.requestSignal(parent);
     signal.throwIfAborted();
-    const { groupId, requestId } = params;
+    const { groupId, requestId, draftOptions } = params;
+    assertDraftYoloSupported(this.service.deps.local, draftOptions);
     this.idle(groupId);
     const previous = this.required(groupId),
       duplicate = requestId ? this.repo.created(groupId, requestId) : undefined;
     if (duplicate) {
       if (previous.conversationId !== duplicate) throw new RpcError(-32602, "group_topic_stale");
       return this.service.folders.present(previous);
+    }
+    const coordinator = draftOptions?.modelOverride
+      ? new BotsRepo(this.service.deps.db).get(previous.coordinatorBotId)
+      : undefined;
+    if (draftOptions?.modelOverride) {
+      if (!coordinator || coordinator.archivedAt)
+        throw new RpcError(RpcErrorCodes.invalidParams, "model_override_topic_unavailable");
+      await validateModelOverride(
+        {
+          agent: this.service.deps.agent,
+          images: this.service.deps.local.imageProvider,
+          credentials: this.service.deps.requireCredentials,
+        },
+        coordinator,
+        draftOptions.modelOverride,
+        () => false,
+        signal,
+      );
+      signal.throwIfAborted();
     }
     let choiceId = params.folderChoiceId;
     if (params.selectFolder) {
@@ -308,6 +334,7 @@ export class GroupTopicsService {
       );
     this.idle(groupId);
     this.assertSource(groupId, previous);
+    let yoloCommitted: DraftYoloCommit | undefined;
     const created = (await this.service.mutate(
       groupId,
       () =>
@@ -331,11 +358,44 @@ export class GroupTopicsService {
             this.repo.resetWorkspace(groupId);
             this.repo.clearDispatchBaseline(groupId);
           }
-          const topic = new ConversationsRepo(this.service.deps.db).createGroup(
+          const conversations = new ConversationsRepo(this.service.deps.db);
+          const topic = conversations.createGroup(
             groupId,
             undefined,
             dispatch?.folder ? { dispatchWorkplace: true } : undefined,
           );
+          if (draftOptions?.modelOverride) {
+            const currentCoordinator = new BotsRepo(this.service.deps.db).get(
+              previous.coordinatorBotId,
+            );
+            if (
+              !currentCoordinator ||
+              currentCoordinator.archivedAt ||
+              currentCoordinator.kind !== coordinator?.kind ||
+              currentCoordinator.category !== coordinator?.category
+            )
+              throw new RpcError(RpcErrorCodes.busy, "model_override_changed");
+            conversations.setTopicModel(topic.id, draftOptions.modelOverride);
+            new AuditRepo(this.service.deps.db, this.service.deps.redactor).append({
+              botId: currentCoordinator.id,
+              kind: "topic.model_override",
+              summary: "Topic model set / 已设置话题模型",
+              detail: {
+                actor: "user",
+                conversationId: topic.id,
+                groupId,
+                reasonCode: "set",
+                providerId: draftOptions.modelOverride.provider,
+                modelId: draftOptions.modelOverride.id,
+              },
+            });
+          }
+          if (draftOptions?.yolo)
+            yoloCommitted = enableDraftConversationYolo(
+              this.service.deps.local,
+              topic.id,
+              draftOptions.windowsYoloAcknowledged === true,
+            );
           if (dispatch) {
             this.repo.rename(groupId, topic.id, dispatch.title);
             dispatch.recordWorkplace?.(topic.id);
@@ -351,6 +411,10 @@ export class GroupTopicsService {
       false,
       true,
     )) as Group;
+    if (yoloCommitted?.updatedSettings)
+      this.service.deps.peer.emit("settings.changed", yoloCommitted.updatedSettings);
+    if (yoloCommitted)
+      this.service.deps.peer.emit("conversations.yolo.changed", yoloCommitted.state);
     if (created.conversationId !== previous.conversationId)
       this.service.deps.local.memoryExtraction?.boundary(previous.conversationId);
     return created;

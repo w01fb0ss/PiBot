@@ -314,6 +314,8 @@ export function createAppUpdater(options: AppUpdaterOptions) {
       released = false;
     }
     if (!released) {
+      // Quitting now must not start the installer over files that are still in use (#47).
+      instance.autoInstallOnAppQuit = false;
       logger.warn("Update install postponed: the app could not release its files");
       set({ phase: "downloaded", error: "install", notice: true });
       return;

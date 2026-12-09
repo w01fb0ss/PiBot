@@ -1,7 +1,8 @@
 import type { HostComputerParams, HostComputerResults } from "@pibot/protocol-base";
 import { type Call, resolveApp, resolveWindow, type ServiceContext } from "../core/context.ts";
-import { ComputerError } from "../core/errors.ts";
+import { ComputerError, notDelivered } from "../core/errors.ts";
 import type { Rect, WindowInfo } from "../core/types.ts";
+import { offscreenDetail } from "../core/window-visibility.ts";
 import { captureDisplay, intersect, regionPixels } from "./capture-mask.ts";
 import { clampRect, compressToBudget, crop, type RawImage } from "./image.ts";
 
@@ -36,7 +37,29 @@ const pause = (ms: number, signal: AbortSignal) =>
 
 /** The driver's capture of a window that is on screen, on this Space and not minimised. */
 const unexplained = (error: unknown): error is ComputerError =>
-  error instanceof ComputerError && error.detail === "window_not_capturable";
+  error instanceof ComputerError &&
+  (error.detail === "window_not_capturable" || error.detail === "window_screenshot_empty");
+
+/** Rejects zero-size, fully transparent, or completely flat single-color captures (empty surfaces). */
+function isEmptyCapture(image: RawImage): boolean {
+  const { width, height, data } = image;
+  if (width < 2 || height < 2 || data.byteLength < width * height * 4) return true;
+  const r0 = data[0];
+  const g0 = data[1];
+  const b0 = data[2];
+  const a0 = data[3];
+  let anyOpaque = a0 !== 0;
+  let uniform = true;
+  for (let i = 4; i < data.byteLength; i += 4) {
+    const a = data[i + 3];
+    if (a !== 0) anyOpaque = true;
+    if (data[i] !== r0 || data[i + 1] !== g0 || data[i + 2] !== b0 || a !== a0) {
+      uniform = false;
+      if (anyOpaque) return false;
+    }
+  }
+  return !anyOpaque || uniform;
+}
 
 /**
  * A window capture. The owner's Notes / WeChat windows failed most of the time (Cua: "No content
@@ -49,7 +72,22 @@ const unexplained = (error: unknown): error is ComputerError =>
 async function windowShot(ctx: ServiceContext, call: Call, window: WindowInfo): Promise<Shot> {
   const fromDriver = async () => {
     const shot = await ctx.driver.captureWindow(window, call.signal);
-    return { image: ctx.codec.decode(shot.bytes), bounds: shot.bounds, masked: 0 };
+    const image = ctx.codec.decode(shot.bytes);
+    if (isEmptyCapture(image)) {
+      const detail = offscreenDetail(window);
+      if (detail)
+        throw notDelivered(
+          "window_not_found",
+          window.minimized ? "window_minimized_stale_screenshot" : detail,
+          "blank_window_capture",
+        );
+      throw new ComputerError(
+        "window_not_found",
+        "window_screenshot_empty",
+        "blank_window_capture",
+      );
+    }
+    return { image, bounds: shot.bounds, masked: 0 };
   };
   let first: ComputerError;
   try {
@@ -79,8 +117,12 @@ async function displayRegion(
   // the desktop portal's picker dialog, which must not appear behind a window screenshot.
   const index =
     ctx.driver.platform === "darwin" ? ctx.displays?.displayFor?.(window.bounds) : undefined;
+  const fallbackDetail =
+    failed.detail === "window_screenshot_empty"
+      ? "window_screenshot_empty"
+      : "window_not_capturable";
   if (!ctx.displays || index === undefined)
-    throw new ComputerError("window_not_found", "window_not_capturable", failed.diagnostic);
+    throw new ComputerError("window_not_found", fallbackDetail, failed.diagnostic);
   let shot: Awaited<ReturnType<typeof captureDisplay>>;
   try {
     shot = await captureDisplay(ctx, call, index);
@@ -96,7 +138,7 @@ async function displayRegion(
     throw error;
   }
   const hit = intersect(window.bounds, shot.bounds);
-  if (!hit) throw new ComputerError("window_not_found", "window_not_capturable", failed.diagnostic);
+  if (!hit) throw new ComputerError("window_not_found", fallbackDetail, failed.diagnostic);
   const { masked, keep } = shot;
   const pixels = clampRect(
     regionPixels(

@@ -1,22 +1,41 @@
+import type { LocalToolCall } from "@pibot/agent";
 import type {
   LocalService,
   PreparedTool,
   ToolRunContext,
   UnattendedAuthorization,
 } from "@pibot/brain/kit";
-import { connectorPreauthIssue, preauthOperation, routineOperationHash } from "@pibot/brain/kit";
+import {
+  auditText,
+  auditToolFields,
+  connectorPreauthIssue,
+  preauthOperation,
+  preauthOperations,
+  routineOperationHash,
+  routineOperationMatches,
+} from "@pibot/brain/kit";
 import {
   containsPath,
   createPolicyTrace,
+  isPublicRoutineDomain,
   matchesRoutinePreauth,
+  type PolicyResult,
   pinnedScriptFile,
   preauthInvalidReason,
+  ROUTINE_AUTO_APPROVE_REASON,
   recordPolicyStep,
   scriptPinnedScope,
 } from "@pibot/policy";
-import type { Approval, Routine, RoutinePreauth, RoutineRun } from "@pibot/protocol";
+import type {
+  Approval,
+  Routine,
+  RoutineBlockedStep,
+  RoutineNonRememberableOp,
+  RoutinePreauth,
+  RoutineRun,
+} from "@pibot/protocol";
 import { RpcError } from "@pibot/protocol";
-import { ApprovalsRepo } from "@pibot/storage";
+import { AppBlocklistRepo, ApprovalsRepo, BotsRepo } from "@pibot/storage";
 import {
   RoutinePreauthRepo,
   RoutineRunsRepo,
@@ -28,9 +47,207 @@ import { withoutTemporaryRoots } from "./temporary-roots.ts";
 
 /** Routines own unattended runs, so they answer the kernel's pre-authorization questions. */
 export class RoutineAuthorization implements UnattendedAuthorization {
+  /** Single-use exact operation-hash allowances for "Allow and rerun this step". */
+  private readonly rerunAllowances = new Map<
+    string,
+    { operationHash: string; consumed: boolean }
+  >();
   constructor(readonly local: LocalService) {}
+  registerRerunAllowance(routineRunId: string, operationHash: string) {
+    this.rerunAllowances.set(routineRunId, { operationHash, consumed: false });
+  }
+  clearRerunAllowance(routineRunId: string) {
+    this.rerunAllowances.delete(routineRunId);
+  }
   private temporaryPaths(routineRunId: string) {
     return this.local.unattended?.temporaryPaths?.(routineRunId) ?? [];
+  }
+  allowedDomains(context: ToolRunContext): string[] {
+    if (!context.routineRunId) return [];
+    // Policy preparation also runs for a parked run's card when the person answers it; that run
+    // holds no live execution, so only the stored record must still belong to this call.
+    const r = this.storedRecord(context);
+    if (!r?.routineId || r.reason === "trial") return [];
+    const routine = new RoutinesRepo(this.local.deps.db).get(r.routineId);
+    if (
+      !routine ||
+      routine.authorizationError ||
+      routine.deletedAt ||
+      !routine.enabled ||
+      routine.botId !== r.botId
+    )
+      return [];
+    const settings = this.local.permissions.effective(r.botId);
+    if (settings.levels.web === "never") return [];
+    const domains = new Set<string>();
+    for (const entry of routine.preauth) {
+      if (entry.revokedAt) continue;
+      if (
+        entry.operation.category === "web" &&
+        (entry.operation.scope.kind === "domain" || entry.operation.scope.kind === "submit") &&
+        isPublicRoutineDomain(entry.operation.scope.domain)
+      ) {
+        domains.add(entry.operation.scope.domain);
+      }
+    }
+    return [...domains];
+  }
+  autoApprove(context: ToolRunContext): { enabled: boolean; windowsAcknowledged: boolean } {
+    if (!context.routineRunId) return { enabled: false, windowsAcknowledged: false };
+    const r = this.record(context);
+    if (!r?.routineId || r.reason === "trial")
+      return { enabled: false, windowsAcknowledged: false };
+    const routine = new RoutinesRepo(this.local.deps.db).get(r.routineId);
+    if (
+      !routine ||
+      routine.authorizationError ||
+      routine.deletedAt ||
+      !routine.enabled ||
+      routine.botId !== r.botId
+    )
+      return { enabled: false, windowsAcknowledged: false };
+    return {
+      enabled: routine.autoApprove === true,
+      windowsAcknowledged: routine.autoApproveWindowsAck === true,
+    };
+  }
+  auditAutoApprove(
+    context: ToolRunContext,
+    call: Pick<LocalToolCall, "id" | "tool" | "input">,
+    result: PolicyResult,
+  ) {
+    const r = this.record(context);
+    if (!r) return;
+    const { redactor } = this.local.deps;
+    this.local.approvals.audit.append({
+      botId: r.botId,
+      runId: r.runId,
+      kind: "routine.auto_approve.allowed",
+      summary: "Allowed by routine auto-approve / 因例行任务自动批准放行",
+      detail: {
+        ...auditToolFields(call, redactor, result, this.local.deps.capabilityTools),
+        botName: auditText(new BotsRepo(this.local.deps.db).get(r.botId)?.name ?? "Bot", redactor),
+        ...(r.routineId ? { routineId: r.routineId } : {}),
+        routineRunId: r.id,
+        toolCallId: call.id,
+        decision: "allow",
+        remember: false,
+        autoApprove: true,
+        actor: "automatic",
+        source: "routine",
+        reasonCode: ROUTINE_AUTO_APPROVE_REASON,
+        risk: result.risk,
+        policySteps: result.explanation.map((step) => step.code),
+      },
+    });
+  }
+  rerunAllowance(context: ToolRunContext, prepared: PreparedTool): boolean | undefined {
+    if (!context.routineRunId || prepared.result.decision === "deny") return undefined;
+    const entry = this.rerunAllowances.get(context.routineRunId);
+    if (!entry || entry.consumed) return undefined;
+    if (routineOperationHash(prepared) !== entry.operationHash) return undefined;
+    entry.consumed = true;
+    const r = this.record(context);
+    if (r) {
+      this.local.approvals.audit.append({
+        botId: r.botId,
+        runId: r.runId,
+        kind: "routine.step.rerun",
+        summary: "Blocked step rerun allowed / 已允许补跑被拦步骤",
+        detail: {
+          ...(r.routineId ? { routineId: r.routineId } : {}),
+          routineRunId: r.id,
+          ...(r.rerunStepId ? { blockedStepId: r.rerunStepId } : {}),
+          decision: "allow",
+          actor: "user",
+          source: "routine",
+          reasonCode: "routine_blocked_step_rerun",
+          policySteps: prepared.result.explanation.map((step) => step.code),
+        },
+      });
+    }
+    return true;
+  }
+  recordBlockedStep(
+    context: ToolRunContext,
+    step: Omit<RoutineBlockedStep, "id" | "status" | "rerunRoutineRunId" | "resolvedAt">,
+  ) {
+    if (!context.routineRunId) return;
+    const r = new RoutineRunsRepo(this.local.deps.db).get(context.routineRunId);
+    if (!r) return;
+    const saved = new RoutineRunsRepo(this.local.deps.db).recordBlockedStep(r.id, step);
+    if (!saved) return;
+    this.local.approvals.audit.append({
+      botId: r.botId,
+      runId: r.runId,
+      kind: "routine.step.blocked",
+      summary:
+        "Routine step skipped after unanswered approval / 审批未响应，已跳过该步骤并继续其余工作",
+      detail: {
+        ...(r.routineId ? { routineId: r.routineId } : {}),
+        routineRunId: r.id,
+        blockedStepId: saved.id,
+        approvalId: saved.approvalId,
+        toolCallId: saved.toolCallId,
+        category: saved.category,
+        actor: "automatic",
+        source: r.reason === "trial" ? "trial" : "routine",
+        reasonCode: "approval_expired",
+      },
+    });
+    this.local.deps.peer.emit("routines.changed", r.routineId ? { id: r.routineId } : {});
+  }
+  recordNonRememberable(context: ToolRunContext, op: RoutineNonRememberableOp) {
+    if (!context.routineRunId) return;
+    new RoutineRunsRepo(this.local.deps.db).recordNonRememberable(context.routineRunId, op);
+  }
+  rememberComputer(context: ToolRunContext, appIds: string[], approvalId: string) {
+    const r = this.record(context);
+    if (!r?.routineId || r.reason === "trial" || !appIds.length)
+      throw new RpcError(-32602, "Routine consent unavailable");
+    const settings = this.local.permissions.effective(r.botId);
+    if (settings.levels.computer === "never")
+      throw new RpcError(-32602, "Preauthorization exceeds permission ceiling");
+    if (new AppBlocklistRepo(this.local.deps.db).blockedAmong(appIds).size)
+      throw new RpcError(-32602, "Preauthorization includes a blocked app");
+    const repo = new RoutinePreauthRepo(this.local.deps.db);
+    // Store one pre-authorization entry per app so every app can be revoked individually on the routine.
+    const unique = [...new Set(appIds)];
+    for (const appId of unique) {
+      const added = repo.add(
+        r.routineId,
+        { category: "computer", scope: { kind: "apps", apps: [appId] } },
+        null,
+      );
+      this.consentAudit(r, "routine.preauth.allowed", added.id, approvalId);
+    }
+  }
+  allowedComputer(context: ToolRunContext, appIds: string[]) {
+    const r = this.record(context);
+    if (!r || (r.reason !== "trial" && !r.isFirstRun) || !r.ownerToken || !appIds.length) return;
+    const runs = new RoutineRunsRepo(this.local.deps.db);
+    for (const appId of [...new Set(appIds)]) {
+      const latest = runs.require(r.id);
+      if (latest.allowedOps.length >= 200) break;
+      runs.recordAllowed(r.id, r.ownerToken, {
+        category: "computer",
+        scope: { kind: "apps", apps: [appId] },
+      });
+    }
+  }
+  /** The run's stored record when it still belongs to this call; no live execution required. */
+  private storedRecord(context: ToolRunContext) {
+    if (!context.routineRunId) return undefined;
+    const r = new RoutineRunsRepo(this.local.deps.db).get(context.routineRunId);
+    if (
+      !r ||
+      r.runId !== context.runId ||
+      r.botId !== context.botId ||
+      r.conversationId !== context.conversationId ||
+      !["running", "waiting"].includes(r.status)
+    )
+      return undefined;
+    return r;
   }
   record(context: ToolRunContext) {
     if (!context.routineRunId) return undefined;
@@ -132,7 +349,8 @@ export class RoutineAuthorization implements UnattendedAuthorization {
     inRun = false,
   ) {
     const current = new RoutineRunsRepo(this.local.deps.db).require(r.id);
-    const op = this.operation(prepared, isolated);
+    const ops = preauthOperations(this.local, prepared, isolated).all;
+    const op = ops[0];
     if (
       !r?.routineId ||
       r.reason === "trial" ||
@@ -155,25 +373,29 @@ export class RoutineAuthorization implements UnattendedAuthorization {
     const repo = new RoutinePreauthRepo(this.local.deps.db);
     const boundary = withoutTemporaryRoots(prepared.boundary, this.temporaryPaths(r.id));
     const platform = boundary.location?.platform ?? this.local.deps.platform;
-    // An explicit user approval can replace an invalid scope; ordinary form edits cannot.
-    const records = repo.list({ routineId: r.routineId }, { limit: 200 });
-    const existing = records.find((p) => routinePreauthKey(p.operation) === routinePreauthKey(op));
-    if (
-      existing &&
-      preauthInvalidReason(existing, prepared.settings, boundary, platform, isolated)
-    ) {
-      repo.revoke(existing.id);
-      this.consentAudit(r, "routine.preauth.revoked", existing.id, approval.id);
-    }
-    // Consent for an earlier text of the same script file in the same folder can never
-    // match again (its digest is gone); the person's new consent replaces it.
-    for (const old of records)
-      if (old.id !== existing?.id && supersededScript(old.operation, op, platform)) {
-        repo.revoke(old.id);
-        this.consentAudit(r, "routine.preauth.revoked", old.id, approval.id);
+    for (const entryOp of ops) {
+      // An explicit user approval can replace an invalid scope; ordinary form edits cannot.
+      const records = repo.list({ routineId: r.routineId }, { limit: 200 });
+      const existing = records.find(
+        (p) => routinePreauthKey(p.operation) === routinePreauthKey(entryOp),
+      );
+      if (
+        existing &&
+        preauthInvalidReason(existing, prepared.settings, boundary, platform, isolated)
+      ) {
+        repo.revoke(existing.id);
+        this.consentAudit(r, "routine.preauth.revoked", existing.id, approval.id);
       }
-    const added = repo.add(r.routineId, op, boundary);
-    this.consentAudit(r, "routine.preauth.allowed", added.id, approval.id);
+      // Consent for an earlier text of the same script file in the same folder can never
+      // match again (its digest is gone); the person's new consent replaces it.
+      for (const old of records)
+        if (old.id !== existing?.id && supersededScript(old.operation, entryOp, platform)) {
+          repo.revoke(old.id);
+          this.consentAudit(r, "routine.preauth.revoked", old.id, approval.id);
+        }
+      const added = repo.add(r.routineId, entryOp, boundary);
+      this.consentAudit(r, "routine.preauth.allowed", added.id, approval.id);
+    }
   }
   private consentAudit(
     r: RoutineRun,
@@ -198,16 +420,25 @@ export class RoutineAuthorization implements UnattendedAuthorization {
     });
   }
   allowed(context: ToolRunContext, prepared: PreparedTool, isolated: boolean) {
-    const r = this.record(context),
-      op = this.operation(prepared, isolated);
-    if (r?.reason === "trial" && r.ownerToken && op && r.allowedOps.length < 200)
-      new RoutineRunsRepo(this.local.deps.db).recordAllowed(r.id, r.ownerToken, op);
+    const r = this.record(context);
+    if (!r || (r.reason !== "trial" && !r.isFirstRun) || !r.ownerToken) return;
+    const ops = preauthOperations(this.local, prepared, isolated).all;
+    if (!ops.length) return;
+    const runs = new RoutineRunsRepo(this.local.deps.db);
+    for (const op of ops) {
+      const latest = runs.require(r.id);
+      if (latest.allowedOps.length >= 200) break;
+      runs.recordAllowed(r.id, r.ownerToken, op);
+    }
   }
   resumed(context: ToolRunContext, prepared: PreparedTool, isolated: boolean) {
     if (!context.routineRunId) return undefined;
-    const operationHash = routineOperationHash(prepared);
     const held = new RoutineRunsRepo(this.local.deps.db).require(context.routineRunId);
-    if (held?.decisionConsumedAt && held.waitCheckpoint?.operationHash === operationHash) {
+    if (
+      held?.decisionConsumedAt &&
+      held.waitCheckpoint &&
+      routineOperationMatches(prepared, held.waitCheckpoint.operationHash)
+    ) {
       const status = new ApprovalsRepo(this.local.deps.db).get(
         held.waitCheckpoint.approvalId,
       )?.status;
@@ -215,7 +446,7 @@ export class RoutineAuthorization implements UnattendedAuthorization {
     }
     const decision = context.routineResume;
     // Fresh tool IDs are allowed; changed targets, risk, recipients or scope are not the old consent.
-    if (!decision || operationHash !== decision.operationHash) return undefined;
+    if (!decision || !routineOperationMatches(prepared, decision.operationHash)) return undefined;
     if (decision.status !== "allowed") return false;
     if (decision.consumed) return undefined;
     decision.consumed = true;

@@ -5,24 +5,25 @@ import {
   RoutineOutputDefaults,
   RoutineOutputSchema,
   type RoutinePatch,
-  type RoutinePreauthInput,
   RoutineTriggerInputSchema,
   WorkflowBindingSchema,
 } from "@pibot/protocol";
 import { FolderPicker, type Peer, useRpc, useSettings } from "@pibot/renderer-kit";
 import { cronFieldIssue } from "@pibot/routines-contract";
-import { Button } from "@pibot/ui";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Button, IconTile } from "@pibot/ui";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { usePages } from "../page/paging.ts";
-import { operationKey, PreauthEditor, useRoutinePermissions } from "../preauth/PreauthEditor.tsx";
-import { preauthIssue } from "../preauth/preauth.ts";
+import { useRoutinePermissions } from "../preauth/PreauthEditor.tsx";
 import { useRoutineAction } from "../shell/remote.ts";
 import styles from "../shell/routines.module.css";
 import { triggerOffered, useTriggerSources } from "../triggers/ConnectionFields.tsx";
 import { systemTimezone } from "../triggers/cron.ts";
 import { TriggerEditor } from "../triggers/TriggerEditor.tsx";
 import { OptionRow, RoutineOptions } from "./RoutineOptions.tsx";
-import { Trial } from "./Trial.tsx";
+import {
+  type PendingAutoApprove,
+  RoutinePermissionsSection,
+} from "./RoutinePermissionsSection.tsx";
 import { useRoutineBot } from "./use-routine-bot.ts";
 import { useRoutineFolders } from "./use-routine-folders.ts";
 
@@ -43,6 +44,14 @@ export function routineDraft(routine: Routine): RoutineDraft {
     enabled: routine.enabled,
   };
 }
+
+export interface RoutineSubmitOptions {
+  /** Save and immediately start the routine's first run (acting as a trial run). */
+  runFirst?: boolean;
+  /** Auto-approve confirmation gathered before a new routine has an ID. */
+  pendingAutoApprove?: PendingAutoApprove;
+}
+
 export interface RoutineEditorProps {
   initial?: RoutinePatch;
   saved?: Routine;
@@ -50,11 +59,13 @@ export interface RoutineEditorProps {
   disabled?: boolean;
   submitLabel?: string;
   onceRequest?: import("@pibot/protocol").OnceTimeInput;
-  /** `trialRunId`: the last trial of this draft, whose conversation the new task adopts as its topic. */
-  onSubmit(draft: RoutineDraft, options?: { trialRunId?: string }): Promise<void>;
+  onSubmit(draft: RoutineDraft, options?: RoutineSubmitOptions): Promise<void>;
   onDirtyChange?(dirty: boolean): void;
   onDraftChange?(draft: RoutineDraft): void;
+  onAutoApproveUpdated?(): void;
+  onPreauthUpdated?(): void;
 }
+
 // A caller can supply a partial proposal and its own resolve callback; no separate proposal form is needed.
 export function RoutineEditor({
   initial,
@@ -66,9 +77,12 @@ export function RoutineEditor({
   onSubmit,
   onDirtyChange,
   onDraftChange,
+  onAutoApproveUpdated,
+  onPreauthUpdated,
 }: RoutineEditorProps) {
   const { t } = useSettings();
-  const { peer } = useRpc();
+  useRpc();
+  const moreSettingsId = useId();
   const [draft, setDraft] = useState<RoutineDraft>(() => ({
     botId: botId ?? "",
     name: "",
@@ -91,14 +105,8 @@ export function RoutineEditor({
   }));
   const [dirty, setDirty] = useState(false);
   const [invalid, setInvalid] = useState(false);
-  const [trial, setTrial] = useState<{ id: string; botId: string; snapshot: string }>();
-  const [trialRunning, setTrialRunning] = useState(false);
-  // Preauthorization changes are the intended result of a trial, not a change to its task.
-  const parsedTrialDraft = RoutineDraftSchema.safeParse(draft);
-  const trialSnapshot = parsedTrialDraft.success
-    ? JSON.stringify({ ...parsedTrialDraft.data, preauth: [] })
-    : undefined;
-  const currentTrial = !!trial && trial.botId === draft.botId && trial.snapshot === trialSnapshot;
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [pendingAutoApprove, setPendingAutoApprove] = useState<PendingAutoApprove>();
   const action = useRoutineAction();
   const permissions = useRoutinePermissions(draft.botId);
   const folders = useRoutineFolders(
@@ -106,14 +114,6 @@ export function RoutineEditor({
     draft.workplace,
     permissions.value?.places,
     (workplace) => update({ workplace }),
-  );
-  // Preauthorized writes are checked against this routine's own folders, not the Bot's.
-  const context = useMemo(
-    () =>
-      permissions.value && folders.places
-        ? { ...permissions, value: { ...permissions.value, places: folders.places } }
-        : permissions,
-    [permissions, folders.places],
   );
   const loadBots = useCallback(
     (peer: Peer, before?: string) => peer.call("bots.list", { before, limit: 50 }),
@@ -123,7 +123,7 @@ export function RoutineEditor({
   const bot = useRoutineBot(draft.botId);
   const sources = useTriggerSources(draft.botId);
   const noBots =
-    !bots.loading && !bots.error && !bots.more && !bots.rows.some((bot) => !bot.archivedAt);
+    !bots.loading && !bots.error && !bots.more && !bots.rows.some((row) => !row.archivedAt);
   // A new routine starts with the main Bot (else the first one) instead of an unselectable
   // placeholder; until a Bot is chosen the work-place picker can only say "loading".
   const fallbackBot =
@@ -144,24 +144,6 @@ export function RoutineEditor({
     setDirty(true);
     setInvalid(false);
   };
-  const remember = (ops: RoutinePreauthInput[]) => {
-    if (!currentTrial || !context.value || trialRunning) return;
-    const snapshots = new Map(saved?.preauth.map((p) => [operationKey(p.operation), p]));
-    const next = new Map(draft.preauth.map((op) => [operationKey(op), op]));
-    for (const op of ops)
-      if (
-        next.size < 200 &&
-        op.scope.kind !== "paid_image" &&
-        !preauthIssue(
-          op,
-          context.value.permissions,
-          context.value.places,
-          snapshots.get(operationKey(op)),
-        )
-      )
-        next.set(operationKey(op), op);
-    update({ preauth: [...next.values()] });
-  };
   const validate = () => {
     if (
       bot.blocked ||
@@ -176,20 +158,51 @@ export function RoutineEditor({
     )
       return undefined;
     const parsed = RoutineDraftSchema.safeParse(draft);
-    if (!parsed.success || (draft.preauth.length > 0 && !context.value)) {
+    if (!parsed.success) {
       setInvalid(true);
       return undefined;
     }
     return parsed.data;
   };
+  const submitDraft = (runFirst: boolean) => {
+    const value = validate();
+    if (value && !disabled && !action.disabled) {
+      void onSubmit(value, {
+        runFirst,
+        ...(pendingAutoApprove?.enabled ? { pendingAutoApprove } : {}),
+      });
+    }
+  };
+
+  const moreSummary = useMemo(() => {
+    const primary = folders.model?.primary;
+    const folderBase =
+      !primary || primary.id === "home" ? t("routines.summary.botFolder") : primary.name;
+    const readonlyCount = folders.model?.readonly.length ?? 0;
+    const folderText =
+      readonlyCount > 0
+        ? t("routines.summary.folderExtra", { name: folderBase, count: readonlyCount })
+        : folderBase;
+    const parts = [
+      folderText,
+      t(draft.carryLastResult ? "routines.summary.carry" : "routines.summary.noCarry"),
+      t(`routines.summary.notify.${draft.notify}`),
+      t("routines.summary.duration", { minutes: draft.maxDurationMin }),
+      t(`routines.summary.missed.${draft.missedPolicy ?? "global"}`),
+    ];
+    if (!draft.enabled) parts.push(t("routines.disabled"));
+    return parts.join(" · ");
+  }, [folders.model, draft, t]);
+
+  const hasRanOnce = !!saved?.trialCompletedAt;
+  const submitDisabled = bot.blocked || noBots || bots.loading || !!bots.error;
+
   return (
     <form
       className={styles.stack}
       onSubmit={(e) => {
         e.preventDefault();
-        const value = validate();
-        if (value && !disabled && !action.disabled && !trialRunning)
-          void onSubmit(value, trial && currentTrial ? { trialRunId: trial.id } : {});
+        submitDraft(!submitLabel && !hasRanOnce);
       }}
     >
       <fieldset className={styles.stack} disabled={disabled || action.disabled}>
@@ -210,6 +223,7 @@ export function RoutineEditor({
               required
               value={draft.botId}
               onChange={(e) => {
+                setPendingAutoApprove(undefined);
                 update({
                   botId: e.currentTarget.value,
                   preauth: [],
@@ -226,9 +240,9 @@ export function RoutineEditor({
                   {bot.value?.name ?? draft.botId}
                 </option>
               )}
-              {bots.rows.map((bot) => (
-                <option value={bot.id} key={bot.id} disabled={!!bot.archivedAt}>
-                  {bot.name}
+              {bots.rows.map((row) => (
+                <option value={row.id} key={row.id} disabled={!!row.archivedAt}>
+                  {row.name}
                 </option>
               ))}
             </select>
@@ -276,6 +290,7 @@ export function RoutineEditor({
             />
           </label>
         </section>
+
         <TriggerEditor
           botId={draft.botId}
           sources={sources}
@@ -285,90 +300,105 @@ export function RoutineEditor({
           values={draft.triggers}
           change={(triggers) => update({ triggers })}
         />
+
         {/* An agent's own requests are answered on a card each time; pre-approvals do not
           cover them, so the section is not offered for an agent Bot. */}
         {draft.botId && bot.value?.kind !== "agent" && (
-          <PreauthEditor
-            key={`preauth-${draft.botId}`}
-            selected={draft.preauth}
-            change={(preauth) => update({ preauth })}
-            context={context}
-            saved={saved?.preauth}
-            imageModel={bot.value?.imageModel}
-          />
-        )}
-        <section className={styles.formCard} data-mark="teal">
-          <h2>{t("routines.section.run")}</h2>
-          <div className={styles.optRows}>
-            {/* A routine keeps its own folders, chosen with the chat's folder picker. */}
-            <OptionRow
-              icon="folder"
-              tone="amber"
-              label={t("routines.workplace")}
-              note={t("workspace.boundaryNote")}
-            >
-              {folders.model ? (
-                <FolderPicker
-                  model={folders.model}
-                  variant="field"
-                  inherit={folders.inherit}
-                  disabled={!!disabled || action.disabled || !draft.botId}
-                  heading={t("routines.folders.title")}
-                />
-              ) : (
-                <span className={styles.note}>{t("common.loading")}</span>
-              )}
-            </OptionRow>
-            <RoutineOptions draft={draft} change={update} />
-          </div>
-        </section>
-        <section className={styles.formCard} data-mark="orange">
-          <h2>{t("routines.trialSetup")}</h2>
-          <p className={styles.note}>{t("routines.trialSetupNote")}</p>
-          <Button
-            variant="secondary"
-            disabled={bot.blocked || noBots || bots.loading || !!bots.error || trialRunning}
-            onClick={() => {
-              const value = validate();
-              if (peer && value)
-                void action
-                  .run(() => peer.call("routines.trialRun", value))
-                  .then((result) => {
-                    if (result) {
-                      setTrialRunning(true);
-                      setTrial({
-                        id: result.runId,
-                        botId: value.botId,
-                        snapshot: JSON.stringify({ ...value, preauth: [] }),
-                      });
-                    }
-                  });
+          <RoutinePermissionsSection
+            key={`perms-${saved?.id ?? "new"}-${draft.botId}`}
+            routineId={saved && saved.botId === draft.botId ? saved.id : undefined}
+            routineName={draft.name}
+            botId={draft.botId}
+            draftPreauth={draft.preauth}
+            permissions={permissions.value?.permissions}
+            disabled={!!disabled || action.disabled}
+            saved={saved && saved.botId === draft.botId ? saved : undefined}
+            pendingAutoApprove={pendingAutoApprove}
+            onPendingAutoApproveChange={(value) => {
+              setPendingAutoApprove(value);
+              setDirty(true);
             }}
-          >
-            {t("routines.trial")}
-          </Button>
-        </section>
-        {trial && (
-          <Trial
-            id={trial.id}
-            botId={trial.botId}
-            current={currentTrial}
-            remember={remember}
-            running={setTrialRunning}
-            disabled={
-              !!disabled || action.disabled || !context.value || bot.value?.kind === "agent"
-            }
-            imageReferencesUnsupported={bot.unsupported}
+            onDraftPreauthChange={(preauth) => update({ preauth })}
+            onAutoApproveUpdated={onAutoApproveUpdated}
+            onPreauthUpdated={onPreauthUpdated}
           />
         )}
+
+        <section className={styles.formCard}>
+          <div className={styles.moreHeader}>
+            <IconTile icon="more" tone="blue" size="lg" />
+            <div className={styles.optText}>
+              <strong>{t("routines.moreSettings")}</strong>
+              <small>{moreSummary}</small>
+            </div>
+            <Button
+              variant="secondary"
+              aria-expanded={moreOpen}
+              aria-controls={moreSettingsId}
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              {t(moreOpen ? "routines.moreSettings.collapse" : "routines.moreSettings.expand")}
+            </Button>
+          </div>
+          {moreOpen && (
+            <div id={moreSettingsId} className={styles.optRows}>
+              {/* A routine keeps its own folders, chosen with the chat's folder picker. */}
+              <OptionRow
+                icon="folder"
+                tone="amber"
+                label={t("routines.workplace")}
+                note={t("workspace.boundaryNote")}
+              >
+                {folders.model ? (
+                  <FolderPicker
+                    model={folders.model}
+                    variant="field"
+                    inherit={folders.inherit}
+                    disabled={!!disabled || action.disabled || !draft.botId}
+                    heading={t("routines.folders.title")}
+                  />
+                ) : (
+                  <span className={styles.note}>{t("common.loading")}</span>
+                )}
+              </OptionRow>
+              <RoutineOptions draft={draft} change={update} />
+            </div>
+          )}
+        </section>
+
         <div className={styles.formActions}>
-          <Button
-            type="submit"
-            className={styles.toneButton}
-            disabled={bot.blocked || noBots || bots.loading || !!bots.error || trialRunning}
-          >
-            {submitLabel ?? t("common.save")}
-          </Button>
+          {submitLabel ? (
+            <div className={styles.formActionButtons}>
+              <Button type="submit" className={styles.toneButton} disabled={submitDisabled}>
+                {submitLabel}
+              </Button>
+            </div>
+          ) : hasRanOnce ? (
+            <>
+              <p className={styles.footerNote}>{t("routines.footer.ranOnceNote")}</p>
+              <div className={styles.formActionButtons}>
+                <Button type="submit" className={styles.toneButton} disabled={submitDisabled}>
+                  {t("common.save")}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className={styles.footerNote}>{t("routines.footer.firstRunNote")}</p>
+              <div className={styles.formActionButtons}>
+                <Button
+                  variant="secondary"
+                  disabled={submitDisabled}
+                  onClick={() => submitDraft(false)}
+                >
+                  {t("routines.saveOnly")}
+                </Button>
+                <Button type="submit" className={styles.toneButton} disabled={submitDisabled}>
+                  {t("routines.saveAndRunFirst")}
+                </Button>
+              </div>
+            </>
+          )}
         </div>
       </fieldset>
       {invalid && (

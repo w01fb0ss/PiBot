@@ -44,6 +44,7 @@ export async function stopOrphanStep(
   const current = this.repo.get(id);
   // The same bookkeeping a drained run gets: its sub-task (if any) ends, budgets release.
   if (current) this.deps.local?.tasks.settled(current);
+  if (current) this.notifyEnded(id);
   transaction(db, () => new RunEventsRepo(db).sealTerminal(id));
   this.deps.peer.emit("chat.error", {
     botId: stopped.botId,

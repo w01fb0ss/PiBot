@@ -24,7 +24,7 @@ import {
 } from "../selection/custom-model-state.ts";
 import type { VideoModelRow } from "../selection/custom-video-models.tsx";
 import { customPresets, presetImageModels } from "./custom-presets.ts";
-import type { Task } from "./provider-form.tsx";
+import type { ConnectionState, Task } from "./provider-form.tsx";
 
 type SavedProvider = MethodResults["customProviders.get"];
 export interface HeaderRow {
@@ -84,6 +84,7 @@ export function useCustomProvider(
   refresh: () => Promise<void>,
   testModelId?: string,
   addModelIds?: string[],
+  onConnectionChange?: (state: ConnectionState) => void,
 ) {
   const { peer } = useRpc();
   const t = useT();
@@ -317,6 +318,7 @@ export function useCustomProvider(
         : {}),
     });
     const rpc = requirePeer(peer);
+    onConnectionChange?.("unknown");
     const result = await writeCredential(() => rpc.call("customProviders.upsert", payload));
     // Reset one-shot credential actions as soon as upsert succeeds, even if testing later fails.
     const committed = { ...form, key: "", headers: [], clearHeaders: false };
@@ -335,13 +337,21 @@ export function useCustomProvider(
       task.setSuccess(t(payload.videoModels?.length ? "setup.saved" : "media.savedImages"));
       return;
     }
-    const tested = await testProvider(rpc, result.id, testModelId);
-    task.setSuccess(
-      t(
-        tested.verification === "credentials" ? "media.credentialsVerified" : "models.testSuccess",
-        { count: tested.modelCount ?? 0 },
-      ),
-    );
+    try {
+      const tested = await testProvider(rpc, result.id, testModelId);
+      onConnectionChange?.(tested.verification === "credentials" ? "unknown" : "ok");
+      task.setSuccess(
+        t(
+          tested.verification === "credentials"
+            ? "media.credentialsVerified"
+            : "models.testSuccess",
+          { count: tested.modelCount ?? 0 },
+        ),
+      );
+    } catch (error) {
+      onConnectionChange?.("failed");
+      throw error;
+    }
   }
   async function fetchModels() {
     try {

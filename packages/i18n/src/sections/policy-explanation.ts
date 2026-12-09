@@ -78,6 +78,8 @@ export const policyExplanationZh = {
 
   "policy.reason.permission_never": "此类操作设为不允许",
   "policy.reason.permission_ask": "此类操作需要逐次确认",
+  "policy.reason.external_request_approval": "这是受授权联系人发起的操作，需要你确认这一次。",
+  "policy.reason.external_request_owner_only": "只有主人可以执行此操作。请让主人在 Pi Bot 中操作。",
   "policy.reason.yolo_not_covered": "自动批准不管这一类，仍要你确认",
   "policy.reason.run_allowable": "这一类可以在这一轮里一次放行",
   "policy.reason.permission_always": "此类操作设为总是允许",
@@ -125,7 +127,8 @@ export const policyExplanationZh = {
   "policy.reason.sandboxed_command": "命令在安全隔离环境内运行，仅开放常用软件源网络和已有写入范围",
   "policy.reason.privilege_escalation_denied": "不能提升系统权限",
   "policy.reason.incomplete_analysis": "命令无法完整分析，需要逐次确认",
-  "policy.reason.windows_requires_approval": "当前 Windows 命令需要逐次确认",
+  "policy.reason.windows_requires_approval": "无法确认这条 Windows 命令的影响范围，需要逐次确认",
+  "policy.reason.windows_consent_missing": "这台电脑尚未同意直接运行普通命令",
   "policy.reason.windows_ordinary_command":
     "普通 Windows 命令仍需确认，除非已开启自动批准模式并同意直接运行",
   "policy.reason.windows_read_only": "已检查 Windows 命令的只读操作和读取范围",
@@ -194,6 +197,10 @@ export const policyExplanationZh = {
   "policy.reason.routine_preauth_valid": "预授权的权限和工作文件夹仍有效",
   "policy.reason.routine_preauth_matched": "预授权的操作范围匹配",
   "policy.reason.routine_preauth_not_matched": "预授权范围不匹配，仍需审批",
+  "policy.reason.routine_domain_approval": "例行任务访问该公开网站需要你的确认（可仅为本任务记住）",
+  "policy.reason.routine_auto_approve": "当前例行任务已开启自动批准，在安全边界内直接放行",
+  "policy.reason.routine_auto_approve_not_covered": "超出例行任务自动批准范围，硬限制仍需确认",
+  "policy.reason.routine_blocked_step_rerun": "你已允许补跑这一步",
   "policy.reason.routine_resumed_allowed": "任务恢复时已消费本次允许决定",
   "policy.reason.routine_resumed_denied": "任务恢复时没有有效的允许决定",
   "policy.reason.group_permission_scope": "按此群的独立权限范围核验",
@@ -235,6 +242,10 @@ export const policyExplanationZh = {
   "policy.reason.bot_owned_memory": "操作当前允许范围内的记忆",
   "policy.reason.memory_after_untrusted": "本轮读过网页、文件或其他不可信内容，保存记忆需要你确认",
   "policy.reason.memory_sensitive": "这条记忆可能包含密钥、证件号码或健康信息，需要你确认",
+  "policy.reason.memory_inferred_sensitive": "推断出的敏感内容不会自动保存进记忆",
+  "policy.reason.memory_cross_scope_move": "跨范围移动记忆需要你确认",
+  "policy.reason.memory_project_file": "写进项目文件夹的 AGENTS.md 需要你确认",
+  "policy.reason.memory_permanent_delete": "永久删除记忆需要你确认",
   "policy.reason.own_background_commands": "只管理本 Bot 自己的后台命令",
   "policy.reason.readonly_command": "工作文件夹里的只读命令，不联网、不改文件",
   "policy.reason.editor_terminal_readonly":
@@ -406,6 +417,10 @@ export const policyExplanationEn: Record<keyof typeof policyExplanationZh, strin
 
   "policy.reason.permission_never": "This operation is set to Never",
   "policy.reason.permission_ask": "This operation requires approval",
+  "policy.reason.external_request_approval":
+    "An authorized contact requested this action. Your approval is needed for this request.",
+  "policy.reason.external_request_owner_only":
+    "Only the owner can take this action. Ask the owner to do it in Pi Bot.",
   "policy.reason.yolo_not_covered": "Auto-approve does not cover this kind; it still needs you",
   "policy.reason.run_allowable": "This kind can be allowed for the rest of this round",
   "policy.reason.permission_always": "This operation is set to Always allow",
@@ -464,7 +479,10 @@ export const policyExplanationEn: Record<keyof typeof policyExplanationZh, strin
     "The command runs in isolation with package-repository access and existing write boundaries",
   "policy.reason.privilege_escalation_denied": "System privilege escalation is prohibited",
   "policy.reason.incomplete_analysis": "The command cannot be fully analyzed and needs approval",
-  "policy.reason.windows_requires_approval": "This Windows command needs approval",
+  "policy.reason.windows_requires_approval":
+    "The effects of this Windows command cannot be verified; each run needs approval",
+  "policy.reason.windows_consent_missing":
+    "This computer has not agreed to run ordinary commands directly",
   "policy.reason.windows_ordinary_command":
     "This Windows command needs approval unless Auto-approve and consent to direct commands are both enabled",
   "policy.reason.windows_read_only":
@@ -552,6 +570,13 @@ export const policyExplanationEn: Record<keyof typeof policyExplanationZh, strin
   "policy.reason.routine_preauth_matched": "The preauthorized operation scope matches",
   "policy.reason.routine_preauth_not_matched":
     "Preauthorization does not match; approval is still required",
+  "policy.reason.routine_domain_approval":
+    "This routine needs approval to access this public website (can be remembered for this routine only)",
+  "policy.reason.routine_auto_approve":
+    "Auto-approve is enabled for this routine and this operation is within safety boundaries",
+  "policy.reason.routine_auto_approve_not_covered":
+    "Outside routine auto-approve scope; hard limits still require confirmation",
+  "policy.reason.routine_blocked_step_rerun": "You allowed rerunning this blocked step",
   "policy.reason.routine_resumed_allowed": "The resumed task consumed this approval",
   "policy.reason.routine_resumed_denied": "The resumed task has no valid approval",
   "policy.reason.group_permission_scope": "Use this group's independent permission scope",
@@ -609,6 +634,13 @@ export const policyExplanationEn: Record<keyof typeof policyExplanationZh, strin
     "This run read a page, file or other untrusted content. Confirm before saving memory.",
   "policy.reason.memory_sensitive":
     "This memory may contain credentials, an identity number or health information. Your confirmation is required.",
+  "policy.reason.memory_inferred_sensitive": "Inferred sensitive content is never saved to memory.",
+  "policy.reason.memory_cross_scope_move":
+    "Moving a memory across scopes requires your confirmation.",
+  "policy.reason.memory_project_file":
+    "Writing project memory into the folder’s AGENTS.md requires your confirmation.",
+  "policy.reason.memory_permanent_delete":
+    "Permanently deleting a memory requires your confirmation.",
   "policy.reason.own_background_commands": "Manage only this Bot's own background commands",
   "policy.reason.readonly_command":
     "A read-only command in a working folder: no network, no file changes",

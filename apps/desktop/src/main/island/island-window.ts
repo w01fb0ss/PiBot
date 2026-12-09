@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Logger } from "@pibot/observability";
 import type { LiveIslandPosition } from "@pibot/protocol";
 import tokens from "@pibot/ui/tokens.css?raw";
@@ -14,26 +15,37 @@ import { islandState } from "./island-state.ts";
 
 const PARTITION = "pibot-island";
 // The first frame before the preload reports the pill's laid-out size.
-const INITIAL = { width: 584, height: 72 };
+const INITIAL = { width: 644, height: 72 };
 const TOP_GAP = 6;
+// Let the OS compositor commit the hidden island before display/window capture reads pixels.
+const SCREENSHOT_SETTLE_MS = 40;
 // The macOS panel needs to stay ordered in to avoid its show animation.
 const FADE = process.platform === "darwin";
 
-// Same look as the computer-use bar: the page colours inverted (--prim pill, --bg text), pill
-// radius, theme shadow, 13 px. Colours come only from the shared theme tokens. Images are the
-// Bots' own re-encoded avatars, so `img-src data:` is the only source the page may load.
-const PAGE = `<!doctype html><html><head><meta charset="utf-8">
+export type IslandPriority = "normal" | "guard";
+
+// The page colours invert (--prim pill, --bg text), paused computer-use uses --warn, pill radius,
+// theme shadow, 13 px. Colours come only from the shared theme tokens. Images are the Bots' own
+// re-encoded avatars, so `img-src data:` is the only source the page may load.
+// Wide rows are capped by `--island-room` (the display's width, set by the preload), never by
+// `100vw`: the window is sized from the measured pill, so a viewport cap kept it at the compact
+// avatars width and later full rows (hover, an approval, the "full" setting) stayed truncated.
+export const ISLAND_PAGE_HTML = `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
 <style>${tokens}
 html,body{margin:0;background:transparent;overflow:hidden;font-family:var(--font-sans);user-select:none;cursor:default}
 #host{display:inline-flex;flex-direction:column;align-items:center;padding:4px 12px 12px;
-  opacity:var(--island-opacity,1);transition:opacity 120ms ease}
+  opacity:var(--island-opacity,1);transition:opacity 160ms ease}
 .pill{display:flex;align-items:center;gap:10px;height:44px;box-sizing:border-box;padding:0 8px 0 9px;
   border-radius:var(--radius-pill);background:var(--prim);color:var(--bg);box-shadow:var(--shadow);
-  font-size:13px;position:relative;z-index:1;cursor:grab;white-space:nowrap}
+  font-size:13px;position:relative;z-index:2;cursor:grab;white-space:nowrap}
 body[data-dragging="true"] .pill{cursor:grabbing}
-.pill.full{width:520px}
+.pill.full{width:520px;max-width:calc(var(--island-room,100vw) - 24px)}
 .pill.avatars{gap:6px;padding:0 12px 0 9px}
+.pill.guard{width:620px;max-width:calc(var(--island-room,100vw) - 24px);gap:8px;padding:0 7px 0 9px}
+.pill.guard .face{background:transparent}
+.pill.guard + .pill.guard{margin-top:6px}
+.pill.guard.paused{background:var(--warn);color:var(--bg)}
 .face{width:26px;height:26px;flex:none;display:inline-flex;border-radius:50%;background:var(--bg);overflow:hidden}
 .face svg,.face img{width:26px;height:26px;display:block}
 .details{display:flex;align-items:baseline;flex:1;min-width:0}
@@ -44,6 +56,33 @@ body[data-dragging="true"] .pill{cursor:grabbing}
 .time{opacity:.65;font-variant-numeric:tabular-nums}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--avatar-pink);margin-left:6px;flex:none;
   animation:pulse 1.2s ease-in-out infinite}
+.guard-dot{width:8px;height:8px;border-radius:50%;background:var(--avatar-pink);flex:none}
+.pill.guard.background .guard-dot,.pill.guard.foreground .guard-dot{animation:pulse 1.2s ease-in-out infinite}
+.pill.guard.paused .guard-dot,.pill.guard.waiting .guard-dot{background:var(--bg);animation:none}
+.guard-text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guard-hint{flex:none;font-size:12px;opacity:.62;margin-right:2px}
+.guard-btn{height:30px;padding:0 13px;border:0;border-radius:var(--radius-pill);font:inherit;font-size:12.5px;
+  cursor:pointer;flex:none;background:color-mix(in srgb,var(--bg) 18%,transparent);color:inherit;
+  transition:background 120ms ease,opacity 120ms ease}
+.guard-btn:hover{background:color-mix(in srgb,var(--bg) 28%,transparent)}
+.guard-btn.primary{background:var(--bg);color:var(--prim);font-weight:600;padding:0 15px}
+.guard-btn.primary:hover{background:var(--bg);opacity:.9}
+.guard-confirm{display:flex;align-items:center;gap:10px;width:620px;max-width:calc(var(--island-room,100vw) - 24px);
+  height:42px;box-sizing:border-box;margin-top:6px;padding:0 8px 0 14px;border-radius:var(--radius-pill);
+  background:var(--card);color:var(--text);border:1px solid var(--b2);box-shadow:var(--shadow);
+  font-size:13px;position:relative;z-index:2;white-space:nowrap}
+.guard-confirm .guard-btn{background:var(--hover);color:var(--text)}
+.guard-confirm .guard-btn:hover{background:var(--b2)}
+.guard-confirm .guard-btn.primary{background:var(--prim);color:var(--bg)}
+.guard-others{display:flex;align-items:center;gap:10px;width:576px;max-width:calc(var(--island-room,100vw) - 68px);
+  box-sizing:border-box;margin-top:-10px;padding:14px 14px 7px;border-radius:0 0 16px 16px;
+  background:color-mix(in srgb,var(--prim) 62%,var(--bg));color:var(--bg);box-shadow:var(--shadow);
+  font-size:12px;position:relative;z-index:1;white-space:nowrap}
+.guard-others-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;cursor:pointer;opacity:.94}
+.guard-others-text.flip{animation:flip 180ms ease-out}
+.guard-cycle{border:0;padding:2px 8px;margin:-2px -6px -2px 0;border-radius:var(--radius-pill);
+  background:transparent;color:inherit;font:inherit;font-size:12px;opacity:.88;cursor:pointer;flex:none}
+.guard-cycle:hover{background:color-mix(in srgb,var(--bg) 16%,transparent);opacity:1}
 .count{opacity:.85;margin-left:2px}
 .nav{display:flex;align-items:center;gap:2px;margin-left:4px;padding:0 4px;height:30px;border-radius:15px;
   background:color-mix(in srgb,var(--bg) 18%,transparent)}
@@ -53,31 +92,36 @@ body[data-dragging="true"] .pill{cursor:grabbing}
 .index{font-variant-numeric:tabular-nums;font-size:12px;padding-right:4px}
 .peek{width:480px;height:10px;margin-top:-4px;border-radius:0 0 14px 14px;
   background:color-mix(in srgb,var(--prim) 55%,var(--bg));box-shadow:var(--shadow)}
-.tooltip{box-sizing:border-box;max-width:520px;margin-top:6px;padding:5px 10px;
+.tooltip{box-sizing:border-box;max-width:560px;margin-top:6px;padding:5px 10px;
   border-radius:var(--radius-pill);background:var(--prim);color:var(--bg);font-size:13px;
   overflow-wrap:anywhere;pointer-events:none}
 .details.flip{animation:flip 180ms ease-out}
 @keyframes pulse{50%{opacity:.35}}
 @keyframes flip{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-@media (prefers-reduced-motion:reduce){#host{transition:none}.dot,.details.flip{animation:none!important}}
+@media (prefers-reduced-motion:reduce){#host{transition:none}.dot,.guard-dot,.details.flip,.guard-others-text.flip{animation:none!important}}
 </style></head><body><div id="host" role="status" aria-live="polite"></div></body></html>`;
 
 /**
  * The live island window shows without taking focus (`showInactive`). On Windows it stays
- * focusable (without `WS_EX_NOACTIVATE`) so a real click transfers OS foreground rights to the
- * owner process before handing activation to the GUI or its launcher.
+ * focusable (without `WS_EX_NOACTIVATE`) so a real click on a normal activity item transfers OS
+ * foreground rights to the owner process before handing activation to the GUI or its launcher.
+ * During computer-use, it elevates to `screen-saver` level and can be temporarily hidden around
+ * desktop screenshots so the Bot never captures or clicks its own control bar.
  */
 export function createIslandWindow(options: {
   dataDir?: string;
   outputDir: string;
   logger: Logger;
   open(key: string): void | Promise<void>;
+  onGuardAction?(action: unknown): void;
 }) {
   const persisted = options.dataDir ? islandState(options.dataDir, options.logger) : undefined;
   let window: BrowserWindow | undefined;
   let ready = false;
   let canShow = false;
   let latest: IslandPresentation["view"] | undefined;
+  let priority: IslandPriority = "normal";
+  let suppressedCount = 0;
   let size = INITIAL;
   let customPosition: LiveIslandPosition | null = persisted?.position ?? null;
   let anchorWidth: number | undefined;
@@ -132,6 +176,39 @@ export function createIslandWindow(options: {
       y: area.y + gap,
     };
   };
+  const applyLevel = (target: BrowserWindow) => {
+    try {
+      target.setAlwaysOnTop(true, priority === "guard" ? "screen-saver" : "pop-up-menu");
+    } catch {
+      // Wayland compositors may reject always-on-top pinning; degrade gracefully.
+    }
+  };
+  const applyHiddenVisual = (target: BrowserWindow) => {
+    if (!FADE) {
+      if (target.isVisible()) target.hide();
+      return;
+    }
+    // Setting alpha to 0 avoids macOS's panel open/close animation and drops the window from
+    // CGWindowListCopyWindowInfo / screenWindows occlusion checks (`kCGWindowAlpha === 0`).
+    target.setOpacity(0);
+    target.setIgnoreMouseEvents(true);
+  };
+  const applyVisibleVisual = (target: BrowserWindow) => {
+    if (suppressedCount > 0 || !latest || !canShow || target.isDestroyed()) return;
+    if (!target.isVisible()) {
+      try {
+        target.showInactive();
+        if (target.isVisible()) report("show", "shown_inactive");
+        else report("failed", "window_not_visible");
+      } catch {
+        report("failed", "show_inactive_failed");
+      }
+    }
+    if (FADE) {
+      target.setIgnoreMouseEvents(false);
+      target.setOpacity(1);
+    }
+  };
   const send = () => {
     if (!window || window.isDestroyed() || !ready) return;
     window.webContents.send(
@@ -149,7 +226,7 @@ export function createIslandWindow(options: {
     // Chromium hasn't produced the hidden window's first compositor frame.
     if (process.platform === "linux" && window) {
       canShow = true;
-      show(window);
+      applyVisibleVisual(window);
     }
   };
   const open = async (clicked: BrowserWindow, key: string) => {
@@ -196,6 +273,10 @@ export function createIslandWindow(options: {
       }
       return;
     }
+    if (parsed.data.kind === "guard") {
+      options.onGuardAction?.(parsed.data.action);
+      return;
+    }
     const { key } = parsed.data;
     if (window && latest.items.some((item) => item.key === key))
       void open(window, key).catch(() => report("failed", "open_failed"));
@@ -211,16 +292,6 @@ export function createIslandWindow(options: {
   screen.on("display-added", onDisplay);
   screen.on("display-removed", onDisplay);
 
-  const show = (created: BrowserWindow) => {
-    if (!latest || !canShow || created.isDestroyed() || created.isVisible()) return;
-    try {
-      created.showInactive();
-      if (created.isVisible()) report("show", "shown_inactive");
-      else report("failed", "window_not_visible");
-    } catch {
-      report("failed", "show_inactive_failed");
-    }
-  };
   const create = (title: string) => {
     session
       .fromPartition(PARTITION)
@@ -261,14 +332,18 @@ export function createIslandWindow(options: {
       created.destroy();
     };
     try {
-      // One level below the computer-use bar ("screen-saver"), which wins whenever both show.
-      created.setAlwaysOnTop(true, "pop-up-menu");
-      if (process.platform !== "win32")
-        // skipTransformProcessType keeps the dock-less background owner from becoming a regular app.
-        created.setVisibleOnAllWorkspaces(true, {
-          visibleOnFullScreen: true,
-          skipTransformProcessType: true,
-        });
+      applyLevel(created);
+      if (process.platform !== "win32") {
+        try {
+          // skipTransformProcessType keeps the dock-less background owner from becoming a regular app.
+          created.setVisibleOnAllWorkspaces(true, {
+            visibleOnFullScreen: true,
+            skipTransformProcessType: true,
+          });
+        } catch {
+          // Wayland compositors may not support cross-workspace pinning; keep the window usable.
+        }
+      }
       created.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       created.webContents.on("will-navigate", (event) => event.preventDefault());
       created.webContents.on("preload-error", () => fail("preload_failed"));
@@ -284,17 +359,19 @@ export function createIslandWindow(options: {
       const showWhenReady = () => {
         if (window !== created || created.isDestroyed()) return;
         canShow = true;
-        show(created);
+        applyVisibleVisual(created);
       };
       if (process.platform === "darwin") created.once("ready-to-show", showWhenReady);
       // Windows can defer a hidden transparent window's first paint. Its document load does
       // not need a compositor frame, and showing the transparent page won't steal focus.
-      void created.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PAGE)}`).then(
-        () => {
-          if (process.platform === "win32") showWhenReady();
-        },
-        () => fail("document_load_failed"),
-      );
+      void created
+        .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(ISLAND_PAGE_HTML)}`)
+        .then(
+          () => {
+            if (process.platform === "win32") showWhenReady();
+          },
+          () => fail("document_load_failed"),
+        );
     } catch {
       fail("window_setup_failed");
       window = undefined;
@@ -302,8 +379,10 @@ export function createIslandWindow(options: {
   };
 
   return {
-    show({ title, view }: IslandPresentation) {
+    show({ title, view }: IslandPresentation, nextPriority: IslandPriority = "normal") {
       latest = view;
+      const levelChanged = priority !== nextPriority;
+      priority = nextPriority;
       if (!window || window.isDestroyed()) {
         try {
           create(title);
@@ -312,30 +391,37 @@ export function createIslandWindow(options: {
         }
       } else {
         if (window.getTitle() !== title) window.setTitle(title);
-        show(window);
-        if (FADE) {
-          window.setIgnoreMouseEvents(false);
-          window.setOpacity(1);
-        }
+        if (levelChanged) applyLevel(window);
+        applyVisibleVisual(window);
       }
       send();
     },
     hide() {
       drag = undefined;
+      priority = "normal";
       if (!latest) return;
       latest = undefined;
       // Opacity and click-through do not necessarily dispatch pointerleave to the document.
       send();
       if (!window || window.isDestroyed()) return;
-      if (!FADE) {
-        window.hide();
-        return;
+      applyHiddenVisual(window);
+    },
+    async withHiddenForScreenshot<T>(fn: () => Promise<T>): Promise<T> {
+      suppressedCount++;
+      const shouldHide =
+        suppressedCount === 1 && !!window && !window.isDestroyed() && !!latest && canShow;
+      if (shouldHide && window) {
+        applyHiddenVisual(window);
+        await delay(SCREENSHOT_SETTLE_MS);
       }
-      // Ordering the panel out and in again ran macOS's open animation on every focus change; under
-      // load it stayed stuck at a quarter size for seconds. A transparent, click-through window
-      // has nothing to animate.
-      window.setOpacity(0);
-      window.setIgnoreMouseEvents(true);
+      try {
+        return await fn();
+      } finally {
+        suppressedCount = Math.max(0, suppressedCount - 1);
+        if (suppressedCount === 0 && window && !window.isDestroyed() && latest && canShow) {
+          applyVisibleVisual(window);
+        }
+      }
     },
     resetPosition() {
       drag = undefined;
@@ -346,6 +432,7 @@ export function createIslandWindow(options: {
     },
     destroy() {
       drag = undefined;
+      suppressedCount = 0;
       ipcMain.off(LIVE_ISLAND_READY, onReady);
       ipcMain.off(LIVE_ISLAND_ACTION, onAction);
       nativeTheme.off("updated", send);

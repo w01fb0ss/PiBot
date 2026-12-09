@@ -13,7 +13,7 @@ export interface StoredAttachment {
   textPath: string | null;
 }
 const columns = `a.id, a.kind, a.name, a.mime_type AS mimeType, a.size, a.width, a.height,
-  a.truncated, a.sent_percent AS sentPercent, a.message_id AS messageId, a.path,
+  a.truncated, a.sent_percent AS sentPercent, a.extraction_warning AS extractionWarning, a.message_id AS messageId, a.path,
   a.text_path AS textPath, COALESCE(a.owner_bot_id,m.bot_id,c.bot_id) AS botId`;
 function parse(row: Record<string, unknown>): StoredAttachment {
   return {
@@ -26,6 +26,7 @@ function parse(row: Record<string, unknown>): StoredAttachment {
       ...(row.width === null ? {} : { width: row.width }),
       ...(row.height === null ? {} : { height: row.height }),
       truncated: row.truncated === 1,
+      ...(row.extractionWarning == null ? {} : { extractionWarning: row.extractionWarning }),
       ...(row.sentPercent === null ? {} : { sentPercent: row.sentPercent }),
     }),
     messageId: String(row.messageId),
@@ -70,8 +71,8 @@ export class AttachmentsRepo {
       throw new TypeError("Invalid attachment path");
     this.db
       .prepare(`INSERT INTO attachments
-      (id, message_id, kind, name, mime_type, size, width, height, path, text_path, truncated, sent_percent, created_at, owner_bot_id, source_attachment_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (id, message_id, kind, name, mime_type, size, width, height, path, text_path, truncated, sent_percent, created_at, owner_bot_id, source_attachment_id, extraction_warning)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
         metadata.id,
         messageId,
@@ -88,6 +89,7 @@ export class AttachmentsRepo {
         new Date().toISOString(),
         String(owner),
         sourceAttachmentId ?? null,
+        metadata.extractionWarning ?? null,
       );
   }
   groupId(id: string): string | undefined {

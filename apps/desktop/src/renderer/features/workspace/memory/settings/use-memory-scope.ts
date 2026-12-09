@@ -5,11 +5,14 @@ import { useMemoryCursor } from "./MemoryPagination.tsx";
 import { memoryErrorKey } from "./memory-error.ts";
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
+export type MemoryListView = MethodParams["memory.browse"]["state"];
 interface MemoryScopeState {
   peer: ReturnType<typeof useRpc>["peer"];
   data: MethodResults["memory.browse"] | undefined;
-  state: "active" | "archived" | "all";
-  setState: Setter<"active" | "archived" | "all">;
+  state: MemoryListView;
+  setState: Setter<MemoryListView>;
+  query: string;
+  setQuery: Setter<string>;
   itemsCursor: ReturnType<typeof useMemoryCursor>;
   proposalsCursor: ReturnType<typeof useMemoryCursor>;
   undoCursor: ReturnType<typeof useMemoryCursor>;
@@ -33,7 +36,9 @@ interface MemoryScopeState {
 
 export function useMemoryScope(owner: MemoryOwner): MemoryScopeState {
   const { peer } = useRpc();
-  const [state, setState] = useState<"active" | "archived" | "all">("active");
+  const [state, setState] = useState<MemoryListView>("active");
+  const [query, setQuery] = useState("");
+  const search = query.trim();
   const [adding, setAdding] = useState(false);
   const [showUndo, setShowUndo] = useState(false);
   const [toast, setToast] = useState<string>();
@@ -57,6 +62,7 @@ export function useMemoryScope(owner: MemoryOwner): MemoryScopeState {
     owner.scope,
     owner.ownerId,
     state,
+    search,
     before,
     proposalsBefore,
     undoBefore,
@@ -85,6 +91,7 @@ export function useMemoryScope(owner: MemoryOwner): MemoryScopeState {
     setOperationError(undefined);
     setShowUndo(false);
     setState("active");
+    setQuery("");
     itemsCursor.reset();
     proposalsCursor.reset();
     undoCursor.reset();
@@ -118,6 +125,7 @@ export function useMemoryScope(owner: MemoryOwner): MemoryScopeState {
             proposalsBefore,
             undoBefore,
             state,
+            ...(search ? { query: search } : {}),
           },
           { signal: controller.signal, timeoutMs: 30_000 },
         )
@@ -129,6 +137,7 @@ export function useMemoryScope(owner: MemoryOwner): MemoryScopeState {
                 owner.scope,
                 owner.ownerId,
                 state,
+                search,
                 before,
                 proposalsBefore,
                 undoBefore,
@@ -147,7 +156,17 @@ export function useMemoryScope(owner: MemoryOwner): MemoryScopeState {
       setFailed(true);
     }
     return () => controller.abort();
-  }, [peer, owner.scope, owner.ownerId, state, before, proposalsBefore, undoBefore, revision]);
+  }, [
+    peer,
+    owner.scope,
+    owner.ownerId,
+    state,
+    search,
+    before,
+    proposalsBefore,
+    undoBefore,
+    revision,
+  ]);
   const operation = async (work: (signal: AbortSignal) => Promise<unknown>) => {
     const controller = lifetime.current;
     if (
@@ -201,6 +220,8 @@ export function useMemoryScope(owner: MemoryOwner): MemoryScopeState {
     data,
     state,
     setState,
+    query,
+    setQuery,
     itemsCursor,
     proposalsCursor,
     undoCursor,

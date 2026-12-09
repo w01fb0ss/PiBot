@@ -1,5 +1,5 @@
 import type { Bot, Group, SidebarEntry } from "@pibot/protocol";
-import { type Summary, useRpc, useSettings, useWorkspace } from "@pibot/renderer-kit";
+import { groupColor, type Summary, useRpc, useSettings, useWorkspace } from "@pibot/renderer-kit";
 import { useEffect } from "react";
 import type { StartupSnapshot } from "../../shared/startup-snapshot.ts";
 import { firstSentence, messagePreview, summaryPreview } from "../features/sidebar/preview.ts";
@@ -41,7 +41,10 @@ function snapshotEntry(
     preview: preview.slice(0, 200),
     ...(summary?.failed ? { failed: true } : {}),
     ...(group
-      ? snapshotMembers(group.members.map((member) => bots.get(member.botId)))
+      ? {
+          ...snapshotMembers(group.members.map((member) => bots.get(member.botId))),
+          color: groupColor(bots.get(group.coordinatorBotId)),
+        }
       : { avatar: snapshotLook(bot) }),
   };
 }

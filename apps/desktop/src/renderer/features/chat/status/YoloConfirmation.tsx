@@ -110,7 +110,7 @@ export function YoloConfirmation({
               disabled={canConsent && !settings}
               onClick={confirm}
             >
-              {t("yolo.confirm")}
+              {t(needsConsent && !acknowledged ? "yolo.confirmWithoutConsent" : "yolo.confirm")}
             </Button>
           ) : (
             <Button disabled={!scope || action.busy} onClick={() => void action.run(readScope)}>

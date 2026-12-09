@@ -214,6 +214,29 @@ export function createWindow(options: {
     );
   };
   ipcMain.on("pibot:startup-timing", requestTiming);
+  let shown = false;
+  let showFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  const showOnce = (trigger: "ready_to_show" | "first_screen" | "did_finish_load" | "timeout") => {
+    if (shown || window.isDestroyed() || options.isQuitting()) return;
+    shown = true;
+    clearTimeout(showFallbackTimer);
+    showFallbackTimer = undefined;
+    if (!window.isVisible()) window.show();
+    options.logger.info(
+      JSON.stringify({
+        module: "startup",
+        event: "gui_window_shown",
+        trigger,
+        sinceProcessMs: Math.round(performance.now()),
+      }),
+    );
+  };
+  // If another path (tray or second-instance) already presented the window, disarm startup fallbacks.
+  window.once("show", () => {
+    shown = true;
+    clearTimeout(showFallbackTimer);
+    showFallbackTimer = undefined;
+  });
   const firstScreenReady = (event: Electron.IpcMainEvent) => {
     if (
       firstScreen ||
@@ -235,6 +258,9 @@ export function createWindow(options: {
         endMs: atMs,
       }),
     );
+    // On Wayland, a hidden window may never receive ready-to-show until shown; the renderer has
+    // already painted its first screen here, so showing carries no white flash.
+    if (!shown) showOnce("first_screen");
   };
   ipcMain.on("pibot:first-screen-ready", firstScreenReady);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -353,19 +379,18 @@ export function createWindow(options: {
     nativeTheme.off("updated", updateTheme);
     clearTimeout(timer);
     clearTimeout(reloadTimer);
+    clearTimeout(showFallbackTimer);
   });
-  window.once("ready-to-show", () => {
-    if (!window.isDestroyed() && !options.isQuitting()) {
-      window.show();
-      options.logger.info(
-        JSON.stringify({
-          module: "startup",
-          event: "gui_window_shown",
-          sinceProcessMs: Math.round(performance.now()),
-        }),
-      );
-    }
+  window.once("ready-to-show", () => showOnce("ready_to_show"));
+  // Ozone Wayland can defer ready-to-show indefinitely while show:false keeps the surface unmapped.
+  // Keep ready-to-show as the primary path so macOS/Windows/X11 timing and anti-flash behavior stay
+  // untouched, and fall back shortly after load or at a bounded ceiling if ready-to-show never fires.
+  window.webContents.once("did-finish-load", () => {
+    if (shown || window.isDestroyed() || options.isQuitting()) return;
+    clearTimeout(showFallbackTimer);
+    showFallbackTimer = setTimeout(() => showOnce("did_finish_load"), 800);
   });
+  showFallbackTimer = setTimeout(() => showOnce("timeout"), 2_500);
   return { window, takeSkillDrop, reloadWindow: () => reload("menu") };
 }
 

@@ -10,7 +10,10 @@
   background: var(--bg);
   color: var(--text);
 }
+/* Header and tabs never give up height to the list: only `.scroll` shrinks, so the tabs cannot
+   ride up over a subtitle that wrapped or drew taller with another platform's fonts. */
 .header {
+  flex: none;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -43,6 +46,7 @@
 }
 /* Where the shared tabs sit on this page; their look comes from @pibot/ui Tabs. */
 .tabs {
+  flex: none;
   width: min(560px, calc(100% - 72px));
   margin: 14px 36px 0;
 }
@@ -177,6 +181,7 @@
 }
 .cardTop {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
   min-width: 0;
@@ -259,6 +264,19 @@
 .rowText b {
   font-size: 14px;
   font-weight: 600;
+}
+/* A name with a small tag after it (a skill a plugin package brought). */
+.rowTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rowTitle b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .rowText div {
   font-size: 12.5px;
@@ -368,6 +386,11 @@
   border: 1px solid var(--b1);
   margin: 0 0 10px;
   font-size: 13px;
+}
+.cliCommand {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  user-select: text;
 }
 .summaryRow {
   display: flex;
@@ -594,6 +617,24 @@
   font-size: 13px;
   font-weight: 600;
   margin-top: 4px;
+}
+.groupCheck {
+  width: 16px;
+  height: 16px;
+  margin: 0 4px 0 0;
+  accent-color: var(--prim);
+  flex: none;
+}
+.groupCheck:focus-visible {
+  outline: 2px solid var(--prim);
+  outline-offset: 2px;
+}
+.groupCount {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text2);
+  font-variant-numeric: tabular-nums;
 }
 .selectBar {
   display: flex;
@@ -1050,4 +1091,151 @@
   background: var(--card);
   color: var(--text);
   font: inherit;
+}
+
+.cardBadges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* Known up front that it cannot come over (another tool's internal service, nothing usable). */
+.check[data-unavailable] {
+  opacity: 0.55;
+}
+/* Bring-over batch preview: a summary, programs to install once each, then one row per item. */
+.previewSummary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--b1);
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.previewSummaryLine {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--text2);
+  font-size: 12.5px;
+}
+.previewSummaryLine > span {
+  flex: none;
+  width: 12px;
+  font-weight: 700;
+}
+.previewSummaryLine[data-tone="ok"] > span {
+  color: var(--ok);
+}
+.previewSummaryLine[data-tone="warn"] > span {
+  color: var(--warn);
+}
+.previewSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.previewSection h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.previewProgram {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0;
+  border-top: 1px solid var(--b1);
+}
+.previewProgram:first-of-type {
+  border-top: 0;
+}
+.previewProgramHead {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13.5px;
+}
+.previewProgramHead small {
+  color: var(--text2);
+  font-size: 12px;
+}
+.previewList {
+  display: flex;
+  flex-direction: column;
+}
+.previewRow {
+  border-top: 1px solid var(--b1);
+}
+.previewRow:first-child {
+  border-top: 0;
+}
+.previewRowButton {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 2px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: start;
+  cursor: pointer;
+}
+.previewRowButton[data-static] {
+  cursor: default;
+}
+.previewRowButton:hover:not([data-static]) {
+  background: var(--hover);
+}
+.previewRowButton:focus-visible {
+  outline: 2px solid var(--prim);
+  outline-offset: -2px;
+}
+.previewRowText {
+  flex: 1;
+  min-width: 0;
+}
+.previewRowText b {
+  font-weight: 500;
+}
+.previewRowText small {
+  display: block;
+  color: var(--text2);
+  font-size: 12px;
+}
+.previewChip {
+  flex: none;
+  font-size: 11.5px;
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+  background: var(--tert);
+  color: var(--text2);
+}
+.previewChip[data-tone="warn"] {
+  background: var(--warnBg);
+  color: var(--warn);
+}
+.previewRowBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0 12px 12px;
+}
+.previewDetails summary {
+  font-size: 12.5px;
+  color: var(--text2);
+  cursor: pointer;
+  margin: 0 0 6px;
+}
+.previewFootNote {
+  flex: 1 1 200px;
+  font-size: 12.5px;
+  color: var(--text2);
 }

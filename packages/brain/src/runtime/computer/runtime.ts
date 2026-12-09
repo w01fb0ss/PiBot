@@ -1,6 +1,7 @@
-import { matchesRoutinePreauth } from "@pibot/policy";
+import { matchesRoutineComputerApps } from "@pibot/policy";
 import { HostComputerMethods, type HostComputerResults, RpcError } from "@pibot/protocol-base";
 import { AppBlocklistRepo, BotsRepo, SettingsRepo } from "@pibot/storage";
+import { externalRequest } from "../../core/external-request.ts";
 import type { HostCall } from "../../core/host-call.ts";
 import {
   explainRunScope,
@@ -127,6 +128,7 @@ export function computerRuntime(
         current,
         await policy.evaluate({
           botId: current.botId,
+          externalRequest: externalRequest(local, current),
           request: {
             category: "computer",
             tool: call.tool,
@@ -148,23 +150,48 @@ export function computerRuntime(
       const record = local.unattendedAuthorization.record(current);
       if (!record?.routineId || record.reason === "trial") return false;
       const routine = local.unattended?.definition(record.routineId);
-      if (!routine || routine.deletedAt || routine.botId !== record.botId) return false;
-      const preauth = routine.preauth.find(
-        (p) =>
-          !p.revokedAt &&
-          matchesRoutinePreauth(
-            p.operation,
-            { category: "computer", scope: { kind: "apps", apps: ids } },
-            local.deps.platform,
-          ),
+      if (
+        !routine ||
+        routine.deletedAt ||
+        !routine.enabled ||
+        routine.authorizationError ||
+        routine.botId !== record.botId
+      )
+        return false;
+      const settings = local.tasks.settings(current, runPermissions(local, current));
+      const blocked = new AppBlocklistRepo(local.deps.db).blockedAmong(ids);
+      const matched = matchesRoutineComputerApps(
+        routine.preauth,
+        ids,
+        settings,
+        blocked,
+        coordinates,
       );
-      if (!preauth) return false;
-      local.unattendedAuthorization.audit(current, "routine.preauth.allowed", {
-        preauthId: preauth.id,
-        reasonCode: "routine_preauth",
-        policySteps: ["routine_preauth"],
-      });
+      if (!matched.length) return false;
+      for (const preauth of matched) {
+        local.unattendedAuthorization.audit(current, "routine.preauth.allowed", {
+          preauthId: preauth.id,
+          reasonCode: "routine_preauth",
+          policySteps: ["routine_preauth"],
+        });
+      }
       return true;
+    },
+    rememberPreauth(value, ids, approvalId) {
+      const current = context(value);
+      local.unattendedAuthorization.rememberComputer(current, ids, approvalId);
+    },
+    recordAllowed(value, ids) {
+      const current = context(value);
+      local.unattendedAuthorization.allowedComputer(current, ids);
+    },
+    recordNonRememberable(value, op) {
+      const current = context(value);
+      local.unattendedAuthorization.recordNonRememberable(current, op);
+    },
+    recordBlockedStep(value, step) {
+      const current = context(value);
+      local.unattendedAuthorization.recordBlockedStep(current, step);
     },
     source: (value) => (value.executionTaskId ? local.tasks.source(context(value)) : value),
     onYoloEnabled: (id, listener) => local.yolo.onEnabled(id, listener),

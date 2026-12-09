@@ -23,6 +23,8 @@ export interface SkillTargets {
 }
 
 const invalid = () => new RpcError(RpcErrorCodes.invalidParams, "skill_target_unavailable");
+// The package's files could not be read or held something the redactor refused; already audited.
+const copyFailed = () => new RpcError(RpcErrorCodes.invalidParams, "plugin_skill_copy_failed");
 
 /** Persistent work is authoritative; the queue only serializes this process's attempts. */
 export class ImportedSkillCopies {
@@ -102,6 +104,26 @@ export class ImportedSkillCopies {
     };
   }
   run(id: string, signal?: AbortSignal): Promise<void> {
+    return this.queue(signal, (combined) => this.copy(id, combined));
+  }
+  /**
+   * One skill of a package for one Bot (「给 Bot 用」 on its row), through the same queue, checks,
+   * audit and copy bookkeeping as the whole-package copy, but without a copy job: a job stands for
+   * the whole package and would bring the package's other skills along on the next run.
+   */
+  assignOne(
+    id: string,
+    skillPath: string,
+    botId: string,
+    signal?: AbortSignal,
+  ): Promise<{ skillId: string }> {
+    return this.queue(signal, (combined) =>
+      withProgressDeadline(combined, (deadline, touch) =>
+        this.copyOne(id, skillPath, botId, deadline, touch),
+      ),
+    );
+  }
+  private queue<T>(signal: AbortSignal | undefined, work: (signal: AbortSignal) => Promise<T>) {
     if (this.closed) return Promise.reject(new RpcError(RpcErrorCodes.closed, "skills_stopped"));
     const combined = AbortSignal.any([
       this.abort.signal,
@@ -111,29 +133,84 @@ export class ImportedSkillCopies {
     if (this.pending >= 32)
       return Promise.reject(new RpcError(RpcErrorCodes.busy, "skill_copy_busy"));
     this.pending++;
-    const work = this.tail
-      .then(() => this.copy(id, combined))
+    const result = this.tail
+      .then(() => work(combined))
       .finally(() => {
         this.pending--;
       });
     // Each caller owns its rejection. Queue bookkeeping must not detach one.
-    this.tail = work.catch(() => undefined);
-    return work;
+    this.tail = result.catch(() => undefined);
+    return result;
   }
   private async copy(id: string, signal: AbortSignal) {
     return withProgressDeadline(signal, (deadline, touch) =>
       this.copyWithProgress(id, deadline, touch),
     );
   }
-  private async copyWithProgress(id: string, deadline: AbortSignal, touch: () => void) {
+  private writer() {
     const port = this.ctx.ports.get<SkillsPort>("imported-skills");
     if (!port?.copyImported) throw new Error("Imported skill writer unavailable");
+    return port as SkillsPort & { copyImported: NonNullable<SkillsPort["copyImported"]> };
+  }
+  private async copyWithProgress(id: string, deadline: AbortSignal, touch: () => void) {
+    const port = this.writer();
     const installation = this.current(id);
     if (installation.sourceKind !== "directory") throw invalid();
-    let sources: Awaited<ReturnType<typeof loadImportedPluginSkills>>;
+    const loaded = await this.load(id, deadline, touch);
+    if (!loaded) return;
+    const { prepared, invalidSource } = await this.prepare(id, loaded, deadline, touch);
+    let after = "";
+    for (;;) {
+      deadline.throwIfAborted();
+      const targets = this.repo.targets(id, after);
+      if (!targets.length) break;
+      for (const row of targets) {
+        const target = row;
+        after = String(row.cursor);
+        if (!this.targetAvailable(target)) {
+          transaction(this.ctx.db, () => {
+            this.repo.abandon(id, target);
+            this.abandoned(id, target);
+          });
+          continue;
+        }
+        const failed = await this.copyTo(installation, target, prepared, deadline, touch, port);
+        this.repo.finishTarget(id, target, invalidSource || failed);
+      }
+    }
+    this.changed(id);
+  }
+  private async copyOne(
+    id: string,
+    skillPath: string,
+    botId: string,
+    deadline: AbortSignal,
+    touch: () => void,
+  ) {
+    const port = this.writer();
+    const installation = this.current(id);
+    if (installation.sourceKind !== "directory") throw invalid();
+    const [target] = this.validate({ bots: [botId], groups: [] });
+    if (!target) throw invalid();
+    const loaded = await this.load(id, deadline, touch, skillPath);
+    if (!loaded) throw copyFailed();
+    // Not in the package (any more): the row the person clicked is out of date.
+    if (!loaded.sources.length && !loaded.invalidSource) throw invalid();
+    const { prepared } = await this.prepare(id, loaded, deadline, touch);
+    const first = prepared[0];
+    if (!first) throw copyFailed();
+    if (await this.copyTo(installation, target, [first], deadline, touch, port, true))
+      throw copyFailed();
+    const skillId = this.repo.skillIdOf([id, first.source.sourcePath, "bot", botId, botId]);
+    if (!skillId) throw copyFailed();
+    this.changed(id);
+    return { skillId };
+  }
+  /** Undefined when the package cannot be read at all; that failure is already audited. */
+  private async load(id: string, deadline: AbortSignal, touch: () => void, only?: string) {
     let invalidSource = false;
     try {
-      sources = await loadImportedPluginSkills(
+      const sources = await loadImportedPluginSkills(
         this.ctx.dataDir,
         id,
         deadline,
@@ -142,14 +219,28 @@ export class ImportedSkillCopies {
           this.failure(id, this.actorBotId, sourcePath);
         },
         touch,
+        only,
       );
+      return { sources, invalidSource };
     } catch {
       deadline.throwIfAborted();
       this.failure(id);
-      return;
+      return undefined;
     }
-    const prepared: { source: (typeof sources)[number]; digest: string }[] = [];
-    for (const source of sources) {
+  }
+  /** Hashes each skill and refuses one whose files the redactor would change (a secret in it). */
+  private async prepare(
+    id: string,
+    loaded: {
+      sources: Awaited<ReturnType<typeof loadImportedPluginSkills>>;
+      invalidSource: boolean;
+    },
+    deadline: AbortSignal,
+    touch: () => void,
+  ) {
+    let invalidSource = loaded.invalidSource;
+    const prepared: { source: (typeof loaded.sources)[number]; digest: string }[] = [];
+    for (const source of loaded.sources) {
       deadline.throwIfAborted();
       try {
         const hash = createHash("sha256");
@@ -195,68 +286,79 @@ export class ImportedSkillCopies {
         this.failure(id, this.actorBotId, source.sourcePath);
       }
     }
-    let after = "";
-    for (;;) {
+    return { prepared, invalidSource };
+  }
+  /** Copies the prepared skills to one target; true when any of them failed (each is audited). */
+  private async copyTo(
+    installation: { id: string; pluginId: string },
+    target: SkillCopyTarget,
+    prepared: Awaited<ReturnType<ImportedSkillCopies["prepare"]>>["prepared"],
+    deadline: AbortSignal,
+    touch: () => void,
+    port: ReturnType<ImportedSkillCopies["writer"]>,
+    /**
+     * The person asked for this copy (「给 Bot 用」 on one skill): a recorded or earlier copy only
+     * counts while that skill still exists. Automatic and whole-package copies keep treating a
+     * copy the user deleted as given, so a re-import never brings it back.
+     */
+    explicit = false,
+  ) {
+    const id = installation.id;
+    let failed = false;
+    const groupId = target.target_kind === "group" ? target.target_id : undefined;
+    // Without the check (an older skills capability) a recorded copy is trusted, as before.
+    const stillThere = (skillId: string) =>
+      !explicit || (port.hasSkill?.(skillId, target.bot_id, groupId) ?? true);
+    for (const { source, digest } of prepared) {
       deadline.throwIfAborted();
-      const targets = this.repo.targets(id, after);
-      if (!targets.length) break;
-      for (const row of targets) {
-        const target = row;
-        after = String(row.cursor);
-        if (!this.targetAvailable(target)) {
-          transaction(this.ctx.db, () => {
-            this.repo.abandon(id, target);
-            this.abandoned(id, target);
-          });
-          continue;
-        }
-        let failed = invalidSource;
-        for (const { source, digest } of prepared) {
-          deadline.throwIfAborted();
-          const key: SkillCopyKey = [
-            id,
-            source.sourcePath,
-            target.target_kind,
-            target.target_id,
-            target.bot_id,
-          ];
-          if (this.repo.has(key)) continue;
-          // A re-import reuses the copy this target already has; a changed package is only
-          // reported as an update, never a second "X (2)" skill or an overwrite of user edits.
-          const earlier = this.repo.earlierCopy(installation.pluginId, key);
-          if (earlier) {
-            this.repo.record(
-              key,
-              earlier.contentHash,
-              earlier.skillId,
-              earlier.contentHash === digest ? null : digest,
-            );
-            continue;
-          }
-          try {
-            await port.copyImported(target.bot_id, source, {
-              groupId: target.target_kind === "group" ? target.target_id : undefined,
-              signal: deadline,
-              onProgress: touch,
-              assertCurrent: () => {
-                this.current(id);
-              },
-              afterInsert: (skillId) => this.repo.record(key, digest, skillId),
-            });
-          } catch {
-            deadline.throwIfAborted();
-            failed = true;
-            this.failure(
-              id,
-              target.bot_id,
-              source.sourcePath,
-              target.target_kind === "group" ? target.target_id : undefined,
-            );
-          }
-        }
-        this.repo.finishTarget(id, target, failed);
+      const key: SkillCopyKey = [
+        id,
+        source.sourcePath,
+        target.target_kind,
+        target.target_id,
+        target.bot_id,
+      ];
+      const recorded = this.repo.skillIdOf(key);
+      if (recorded !== undefined && stillThere(recorded)) continue;
+      // A re-import reuses the copy this target already has; a changed package is only
+      // reported as an update, never a second "X (2)" skill or an overwrite of user edits.
+      const earlier = this.repo.earlierCopy(installation.pluginId, key);
+      if (earlier && recorded === undefined && stillThere(earlier.skillId)) {
+        this.repo.record(
+          key,
+          earlier.contentHash,
+          earlier.skillId,
+          earlier.contentHash === digest ? null : digest,
+        );
+        continue;
+      }
+      try {
+        await port.copyImported(target.bot_id, source, {
+          groupId,
+          signal: deadline,
+          onProgress: touch,
+          assertCurrent: () => {
+            this.current(id);
+          },
+          afterInsert: (skillId) =>
+            recorded === undefined
+              ? this.repo.record(key, digest, skillId)
+              : this.repo.rerecord(key, digest, skillId),
+        });
+      } catch {
+        deadline.throwIfAborted();
+        failed = true;
+        this.failure(
+          id,
+          target.bot_id,
+          source.sourcePath,
+          target.target_kind === "group" ? target.target_id : undefined,
+        );
       }
     }
+    return failed;
+  }
+  private changed(id: string) {
     const current = this.current(id);
     this.ctx.peer.emit("plugins.changed", {
       installationId: id,

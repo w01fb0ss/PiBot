@@ -15,6 +15,7 @@ import { RelaxationDetails } from "../../receipt/RelaxationDetails.tsx";
 import type { GroupSnapshot } from "../data.ts";
 import { GroupPlanProgressView } from "./GroupPlanProgress.tsx";
 import styles from "./group-plan.module.css";
+import { PlanOutputFolder } from "./PlanOutputFolder.tsx";
 
 /** Group steps into dependency layers so the card shows what runs at the same time. */
 function layers<T extends { id: string; dependsOn: string[] }>(steps: readonly T[]): T[][] {
@@ -140,6 +141,7 @@ export function GroupPlanCard({
   sendChanges,
   fillComposer,
   embedded = false,
+  taskPanel = false,
 }: {
   message: Pick<Message, "id"> & { usage?: unknown };
   bots: GroupSnapshot["bots"];
@@ -147,6 +149,7 @@ export function GroupPlanCard({
   highlighted?: boolean;
   /** Inside another card (the inbox): no frame or tinted surface of its own. */
   embedded?: boolean;
+  taskPanel?: boolean;
   /** GroupSession owns send cancellation; the card only guards its local form updates. */
   sendChanges?(text: string): Promise<boolean>;
   /** Puts text in the group's input for the user to edit (「新开计划」 fills the old goal). */
@@ -156,7 +159,7 @@ export function GroupPlanCard({
   const { peer } = useRpc();
   const { language } = useSettings();
   const active = useRef<AbortController | undefined>(undefined);
-  const [run, setRun] = useState<Pick<GroupPlanProgress, "status" | "choice">>();
+  const [run, setRun] = useState<Pick<GroupPlanProgress, "status" | "choice" | "outputFolder">>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [note, setNote] = useState("");
@@ -186,6 +189,16 @@ export function GroupPlanCard({
   const titles = new Map(
     card.plan.steps.map((step) => [step.id, localizedPlanStepTitle(step.title, language)]),
   );
+  if (taskPanel && card.status === "started")
+    return (
+      <GroupPlanProgressView
+        card={card}
+        titles={titles}
+        bots={byId}
+        taskPanel
+        fillComposer={fillComposer}
+      />
+    );
   const resolve = async (decision: "start" | "start_relaxed" | "modify" | "check") => {
     if (!peer || active.current) return;
     const controller = new AbortController();
@@ -262,6 +275,15 @@ export function GroupPlanCard({
       {!!card.droppedDependencies && (
         <p>{t("group.plan.droppedDeps", { count: String(card.droppedDependencies) })}</p>
       )}
+      {card.delivery?.folder && (
+        <PlanOutputFolder
+          groupId={card.groupId}
+          planName={card.plan.name}
+          folder={card.delivery.folder}
+          outputFolder={card.status === "started" ? run?.outputFolder : undefined}
+          checked={card.status === "started" && Boolean(run)}
+        />
+      )}
       {!!card.delivery?.rewrites.length && <p>{t("group.plan.pathsRelative")}</p>}
       {card.disposition && (
         <p>{t("group.plan.dispositionReason", { reason: card.disposition.reason })}</p>
@@ -319,9 +341,13 @@ export function GroupPlanCard({
           fillComposer={fillComposer}
           onProgress={(value) =>
             setRun((old) =>
-              old?.status === value.status && old.choice?.kind === value.choice?.kind
+              old?.status === value.status &&
+              old.choice?.kind === value.choice?.kind &&
+              old.outputFolder?.exists === value.outputFolder?.exists &&
+              old.outputFolder?.folderId === value.outputFolder?.folderId &&
+              old.outputFolder?.path === value.outputFolder?.path
                 ? old
-                : { status: value.status, choice: value.choice },
+                : { status: value.status, choice: value.choice, outputFolder: value.outputFolder },
             )
           }
         />

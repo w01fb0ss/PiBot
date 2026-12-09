@@ -181,6 +181,27 @@ export class ApprovalsRepo {
       .get(conversationId);
   }
 
+  pendingDecisionsForRun(runId: string) {
+    return this.db
+      .prepare(
+        `SELECT id,category,EXISTS(SELECT 1 FROM json_each(request,'$.facts') f
+          WHERE json_extract(f.value,'$.kind')='warning'
+            AND json_extract(f.value,'$.value') IN ('outside_sandbox','outside_sandbox_login')
+        ) AS sandbox
+        FROM approvals WHERE run_id=? AND status='pending' ORDER BY created_at,id LIMIT 10`,
+      )
+      .all(runId)
+      .map((row) => ({
+        id: String(row.id),
+        category:
+          row.category === "send_out"
+            ? ("irreversible" as const)
+            : row.sandbox === 1
+              ? ("security" as const)
+              : ("permission" as const),
+      }));
+  }
+
   pending(
     query: BotPage & { source?: "chat" | "routine" | "trial"; routineRunId?: string } = {},
   ): Approval[] {

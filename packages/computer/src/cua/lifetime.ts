@@ -56,6 +56,26 @@ export function createCuaLifetime(
         throw error;
       }
     },
+    /**
+     * A read that injects nothing (the app list). Its timeout or a caller's cancel does not retire
+     * the client: there is no input to drain, and retiring threw away a driver whose first, cold
+     * Windows app enumeration outlasts the call timeout, so the next client started cold again and
+     * timed out the same way. The operation stays tracked, so a shutdown still waits for it.
+     */
+    async read<T>(
+      name: string,
+      signal: AbortSignal | undefined,
+      run: () => Promise<T>,
+      ms: number,
+    ): Promise<T> {
+      if (retired) throw new ComputerError("driver_error", "cua_client_retired");
+      return bounded(name, ms, signal, () =>
+        track(() => {
+          if (signal?.aborted || retired) throw new ComputerError("cancelled", name);
+          return run();
+        }),
+      );
+    },
     async drain() {
       if (closing) return closing;
       await bounded("cua.drain_unconfirmed", timeoutMs, undefined, () =>

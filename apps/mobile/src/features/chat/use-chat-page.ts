@@ -1,6 +1,6 @@
 import { type ExecutionTopic, nextReply, readGroupApprovals } from "@pibot/client-core";
 import { RpcError, RpcErrorCodes } from "@pibot/protocol";
-import { useEffect, useMemo, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useMemo, useState } from "react";
 import { useLinkState, useRuntime } from "../../runtime/context.tsx";
 import { useApprovals } from "../approvals/approvals-context.tsx";
 import { useConversations } from "../conversations/conversations-context.tsx";
@@ -22,8 +22,44 @@ import { useYolo } from "./controls/use-yolo.ts";
 import { useChat } from "./use-chat.ts";
 import { useComposer } from "./use-composer.ts";
 
+export type ChatPage = {
+  kind: ChatScope["kind"];
+  id: string;
+  entry: ReturnType<ReturnType<typeof useConversations>["find"]>;
+  scope: ChatScope | undefined;
+  online: boolean;
+  connecting: boolean;
+  reconnecting: boolean;
+  topics: ReturnType<typeof useTopics>;
+  chat: ReturnType<typeof useChat>;
+  workplace: ReturnType<typeof useWorkplace>;
+  plan: ReturnType<typeof usePlan>;
+  groupPlan: ReturnType<typeof useGroupPlan>;
+  changes: ReturnType<typeof useChanges>;
+  yolo: ReturnType<typeof useYolo>;
+  mode: ReturnType<typeof useSendMode>;
+  retry: ReturnType<typeof useRetry>;
+  question: ReturnType<typeof useQuestion>;
+  compact: ReturnType<typeof useCompact>;
+  runInfo: ReturnType<typeof useRunInfo>;
+  browser: ReturnType<typeof useBrowser>;
+  composer: ReturnType<typeof useComposer>;
+  approvals: ReturnType<typeof useApprovals>;
+  pending: ReturnType<typeof useApprovals>["items"];
+  timelineApprovals: Awaited<ReturnType<typeof readGroupApprovals>> | undefined;
+  groupApprovalsReady: boolean;
+  groupTasks: ReturnType<typeof useGroupThreads>;
+  refreshGroupApprovals: ReturnType<typeof useRemoteValue>["load"];
+  error: ReturnType<typeof useRemoteValue>["action"]["error"];
+  stopNotice: boolean;
+  setStopNotice: Dispatch<SetStateAction<boolean>>;
+  suggestion: NonNullable<ReturnType<typeof nextReply>> | undefined;
+  dismissSuggestion: () => void;
+  lookFor: (botId: string | null | undefined) => ReturnType<typeof botLook> | undefined;
+};
+
 /** Everything one chat page shows and controls, composed from the per-control hooks. */
-export function useChatPage(kind: ChatScope["kind"], id: string, opened?: string) {
+export function useChatPage(kind: ChatScope["kind"], id: string, opened?: string): ChatPage {
   const mobile = useLinkState(),
     runtime = useRuntime(),
     conversations = useConversations(),
@@ -176,4 +212,3 @@ export function useChatPage(kind: ChatScope["kind"], id: string, opened?: string
     },
   };
 }
-export type ChatPage = ReturnType<typeof useChatPage>;

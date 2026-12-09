@@ -220,6 +220,8 @@ export interface ComputerDriver {
     delivery: ComputerDelivery,
     signal?: AbortSignal,
   ): Promise<{ effect: "confirmed" | "unverified"; delivery: "background" | "foreground" }>;
+  /** User-confirmed activation of an existing, grant-checked window only. */
+  bringToFront?(window: WindowInfo, signal: AbortSignal): Promise<void>;
   pointer(
     window: WindowInfo,
     step: PointerStep,

@@ -37,6 +37,12 @@
       "path": "../../packages/browser-contract"
     },
     {
+      "path": "../../packages/channels"
+    },
+    {
+      "path": "../../packages/channels-contract"
+    },
+    {
       "path": "../../packages/client-core"
     },
     {

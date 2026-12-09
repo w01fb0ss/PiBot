@@ -28,6 +28,9 @@ import { GroupWorkflowReplanner } from "./group-workflow-replan.ts";
 import { closeStepTasks } from "./group-workflow-step-tasks.ts";
 import { workflowStopText } from "./group-workflow-stop-text.ts";
 
+/** A sha256 hex digest, or why a checked file has none (gone, unreadable, over the read cap). */
+export const VERDICT_FILE_DIGEST = /^(?:[a-f0-9]{64}|missing|unreadable|large:\d{1,16})$/;
+
 const Entry = z.strictObject({
   artifacts: z.array(z.string().max(4096)).max(50),
   checks: z.array(z.string().max(80)).max(50),
@@ -77,6 +80,31 @@ const Progress = z.strictObject({
     .record(z.string(), z.literal(true))
     .refine((items) => Object.keys(items).length <= 20)
     .default(() => ({})),
+  /**
+   * Maintainers 2026-12-04: the content digest of each file a verifier run checked,
+   * taken when its report was checked. Keyed by step; only the entry of the run the step settled
+   * on counts. Paths are workspace-relative with `/` separators.
+   */
+  verdictFiles: z
+    .record(
+      z.string(),
+      z.strictObject({
+        runId: z.string().max(64),
+        files: z
+          .record(z.string().max(500), z.string().regex(VERDICT_FILE_DIGEST))
+          .refine((items) => Object.keys(items).length <= 24),
+      }),
+    )
+    .refine((items) => Object.keys(items).length <= 20)
+    .optional(),
+  /**
+   * PASS verdicts whose checked files changed (or disappeared) after the verdict. They no longer
+   * count; the same verifier rechecks through the repair chain, within the replan limit.
+   */
+  verdictStale: z
+    .record(z.string(), z.strictObject({ files: z.array(z.string().max(500)).max(24) }))
+    .refine((items) => Object.keys(items).length <= 20)
+    .optional(),
   /**
    * Reviewed steps whose FAIL verdict the user kept as it is (after skipping its repair, or by
    * continuing past the replan limit). They count as resolved, so their dependents can run.
@@ -286,7 +314,12 @@ export class GroupWorkflowProgress {
     return true;
   }
 
-  observe(record: GroupWorkflowRunRecord, state: GroupWorkflowStepRecord, failed: boolean) {
+  observe(
+    record: GroupWorkflowRunRecord,
+    state: GroupWorkflowStepRecord,
+    failed: boolean,
+    allowReplan = true,
+  ) {
     const progress = progressOf(this.repo.get(record.id) ?? record);
     const result = state.taskId ? this.service.handoffs.repo.get(state.taskId)?.result : undefined;
     const report = handoffReportVerdict(result?.items ?? []);
@@ -333,7 +366,8 @@ export class GroupWorkflowProgress {
       ...(old?.pdfReadFiles ? { pdfReadFiles: old.pdfReadFiles } : {}),
       ...(pdf ? { pdf } : {}),
     };
-    if (failed && (progress.steps[state.stepId]?.stalled ?? 0) >= 2) progress.requested = true;
+    if (allowReplan && failed && (progress.steps[state.stepId]?.stalled ?? 0) >= 2)
+      progress.requested = true;
     this.save(record, progress);
     return progress;
   }

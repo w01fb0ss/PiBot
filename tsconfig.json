@@ -38,6 +38,12 @@
       "path": "./apps/browser-extension"
     },
     {
+      "path": "./packages/channels"
+    },
+    {
+      "path": "./packages/channels-contract"
+    },
+    {
       "path": "./apps/cli"
     },
     {
@@ -123,6 +129,9 @@
     },
     {
       "path": "./apps/plugins/contacts"
+    },
+    {
+      "path": "./apps/plugins/douyin"
     },
     {
       "path": "./apps/plugins/gmail"

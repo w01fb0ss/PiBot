@@ -6,8 +6,9 @@ export const MEMORY_RECALL_LIMIT = 32;
 export const MEMORY_SHORT_SCAN_LIMIT = 512;
 // Maintainers 2026-11-11: active user notes are no longer all resident (only a fixed token budget is),
 // so they are recall candidates like other scopes; the caller passes what it already injected.
+// Reference notes are never resident, so in every scope they are candidates whatever their category.
 const eligible =
-  "(archived_at IS NOT NULL OR (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP) AND (scope='user' OR category='work' OR category IS NULL))";
+  "(expires_at IS NULL OR julianday(expires_at) > julianday('now')) AND (archived_at IS NOT NULL OR layer IS NOT NULL OR scope='user' OR category='work' OR category IS NULL)";
 const notIn = (ids: readonly string[]) =>
   ids.length ? ` AND id NOT IN (${ids.map(() => "?").join(",")})` : "";
 const sample = (tokens: string[], limit: number) =>
@@ -41,13 +42,6 @@ function recallMatch(query: string) {
 
 type RecallId = MemoryOwner & { id: string };
 export const MEMORY_SEARCH_LIMIT = 20;
-export type MemoryCatalogRow = {
-  id: string;
-  scope: MemoryOwner["scope"];
-  ownerId: string;
-  category: string | null;
-  preview: string;
-};
 function visibleScope(owners: readonly MemoryOwner[]) {
   return {
     where: owners.map(() => "(m.scope=? AND m.owner_id=?)").join(" OR "),
@@ -56,8 +50,7 @@ function visibleScope(owners: readonly MemoryOwner[]) {
 }
 
 /**
- * Memory_search. Same literal terms as recall, but over every active and archived note in
- * the caller's scopes: ids shown in the catalog must stay findable after a keyword query misses.
+ * Explicit search uses the same literal terms as recall and includes archived notes in the caller's scopes.
  */
 export function searchMemoryIds(
   db: DatabaseSync,
@@ -116,54 +109,6 @@ export function searchMemoryIds(
   return result;
 }
 
-// A note's own text must not be able to forge another catalog line: collapse every whitespace run
-// (newlines included) to one space before cutting to the preview length.
-function catalogPreview(text: string) {
-  return Array.from(text.replace(/\s+/g, " ").trim()).slice(0, 60).join("");
-}
-
-/**
- * One line per active note for the injected catalog. Ordering is stable (category, then
- * creation order) because the prompt is cached by prefix: ordering by recent use would rewrite the
- * catalog whenever any memory is touched and turn every later request into a cache miss. Notes
- * already injected in full are excluded so the catalog never repeats what the model can read
- * anyway; the caller adds the truncated count.
- */
-export function memoryCatalogRows(
-  db: DatabaseSync,
-  owners: readonly MemoryOwner[],
-  limit = 300,
-  exclude: readonly string[] = [],
-): { rows: MemoryCatalogRow[]; total: number } {
-  if (!owners.length) return { rows: [], total: 0 };
-  const { where, params } = visibleScope(owners);
-  const excluded = exclude.length ? ` AND m.id NOT IN (${exclude.map(() => "?").join(",")})` : "";
-  const rows = db
-    .prepare(
-      `SELECT m.id,m.scope,m.owner_id AS ownerId,m.category,substr(m.text,1,240) AS preview
-       FROM scoped_memories m
-       WHERE (${where}) AND m.archived_at IS NULL${excluded}
-       ORDER BY CASE m.category WHEN 'about_you' THEN 0 WHEN 'how_to' THEN 1 WHEN 'work' THEN 2 ELSE 3 END,
-         m.created_at,m.id LIMIT ?`,
-    )
-    .all(...params, ...exclude, limit)
-    .map((row) => ({
-      id: String(row.id),
-      scope: row.scope as MemoryOwner["scope"],
-      ownerId: String(row.ownerId),
-      category: row.category == null ? null : String(row.category),
-      preview: catalogPreview(String(row.preview)),
-    }));
-  const total = Number(
-    db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM scoped_memories m WHERE (${where}) AND m.archived_at IS NULL${excluded}`,
-      )
-      .get(...params, ...exclude)?.n ?? 0,
-  );
-  return { rows, total };
-}
-
 function shortMemoryIds(
   db: DatabaseSync,
   owners: readonly MemoryOwner[],
@@ -174,7 +119,7 @@ function shortMemoryIds(
   if (!terms.length) return [];
   const result: RecallId[] = [];
   const query = db.prepare(`WITH recent AS MATERIALIZED (
-    SELECT id,scope,owner_id,archived_at,category,expires_at,normalized_text
+    SELECT id,scope,owner_id,archived_at,layer,category,expires_at,normalized_text
     FROM scoped_memories WHERE scope=? AND owner_id=?
     ORDER BY created_at DESC,id DESC LIMIT ?
   ) SELECT id,scope,owner_id AS ownerId FROM recent
@@ -218,7 +163,8 @@ export function recallMemoryIds(
           `SELECT m.id,m.scope,m.owner_id AS ownerId
        FROM memory_fts JOIN scoped_memories m ON m.rowid=memory_fts.rowid
        WHERE memory_fts MATCH ? AND (${visible})
-         AND (m.archived_at IS NOT NULL OR m.scope='user' OR m.category='work' OR m.category IS NULL)${notIn(exclude).replace("id NOT IN", "m.id NOT IN")}
+         AND (m.expires_at IS NULL OR julianday(m.expires_at) > julianday('now'))
+         AND (m.archived_at IS NOT NULL OR m.layer IS NOT NULL OR m.scope='user' OR m.category='work' OR m.category IS NULL)${notIn(exclude).replace("id NOT IN", "m.id NOT IN")}
        ORDER BY memory_fts.rank,m.id LIMIT ?`,
         )
         .all(

@@ -1,4 +1,4 @@
-import type { GroupTask } from "@pibot/protocol";
+import type { GroupTask, MethodParams } from "@pibot/protocol";
 import { useMemo } from "react";
 import { useRuntime } from "../../../runtime/context.tsx";
 import {
@@ -23,7 +23,14 @@ export function useGroupPlan(scope: ChatScope | undefined) {
     group ? `groupplan:${scopeKey(group)}` : undefined,
     (signal) => readGroupPlan(runtime, (group as ChatScope).id, signal),
     // A step settling changes its task (group.task); start, replan and stop change the card.
-    ["groups.plan.changed", "groups.changed", "group.task"],
+    [
+      "groups.plan.changed",
+      "groups.changed",
+      "group.task",
+      "approval.requested",
+      "approval.resolved",
+      "execution.question.answered",
+    ],
   );
   const value = state.value ?? undefined;
   const view = useMemo(() => (value ? planView(value) : undefined), [value]);
@@ -31,6 +38,32 @@ export function useGroupPlan(scope: ChatScope | undefined) {
   return {
     ...state,
     view,
+    answer: (messageId: string, reply: MethodParams["execution.question.answer"]["reply"]) =>
+      state.write.run(async (signal) => {
+        if (!group) return;
+        await runtime.call("execution.question.answer", { messageId, reply }, signal, 35_000);
+        signal.throwIfAborted();
+        after();
+        return true;
+      }),
+    choose: (choice: MethodParams["groups.plan.choose"]["choice"]) =>
+      state.write.run(async (signal) => {
+        if (!group || !value?.progress?.choice) return;
+        const result = await runtime.call(
+          "groups.plan.choose",
+          {
+            groupId: group.id,
+            workflowRunId: value.progress.workflowRunId,
+            choice,
+            confirmed: true,
+          },
+          signal,
+          15_000,
+        );
+        signal.throwIfAborted();
+        after();
+        return result.newPlanGoal ?? "";
+      }),
     retry: (stepId: string) =>
       state.write.run(async (signal) => {
         const workflowRunId = value?.progress?.workflowRunId;

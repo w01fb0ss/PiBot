@@ -127,6 +127,10 @@ export class GroupWorkflowReconciler {
       this.block(record, step, stepFailureReason(this.service, run, "task_not_completed"));
       return;
     }
+    if (this.service.wakes.pendingCompletion(task.id)) {
+      this.service.wakes.schedule();
+      return;
+    }
     const gate = this.service.handoffs.gate(task, run.id);
     if (gate.kind !== "wait" && gate.kind !== "plain") this.gate(task.id, gate, run.id);
   }

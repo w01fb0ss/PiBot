@@ -37,6 +37,7 @@ const CHILD_NODE_ENTRIES = [
   "violation-log",
   "plugin-calendar-server",
   "plugin-contacts-server",
+  "plugin-douyin-server",
   "plugin-image-inspiration-server",
   ...(includeLocalGmail ? ["plugin-gmail-server"] : []),
   "linux-sandbox-check",
@@ -242,7 +243,6 @@ export default defineConfig(({ command }) => ({
         buildStart() {
           for (const entry of [
             "attachments",
-            "computer-guard",
             "live-island",
             "browser-takeover",
             "link-bridge",
@@ -254,7 +254,6 @@ export default defineConfig(({ command }) => ({
           // Electron sandbox require() cannot load local shared chunks. Build every entry alone.
           for (const entry of [
             "attachments",
-            "computer-guard",
             "live-island",
             "browser-takeover",
             "link-bridge",

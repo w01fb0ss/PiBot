@@ -19,6 +19,7 @@ import {
   attachmentModelForBot,
   GroupFilesService,
   GroupFoldersService,
+  memoryProjectPath,
   type RunModelScope,
   runModelOverride,
   validateModelOverride,
@@ -41,6 +42,7 @@ import {
   type ResolvedWorkplace,
   RpcError,
   RpcErrorCodes,
+  type Run,
 } from "@pibot/protocol-base";
 import {
   AuditRepo,
@@ -56,11 +58,13 @@ import {
   transaction,
 } from "@pibot/storage";
 import { archiveGroup, restoreGroup } from "./group-archive.ts";
+import { resumePausedAssignments } from "./group-assignment-resume.ts";
 import { GroupAutoVerification } from "./group-auto-verification.ts";
 import { postProgramNotice } from "./group-chat-control.ts";
 import { GroupCleanup } from "./group-cleanup.ts";
 import { GroupCompletion } from "./group-completion.ts";
 import { agentStepBrief, groupPrompt, guardGroupRun } from "./group-context.ts";
+import { recordStoppedReply } from "./group-continuation.ts";
 import { groupExecutionReceipt } from "./group-execution-receipt.ts";
 import { handoffPaths } from "./group-handoff-check.ts";
 import { GroupHandoffs } from "./group-handoffs.ts";
@@ -77,6 +81,7 @@ import { GroupDynamicPlans } from "./group-plans.ts";
 import { continueGroupRounds } from "./group-rounds.ts";
 import { GroupSender } from "./group-send.ts";
 import { soloDeliveryMethods } from "./group-solo-delivery.ts";
+import { GroupStartersService } from "./group-starters.ts";
 import { answerStepQuestion } from "./group-step-question.ts";
 import { GroupTools } from "./group-tools.ts";
 import { GroupTopicsService } from "./group-topics.ts";
@@ -125,6 +130,7 @@ export class GroupService implements CollaborationPort {
   readonly completion: GroupCompletion;
   readonly verification: GroupAutoVerification;
   readonly topics: GroupTopicsService;
+  readonly starters: GroupStartersService;
   readonly handoffs: GroupHandoffs;
   readonly plans: GroupDynamicPlans;
   readonly planAttempts: GroupPlanAttemptsController;
@@ -181,6 +187,7 @@ export class GroupService implements CollaborationPort {
     this.completion = new GroupCompletion(this);
     this.verification = new GroupAutoVerification(this);
     this.topics = new GroupTopicsService(this);
+    this.starters = new GroupStartersService(this);
     this.handoffs = new GroupHandoffs(this);
     this.plans = new GroupDynamicPlans(this);
     this.planAttempts = new GroupPlanAttemptsController(this);
@@ -188,7 +195,7 @@ export class GroupService implements CollaborationPort {
     deps.local.collaboration = this;
     deps.chat.queue.guard = (record) => {
       const bot = new BotsRepo(deps.db).get(record.botId);
-      if (!bot || bot.archivedAt) throw new RpcError(-32602, "Archived Bot");
+      if (!bot || bot.archivedAt) throw new RpcError(-32602, "bot_retired");
       if (record.groupId && this.locked.has(record.groupId)) return false;
       if (this.completion.blocks(record.taskId)) return false;
       if (record.groupId && record.cycleId) {
@@ -204,16 +211,18 @@ export class GroupService implements CollaborationPort {
       guardGroupRun(deps.db, record);
     };
     deps.chat.retiring = (botId) => this.retireBot(botId);
-    deps.chat.queue.settled = async (record, input) => {
+    deps.chat.queue.settled = async (record) => {
       try {
         await deps.local.workspaceServices?.members.settled(record);
         await this.verification.settled(record);
-        await this.tools.continue(record, input);
+        this.wakes.schedule();
       } finally {
         this.workflows.reconciliation.settled(record);
       }
     };
     deps.chat.queue.available = () => this.wakes.schedule();
+    // A member question that failed or was cancelled still answers the waiting asker.
+    deps.chat.queue.ended = (record) => recordStoppedReply(this, record);
     this.cleanup.start();
     void this.purge.sweep();
   }
@@ -222,6 +231,42 @@ export class GroupService implements CollaborationPort {
     this.wakes.start();
     this.workflows.startRecovery();
     this.verification.recover();
+  }
+  hasActiveDelegation(context: ToolRunContext): boolean {
+    if (!this.interactive || !context.groupId || !context.conversationId || !context.cycleId)
+      return false;
+    const group = this.groups.get(context.groupId);
+    const cycle = this.cycles.get(context.groupId);
+    return (
+      group?.coordinatorBotId === context.botId &&
+      group.conversationId === context.conversationId &&
+      !this.pausedFor(group.id) &&
+      !cycle.limited &&
+      cycle.cycleId === context.cycleId &&
+      this.tasks.hasActiveDelegation(
+        group.id,
+        context.conversationId,
+        context.cycleId,
+        context.botId,
+      )
+    );
+  }
+  hasPendingMemberReply(context: ToolRunContext): boolean {
+    return (
+      this.interactive &&
+      !!context.groupId &&
+      this.deps.chat.queue.hasPendingMemberReply(context.runId)
+    );
+  }
+  /**
+   * The pending-question ledger is the live queue: reply-producing questions this coordinator
+   * turn admitted that have not run yet. Only the coordinator's turn turns it into a wait.
+   */
+  awaitsMemberReplies(context: ToolRunContext): boolean {
+    return (
+      this.hasPendingMemberReply(context) &&
+      this.groups.get(context.groupId as string)?.coordinatorBotId === context.botId
+    );
   }
   changing(groupId: string) {
     return this.locked.has(groupId) || this.completion.changing(groupId);
@@ -327,6 +372,7 @@ export class GroupService implements CollaborationPort {
       }),
     );
     this.changed(group.id, "created");
+    this.starters.schedule(group.id, "created");
     return group;
   }
   /**
@@ -340,7 +386,11 @@ export class GroupService implements CollaborationPort {
     filter: Parameters<GroupService["deps"]["chat"]["queue"]["cancel"]>[0],
   ) {
     try {
-      await this.deps.chat.queue.cancel(filter, "superseded");
+      await this.deps.chat.queue.cancel(
+        filter,
+        "superseded",
+        this.pausing.has(groupId) ? { cause: { code: "group_paused" } } : undefined,
+      );
     } catch (error) {
       if (!(this.pausing.has(groupId) && error instanceof RpcError && error.code === -32011))
         throw error;
@@ -472,11 +522,16 @@ export class GroupService implements CollaborationPort {
   /** Groups whose pause came from the chat's words or group_pause, which post their own line. */
   readonly chatPausing = new Set<string>();
   /**
-   * Maintainers 2026-11-20: continuing the group reruns the plan steps its pause stopped. The switch
-   * gets a fixed program line naming the first resumed step; nothing resumed, no line.
+   * Maintainers 2026-11-20: continuing the group reruns the plan steps and lightweight member
+   * assignments its pause stopped. The switch gets a fixed program line naming what resumed;
+   * nothing resumed, no line.
    */
   resumeAfterPause(group: Group, announce: boolean) {
-    const resumed = this.workflows.pause.resume(group.id);
+    const resumed = [
+      ...this.workflows.pause.resume(group.id),
+      ...resumePausedAssignments(this, group),
+    ];
+    this.wakes.schedule();
     if (announce && resumed.length)
       postProgramNotice(
         this,
@@ -519,11 +574,14 @@ export class GroupService implements CollaborationPort {
     )) as Group;
   }
   async addMember(groupId: string, botId: string) {
-    return (await this.mutate(
+    const existed = this.groups.get(groupId)?.members.some((member) => member.botId === botId);
+    const result = (await this.mutate(
       groupId,
       () => this.groups.addMember(groupId, botId),
       "members",
     )) as Group;
+    if (!existed) this.starters.schedule(groupId, "members");
+    return result;
   }
   async removeMember(groupId: string, botId: string) {
     const group = this.groups.get(groupId);
@@ -558,6 +616,7 @@ export class GroupService implements CollaborationPort {
       (row) => row.groupId === groupId && row.botId === botId,
       "left_group",
     );
+    this.starters.schedule(groupId, "members");
     return result;
   }
   archive(groupId: string) {
@@ -567,6 +626,7 @@ export class GroupService implements CollaborationPort {
     return restoreGroup(this, groupId);
   }
   async remove(groupId: string) {
+    this.starters.cancel(groupId);
     // Background servers are stopped before the group's conversations go away (the chat they belong to).
     await this.deps.local.background.stopWhere((row) => row.groupId === groupId, "chat_deleted");
     await this.mutate(
@@ -806,6 +866,13 @@ export class GroupService implements CollaborationPort {
     // The last candidate drops a repeated output-folder prefix, so it always lands inside `base`.
     return handoff.spec.files.map((file) => handoffPaths(base, file).at(-1) as string);
   }
+  recordApprovalDecision(approvalId: string, runId: string) {
+    const run = this.runs.get(runId);
+    if (run?.groupId && run.cycleId) this.wakes.recordApproval(approvalId, run);
+  }
+  eventRecoveryText(run: Run) {
+    return this.wakes.recoveryText(run);
+  }
   completeRun(
     context: ToolRunContext,
     finalText: string,
@@ -819,6 +886,8 @@ export class GroupService implements CollaborationPort {
     call: LocalToolCall,
     signal: AbortSignal,
   ): Promise<LocalToolResult> {
+    if (context.authorizedPerson)
+      throw new RpcError(RpcErrorCodes.unsupported, "group_resource_unavailable");
     return this.tools.execute(context, call, signal);
   }
   /**
@@ -867,17 +936,33 @@ export class GroupService implements CollaborationPort {
       group.coordinatorBotId === context.botId && !context.threadId
         ? await this.planInstruction(group, activeSignal)
         : undefined;
+    const memoryReq = {
+      groupOnly: context.externalRequest,
+      query: context.memoryQuery ?? "",
+      authorizedPerson: context.authorizedPerson,
+      project: memoryProjectPath(context),
+      runId: context.runId,
+      runSignal: context.signal,
+      signal: activeSignal,
+    };
+    const memoryGroupId =
+      this.groups.channelSourceGroup(context.groupId as string) ?? (context.groupId as string);
+    const memoryParts = (await this.deps.local.groupMemory.recallParts?.(
+      memoryGroupId,
+      context.botId,
+      memoryReq,
+    )) ??
+      this.deps.local.groupMemory.promptParts?.(memoryGroupId, context.botId, memoryReq) ?? {
+        base: this.deps.local.groupMemory.prompt(memoryGroupId, context.botId, memoryReq),
+        recalled: "",
+      };
     const value = groupPrompt(
       this.deps.db,
       this.deps.redactor,
       { ...context, signal: activeSignal },
-      this.deps.local.groupMemory.prompt(context.groupId as string, context.botId, {
-        query: context.memoryQuery ?? "",
-        runId: context.runId,
-        runSignal: context.signal,
-        signal: activeSignal,
-      }),
+      memoryParts.base,
       instruction,
+      memoryParts.recalled,
     );
     if (value.group) {
       const workplace = await this.workplace(context, activeSignal);
@@ -947,17 +1032,33 @@ export class GroupService implements CollaborationPort {
       currentGroup.coordinatorBotId === context.botId && !context.threadId
         ? await this.planInstruction(currentGroup, signal)
         : undefined;
+    const memoryReq = {
+      groupOnly: context.externalRequest,
+      query: context.memoryQuery ?? "",
+      authorizedPerson: context.authorizedPerson,
+      project: memoryProjectPath(context),
+      runId: context.runId,
+      runSignal: context.signal,
+      signal,
+    };
+    const memoryGroupId =
+      this.groups.channelSourceGroup(context.groupId as string) ?? (context.groupId as string);
+    const memoryParts = (await this.deps.local.groupMemory.recallParts?.(
+      memoryGroupId,
+      context.botId,
+      memoryReq,
+    )) ??
+      this.deps.local.groupMemory.promptParts?.(memoryGroupId, context.botId, memoryReq) ?? {
+        base: this.deps.local.groupMemory.prompt(memoryGroupId, context.botId, memoryReq),
+        recalled: "",
+      };
     const value = groupPrompt(
       this.deps.db,
       this.deps.redactor,
       { ...context, signal },
-      this.deps.local.groupMemory.prompt(context.groupId as string, context.botId, {
-        query: context.memoryQuery ?? "",
-        runId: context.runId,
-        runSignal: context.signal,
-        signal,
-      }),
+      memoryParts.base,
       instruction,
+      memoryParts.recalled,
     );
     if (value.group)
       value.group.workplace = this.describeWorkplace(
@@ -1056,6 +1157,7 @@ export class GroupService implements CollaborationPort {
       for (const task of this.tasks.cancelOpen(group.id, botId)) this.taskChanged(task);
   }
   async stop() {
+    const wakesStopping = this.wakes.stop();
     const verificationStopping = this.verification.stop();
     const plansStopping = this.plans.stop();
     // Existing run cleanup still needs the group's workplace port; close it after owned drains.
@@ -1065,8 +1167,9 @@ export class GroupService implements CollaborationPort {
     await verificationStopping;
     await this.planAttempts.stop();
     const topicsStopping = this.topics.stop();
+    const startersStopping = this.starters.stop();
     this.deps.local.workspaceServices?.members.cancel();
-    this.wakes.stop();
+    await wakesStopping;
     // Abort file reads immediately, without delaying cancellation of group/model preparation.
     const filesStopping = this.files.stop();
     const foldersStopping = this.folders.stop();
@@ -1076,6 +1179,7 @@ export class GroupService implements CollaborationPort {
     await filesStopping;
     await foldersStopping;
     await topicsStopping;
+    await startersStopping;
     await this.cleanup.stop();
     await this.purge.stop();
     await this.deps.local.workspaceServices?.members.dispose();

@@ -50,6 +50,7 @@ async function isolatedBackground(s: Startup) {
       skillPackageIds: input.skillPackageIds,
       skillEnvIds: input.skillEnv ? [input.skillEnv.id] : undefined,
       managedSkillPython: Boolean(input.skillEnv?.python),
+      skillToolIds: input.skillToolIds,
     },
     {
       tempDir: r.temp,

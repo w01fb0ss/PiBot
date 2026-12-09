@@ -28,6 +28,7 @@ export async function requestVerificationAssignee(
     conversationId: group.conversationId,
   });
   const zh = service.deps.chat.currentLanguage() === "zh";
+  const sourceBotName = new BotsRepo(service.deps.db).get(source.botId)?.name;
   const input = {
     bot,
     groupId: group.id,
@@ -38,6 +39,11 @@ export async function requestVerificationAssignee(
     parentRunId: source.id,
     kind: "wake" as const,
     automatic: true,
+    origin: {
+      origin: "bot" as const,
+      originBotId: source.botId,
+      ...(sourceBotName ? { originLabel: sourceBotName } : {}),
+    },
     triggerKey: key,
     enforceBudgetCost: true,
     text: service.deps.redactor.redact(

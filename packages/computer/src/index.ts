@@ -4,14 +4,16 @@ import type { Cua } from "./cua/loader.ts";
 import { createLinuxDriver } from "./drivers/linux.ts";
 import { createMacDriver } from "./drivers/mac.ts";
 import { createWindowsDriver } from "./drivers/win.ts";
+import type { WindowsAppListSource } from "./drivers/win-app-list.ts";
 
 export { compressToBudget, type ImageCodec, type RawImage } from "./actions/image.ts";
 export { launchCommand, runLaunch } from "./actions/launch.ts";
 export type { DisplayCapture, ScreenAccess } from "./core/context.ts";
 export { ComputerError, DEFAULT_CALL_TIMEOUT_MS, scrubDriverText } from "./core/errors.ts";
 export type * from "./core/types.ts";
-export { CUA_TOOL_WHITELIST } from "./cua/client.ts";
+export { CUA_TOOL_WHITELIST, fromThrown } from "./cua/client.ts";
 export { createCuaLoader, resolveCuaEntry, unpackedEntry } from "./cua/loader.ts";
+export type { WindowsAppListSource } from "./drivers/win-app-list.ts";
 export { isAlwaysBlocked, isBlockedWindow } from "./guard/blocklist.ts";
 export {
   createGrantRegistry,
@@ -40,12 +42,16 @@ export function createPlatformDriver(options: {
   session(signal?: AbortSignal): Promise<SessionState>;
   timeoutMs?: number;
   windowsProgramFiles?: string;
+  windowsAppList?: WindowsAppListSource;
 }): ComputerDriver {
   switch (options.platform) {
     case "darwin":
       return createMacDriver(options);
     case "win32":
-      return createWindowsDriver(options);
+      return createWindowsDriver({
+        ...options,
+        ...(options.windowsAppList ? { appList: options.windowsAppList } : {}),
+      });
     case "linux":
       return createLinuxDriver(options);
   }

@@ -5,9 +5,12 @@ import {
   MemoryKindSchema,
   MemoryNoteSchema,
   MemoryScopeSchema,
+  type MemoryType,
+  MemoryTypeSchema,
 } from "@pibot/protocol-base";
 import { memoryHumanMessageSql } from "@pibot/storage";
 import { z } from "zod";
+import { deriveLegacyCategory, deriveMemoryType } from "./memory-classification.ts";
 import type { MemoryToolInput } from "./memory-input.ts";
 
 function tokenUnits(point: string): number {
@@ -43,7 +46,11 @@ export interface ExtractionCandidate {
   action: "add" | "update";
   id?: string;
   scope: "user" | "bot" | "group" | "project";
+  type?: MemoryType | null;
   kind?: "preference" | "method" | "project" | "decision" | null;
+  sessionOnly?: boolean;
+  isCorrection?: boolean;
+  conditionNote?: string | null;
   expiresAt?: string | null;
   category?: "about_you" | "work" | "how_to" | null;
   text: string;
@@ -62,15 +69,19 @@ export const ExtractionDraftSchema = z.object({
         action: z.enum(["add", "update"]),
         id: IdSchema.optional(),
         scope: MemoryScopeSchema,
-        kind: MemoryKindSchema.nullable().optional(),
-        expiresAt: z.iso.datetime().nullable().optional(),
+        type: MemoryTypeSchema.nullable().optional().catch(undefined),
+        kind: MemoryKindSchema.nullable().optional().catch(undefined),
+        sessionOnly: z.boolean().optional().catch(undefined),
+        isCorrection: z.boolean().optional().catch(undefined),
+        conditionNote: MemoryNoteSchema.nullable().optional().catch(undefined),
+        expiresAt: z.iso.datetime().nullable().optional().catch(undefined),
         sourceMessageId: IdSchema.optional(),
-        category: MemoryCategorySchema.nullable().optional(),
+        category: MemoryCategorySchema.nullable().optional().catch(undefined),
         // Extraction notes are deliberately shorter than a hand-written memory: the model has no
         // user watching it, so a runaway paragraph is dropped rather than stored.
         text: z.string().trim().min(1).max(300),
-        why: MemoryNoteSchema.nullable().optional(),
-        how: MemoryNoteSchema.nullable().optional(),
+        why: MemoryNoteSchema.nullable().optional().catch(undefined),
+        how: MemoryNoteSchema.nullable().optional().catch(undefined),
       }),
     )
     .max(EXTRACTION_CANDIDATES),
@@ -103,21 +114,22 @@ export function parseExtractionDraft(raw: unknown): {
 }
 
 export function candidateInput(candidate: ExtractionCandidate): MemoryToolInput {
+  const memoryType = deriveMemoryType({
+    memoryType: candidate.type,
+    kind: candidate.kind,
+    category: candidate.category,
+    text: candidate.text,
+  });
   return candidate.action === "add"
     ? {
         tool: "memory_add",
         args: {
           scope: candidate.scope,
           text: candidate.text,
-          // memory_add requires a category; the prompt asks for one, so this only covers a
-          // dropped field and keeps the scope's usual section instead of failing the note.
-          category:
-            candidate.category ??
-            (candidate.kind === "preference"
-              ? "about_you"
-              : candidate.kind === "method"
-                ? "how_to"
-                : "work"),
+          memoryType,
+          // memory_add requires a category; keep legacy category populated from type/kind.
+          category: candidate.category ?? deriveLegacyCategory(memoryType),
+          ...(candidate.conditionNote == null ? {} : { conditionNote: candidate.conditionNote }),
           ...(candidate.why == null ? {} : { why: candidate.why }),
           ...(candidate.how == null ? {} : { how: candidate.how }),
           ...(candidate.expiresAt === undefined ? {} : { expiresAt: candidate.expiresAt }),
@@ -129,7 +141,11 @@ export function candidateInput(candidate: ExtractionCandidate): MemoryToolInput 
           scope: candidate.scope,
           id: candidate.id ?? "",
           text: candidate.text,
+          memoryType,
           ...(candidate.category == null ? {} : { category: candidate.category }),
+          ...(candidate.conditionNote === undefined
+            ? {}
+            : { conditionNote: candidate.conditionNote }),
           ...(candidate.why === undefined ? {} : { why: candidate.why }),
           ...(candidate.how === undefined ? {} : { how: candidate.how }),
           ...(candidate.expiresAt === undefined ? {} : { expiresAt: candidate.expiresAt }),

@@ -147,3 +147,37 @@ export function linkSandboxApproval(
     if (notice) local.deps.peer.emit("chat.notice", notice);
   }
 }
+
+/**
+ * Pi Bot ran an external agent's blocked command for it (or was not allowed to). The agent's own
+ * step keeps its failure; its block line now says how Pi Bot's run ended, so the row and the
+ * agent's later words agree.
+ */
+export function markSandboxRerun(
+  local: LocalService,
+  context: ToolRunContext,
+  call: { command: string; cwd?: string },
+  resolvedCwd: string,
+  rerun: "done" | "failed" | "refused",
+) {
+  const conversationId = context.conversationId;
+  if (!conversationId) return;
+  const repo = new ChatNoticesRepo(local.deps.db);
+  for (const id of context.sandboxBlocks?.noticeIds(call, resolvedCwd) ?? []) {
+    try {
+      const notice = repo.markSandboxRerun(id, context.runId, conversationId, rerun);
+      if (notice) local.deps.peer.emit("chat.notice", notice);
+    } catch (error) {
+      // Only the step's line is stale; the agent still gets the result, so the run goes on.
+      local.deps.logger.warn(
+        JSON.stringify({
+          module: "sandbox-notices",
+          event: "rerun_mark_failed",
+          botId: context.botId,
+          runId: context.runId,
+          errorName: error instanceof Error ? error.name.slice(0, 64) : "unknown",
+        }),
+      );
+    }
+  }
+}

@@ -15,6 +15,8 @@ export const ORGANIZE_UNUSED_DAYS = 60;
 export interface OrganizationProposal {
   action: "merge" | "update" | "remove";
   ids: string[];
+  comparisonId?: string;
+  conflict?: boolean;
   text?: string;
   category?: Memory["category"];
   why?: string | null;

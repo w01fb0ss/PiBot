@@ -8,18 +8,20 @@ import { Button, TextField } from "@pibot/ui";
 import { useEffect, useState } from "react";
 import { requirePeer, writeCredential } from "../../setup/operations.ts";
 import authStyles from "./auth-forms.module.css";
-import type { Task } from "./provider-form.tsx";
+import type { ConnectionState, Task } from "./provider-form.tsx";
 
 export function CloudProviderForm({
   provider,
   task,
   refresh,
   onDirtyChange,
+  onConnectionChange,
 }: {
   provider: Provider;
   task: Task;
   refresh(): Promise<void>;
   onDirtyChange?(dirty: boolean): void;
+  onConnectionChange?(state: ConnectionState): void;
 }) {
   const { peer } = useRpc();
   const t = useT();
@@ -139,6 +141,7 @@ export function CloudProviderForm({
           if (localIdentity && !identityAcknowledged) return;
           try {
             const parsed = CloudCredentialsSchema.parse(input);
+            onConnectionChange?.("unknown");
             await writeCredential(() =>
               requirePeer(peer).call(
                 "providers.setCredentials",

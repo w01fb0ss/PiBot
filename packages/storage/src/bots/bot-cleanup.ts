@@ -17,6 +17,8 @@ const jobSchema = z.strictObject({
   ),
 });
 export type BotCleanupJob = z.infer<typeof jobSchema>;
+const topicJobSchema = jobSchema.extend({ topicId: IdSchema });
+export type TopicCleanupJob = z.infer<typeof topicJobSchema>;
 export class BotCleanupRepo {
   constructor(private readonly db: DatabaseSync) {}
   enqueue(botId: string, manifest: CleanupManifest) {
@@ -42,5 +44,39 @@ export class BotCleanupRepo {
   }
   complete(botId: string) {
     this.db.prepare("DELETE FROM settings WHERE key=?").run(`bot-cleanup:${IdSchema.parse(botId)}`);
+  }
+}
+
+export class TopicCleanupRepo {
+  constructor(private readonly db: DatabaseSync) {}
+  enqueue(botId: string, topicId: string, manifest: CleanupManifest) {
+    const value = topicJobSchema.parse({ botId, topicId, ...manifest });
+    this.db
+      .prepare(
+        "INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      )
+      .run(`topic-cleanup:${value.topicId}`, JSON.stringify(value));
+  }
+  get(topicId: string): TopicCleanupJob | undefined {
+    const row = this.db
+      .prepare("SELECT value FROM settings WHERE key=?")
+      .get(`topic-cleanup:${IdSchema.parse(topicId)}`);
+    return row ? topicJobSchema.parse(JSON.parse(String(row.value))) : undefined;
+  }
+  page(before?: string, limit = 50): TopicCleanupJob[] {
+    if (before) IdSchema.parse(before);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200)
+      throw new TypeError("Invalid cleanup page");
+    return this.db
+      .prepare(
+        "SELECT value FROM settings WHERE key LIKE 'topic-cleanup:%' AND key>? ORDER BY key LIMIT ?",
+      )
+      .all(before ? `topic-cleanup:${before}` : "topic-cleanup:", limit)
+      .map((r) => topicJobSchema.parse(JSON.parse(String(r.value))));
+  }
+  complete(topicId: string) {
+    this.db
+      .prepare("DELETE FROM settings WHERE key=?")
+      .run(`topic-cleanup:${IdSchema.parse(topicId)}`);
   }
 }

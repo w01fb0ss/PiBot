@@ -21,6 +21,11 @@ import {
   type AdapterManifest,
   type AdapterTarball,
 } from "./adapter-manifest.ts";
+import {
+  CODEX_ADAPTER_PATCHED_SHA256,
+  codexAdapterHash,
+  patchCodexAdapter,
+} from "./codex-adapter-patch.ts";
 
 type NetworkProxy = Parameters<typeof withPublicDownload>[0]["proxy"];
 export type AdapterAgent = keyof typeof ADAPTER_MANIFESTS;
@@ -30,6 +35,7 @@ const HOSTS = new Set(["registry.npmjs.org"]);
 const MAX_UNPACKED = 96 * 1024 * 1024;
 const MAX_TOTAL = 256 * 1024 * 1024;
 const PARALLEL = 6;
+const CODEX_PATCHED_ENTRY = `index-pibot-${CODEX_ADAPTER_PATCHED_SHA256.slice(0, 16)}.mjs`;
 
 export class AdapterInstallError extends Error {
   constructor(readonly reason: "network" | "checksum" | "archive" | "unsupported") {
@@ -118,6 +124,7 @@ export class AdapterStore {
   /** The script Pi Bot's own Node runs. */
   entry(agent: AdapterAgent) {
     const manifest: AdapterManifest = ADAPTER_MANIFESTS[agent];
+    if (agent === "codex") return join(this.folder(agent), CODEX_PATCHED_ENTRY);
     return manifest.layout.kind === "single"
       ? join(this.folder(agent), "index.mjs")
       : join(this.folder(agent), "node_modules", ...manifest.layout.entry.split("/"));
@@ -125,10 +132,36 @@ export class AdapterStore {
 
   async installed(agent: AdapterAgent) {
     try {
+      if (agent === "codex") return await this.ensureCodexPatch();
       return (await lstat(this.entry(agent))).isFile();
     } catch {
       // Missing (or unreadable) means "download first"; the install path reports real errors.
       return false;
+    }
+  }
+
+  private async ensureCodexPatch() {
+    const folder = this.folder("codex");
+    if (!(await lstat(folder)).isDirectory()) return false;
+    const entry = this.entry("codex");
+    if (
+      (await lstat(entry).catch(() => undefined))?.isFile() &&
+      codexAdapterHash(await readFile(entry)) === CODEX_ADAPTER_PATCHED_SHA256
+    )
+      return true;
+    // Upgrade an existing Pi Bot download without modifying the original verified source.
+    const source = join(folder, "index.mjs");
+    if (!(await lstat(source)).isFile()) return false;
+    const patched = patchCodexAdapter(await readFile(source));
+    if (!patched) return false;
+    const stage = await mkdtemp(join(folder, ".patch-"));
+    try {
+      const staged = join(stage, CODEX_PATCHED_ENTRY);
+      await writeOnce(staged, patched);
+      await rename(staged, entry);
+      return true;
+    } finally {
+      await rm(stage, { recursive: true, force: true });
     }
   }
 
@@ -215,6 +248,11 @@ export class AdapterStore {
           if (manifest.layout.kind === "single") {
             if (name !== manifest.layout.file) continue;
             await writeOnce(join(tree, "index.mjs"), data);
+            if (agent === "codex") {
+              const patched = patchCodexAdapter(data);
+              if (!patched) throw new AdapterInstallError("checksum");
+              await writeOnce(join(tree, CODEX_PATCHED_ENTRY), patched);
+            }
             continue;
           }
           const rel = safeRelative(name);

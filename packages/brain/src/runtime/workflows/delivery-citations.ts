@@ -17,6 +17,8 @@ export interface DeliverySources {
   artifactRoots?: readonly string[];
   excludedFiles?: readonly string[];
   incomplete?: boolean;
+  /** When groups require underlying verifier observations, a report line is only a claim. */
+  verifyVerdict?(criterionId: string, verdict: "pass" | "fail", report: string): boolean;
 }
 export const emptySources = (): DeliverySources => ({
   webDigests: new Set(),

@@ -18,6 +18,7 @@ import { createRoutineDevControl } from "../../../packages/routines/src/brain/de
 import type { RoutineService } from "../../../packages/routines/src/brain/service.ts";
 import { createPowerLease } from "../../../packages/routines/src/host/power/lease.ts";
 import { startFakeLlm } from "../../../tools/fake-llm/index.ts";
+import { STARTER_REPLIES, STARTER_ROUTE, starterRoute } from "../group-starters-route.ts";
 import { loadScenario, type Reply, type Scenario } from "../../../tools/fake-llm/scenario.ts";
 import { withToolDiscovery } from "../../../tools/fake-llm/tool-discovery.ts";
 import { until } from "../chat/harness.ts";
@@ -41,11 +42,14 @@ export async function m3Fixture(temporaryRoot: string, reuse?: { root: string; p
   ]);
   const scenario: Scenario = await loadScenario("routines");
   const requests: { model: string; body: Record<string, unknown> }[] = [];
+  scenario.routes = { ...scenario.routes, [STARTER_ROUTE]: STARTER_REPLIES };
   const server = await startFakeLlm({
     port: 0,
     scenario,
+    route: starterRoute,
     logDirectory: join(root, "http"),
-    observe(body, _route, _index) {
+    observe(body, route, _index) {
+      if (route === STARTER_ROUTE) return;
       assert(requests.length < 256);
       requests.push({ model: String(body.model), body });
     },
@@ -316,7 +320,11 @@ export async function m3Fixture(temporaryRoot: string, reuse?: { root: string; p
         assert(client);
         await client.call("bots.update", { botId, modelId: model });
       },
-      counts: () => ({ default: Object.values(server.counts()).reduce((a, b) => a + b, 0) }),
+      counts: () => ({
+        default: Object.entries(server.counts())
+          .filter(([route]) => route !== STARTER_ROUTE)
+          .reduce((sum, [, count]) => sum + count, 0),
+      }),
       async idle(runId: string) {
         return until(
           "SDK实际终态",

@@ -49,6 +49,11 @@ export function routineError(error: unknown) {
     return "routines.resumeRun.unavailable" as const;
   if (
     error instanceof RpcError &&
+    error.message === "routine_auto_approve_windows_warning_required"
+  )
+    return "routines.autoApprove.windowsWarning" as const;
+  if (
+    error instanceof RpcError &&
     (error.code === RpcErrorCodes.methodNotFound ||
       error.code === RpcErrorCodes.closed ||
       error.code === RpcErrorCodes.unsupported)

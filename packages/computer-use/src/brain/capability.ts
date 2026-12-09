@@ -32,6 +32,7 @@ export function computerUseCapability(): BrainCapability {
       const port: ComputerUsePort = {
         grants: {
           authorize: (...args) => grants.authorize(...args),
+          grantedApps: (id) => grants.grantedApps(id),
           release: (id) => grants.release(id),
           drained: (id) => grants.drained(id),
           resolveForYolo: (approval) => grants.resolveForYolo(approval),

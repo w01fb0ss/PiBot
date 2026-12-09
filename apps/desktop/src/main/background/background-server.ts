@@ -264,7 +264,8 @@ export async function createBackgroundServer(options: {
           drop(socket, "invalid_request");
           return;
         }
-        const schema = Methods[parsed.data.method as keyof typeof Methods];
+        // Only validity matters here; the union of every method's params is too large to type.
+        const schema: { params: z.ZodType } = Methods[parsed.data.method as keyof typeof Methods];
         if (!schema.params.safeParse(parsed.data.params).success) {
           drop(socket, "invalid_params");
           return;

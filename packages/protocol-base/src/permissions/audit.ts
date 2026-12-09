@@ -3,6 +3,7 @@ import { MAX_GENERATED_IMAGES } from "../chat/media.ts";
 import { CONNECTOR_NETWORK_SITE_MAX_LENGTH } from "../connectors/network.ts";
 import { IdSchema } from "../core/ids.ts";
 import { BotPageSchema } from "../core/page.ts";
+import { OriginChannelSchema, RunOriginSchema } from "../execution/run-origin.ts";
 import { SandboxBlockKindSchema } from "../execution/sandbox-block.ts";
 import { GroupAutoRoundLimitSchema } from "../groups/group.ts";
 import { DispatchModelSwitchSchema } from "../providers/dispatch-model.ts";
@@ -26,6 +27,9 @@ export const AuditKindSchema = z.enum([
   "hook.finished",
   "remote.request",
   "remote.changed",
+  // Messaging apps: a connection, person or setting changed; Pi answered an approval from IM.
+  "channel.changed",
+  "channel.request",
   // A Bot read the paired phone (category and item count; never content or codes).
   "phone.data_read",
   "phone.wake",
@@ -40,6 +44,11 @@ export const AuditKindSchema = z.enum([
   "routine.proposal.resolved",
   "routine.preauth.allowed",
   "routine.preauth.revoked",
+  "routine.auto_approve.changed",
+  "routine.auto_approve.allowed",
+  "routine.step.blocked",
+  "routine.step.rerun",
+  "routine.first_run.promoted",
   "group.topic.renamed",
   "group.topic.restored",
   "group.topic.switched",
@@ -120,6 +129,9 @@ export const AuditKindSchema = z.enum([
   "skill.downloaded",
   // A skill runtime approval or outcome. The command and its output stay in the environment log.
   "skill.runtime.prepared",
+  // A command-line program a skill needs: offered, confirmed or declined, installed into Pi Bot's
+  // own folder, failed or removed. Package, version and source only; never the installer output.
+  "skill.tool.installed",
   // The user asked Pi Bot to install Git system-wide (started, then how it ended); the command
   // text and outcome only, never the installer's output.
   "git.install",
@@ -137,6 +149,7 @@ export const AuditKindSchema = z.enum([
   "yolo.changed",
   "topic.archived",
   "topic.restored",
+  "topic.deleted",
   "execution.changed",
   "execution.todo.changed",
   "execution.todo.paused",
@@ -297,6 +310,17 @@ export const AuditDetailSchema = z.strictObject({
         .optional(),
     })
     .optional(),
+  skillTool: z
+    .strictObject({
+      program: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
+      manager: z.enum(["npm", "pypi"]),
+      package: z.string().min(1).max(214),
+      version: z.string().min(1).max(64).optional(),
+      source: z.enum(["registry.npmjs.org", "pypi.org"]),
+      result: z.enum(["requested", "approved", "declined", "installed", "failed", "removed"]),
+      reasonCode: z.string().max(64).optional(),
+    })
+    .optional(),
   memoryScope: z.enum(["user", "bot", "group", "project"]).optional(),
   memoryOwnerId: z.union([IdSchema, z.literal("user")]).optional(),
   memoryId: IdSchema.optional(),
@@ -405,6 +429,8 @@ export const AuditDetailSchema = z.strictObject({
   routineId: IdSchema.optional(),
   routineRunId: IdSchema.optional(),
   preauthId: IdSchema.optional(),
+  blockedStepId: IdSchema.optional(),
+  autoApprove: z.boolean().optional(),
   // "external_agent" marks what an external agent did through Pi Bot.
   source: z.enum(["chat", "routine", "trial", "external_agent", "acp"]).optional(),
   answeredVia: z.literal("acp").optional(),
@@ -565,6 +591,14 @@ export const AuditDetailSchema = z.strictObject({
   outcome: z.enum(["imported", "skipped", "failed"]).optional(),
   /** computer.handoff: the card appeared, or how it ended. */
   handoff: z.enum(["shown", "continued", "declined", "timeout", "cancelled"]).optional(),
+  /** Where this audited action or its parent run originated, and from which device/client. */
+  origin: RunOriginSchema.optional(),
+  originChannel: OriginChannelSchema.optional(),
+  originDeviceId: IdSchema.optional(),
+  originDeviceName: text.max(200).optional(),
+  originLabel: text.max(200).optional(),
+  originBotId: IdSchema.optional(),
+  originRoutineId: IdSchema.optional(),
 });
 export const AuditEntrySchema = z.strictObject({
   id: IdSchema,

@@ -1,13 +1,17 @@
+import type { AsyncLocalStorage } from "node:async_hooks";
 import { AgentError, mapAgentError } from "@pibot/agent";
 import { ExecError } from "@pibot/execution";
 import {
+  type AcpAttachmentPort,
   type createPeer,
   type KernelEvents,
   type KernelMethodParams,
   type KernelMethodResults,
   type KernelMethods,
+  OriginChannelSchema,
   RpcError,
   RpcErrorCodes,
+  type RunOriginRecord,
 } from "@pibot/protocol-base";
 import { BotNameTakenError, ConversationsRepo } from "@pibot/storage";
 import {
@@ -28,7 +32,12 @@ interface StartupContext {
     requestSource?: () => "acp" | "desktop-main" | undefined;
     isPhoneRequest?: () => boolean;
     phoneRequestDeviceId?: () => string | undefined;
+    channelRequestPlatform?: () => string | undefined;
+    channelRequestLabel?: () => string | undefined;
+    acp?: AcpAttachmentPort;
   };
+  requestOrigin?: AsyncLocalStorage<RunOriginRecord | undefined>;
+  redactor?: { redact(value: string): string };
   sleep: BrainSleep | undefined;
   interactiveAttached: boolean;
   offlineAllowed: Set<string>;
@@ -76,6 +85,65 @@ const contentIndependent = new Set<string>([
   "credentials.status",
 ]);
 
+function sanitizeOriginLabel(
+  value: string | undefined,
+  redactor?: { redact(value: string): string },
+): string | undefined {
+  if (!value) return undefined;
+  const redacted = redactor ? redactor.redact(value) : value;
+  const clean = redacted
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (!clean) return undefined;
+  return clean.length <= 200 ? clean : `${clean.slice(0, 199).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+}
+
+function resolveRpcOrigin(
+  ctx: StartupContext,
+  source: "acp" | "desktop-main" | undefined,
+  isPhone: boolean,
+  phoneDeviceId: string | undefined,
+  preset: RunOriginRecord | undefined,
+): RunOriginRecord {
+  if (preset) return preset;
+  const channel = OriginChannelSchema.safeParse(ctx.opts?.channelRequestPlatform?.());
+  if (channel.success) {
+    const label = sanitizeOriginLabel(ctx.opts?.channelRequestLabel?.(), ctx.redactor);
+    return {
+      origin: "channel",
+      originChannel: channel.data,
+      ...(label ? { originLabel: label } : {}),
+    };
+  }
+  if (isPhone) {
+    let deviceName: string | undefined;
+    if (phoneDeviceId) {
+      const row = ctx.db.prepare("SELECT name FROM remote_devices WHERE id=?").get(phoneDeviceId);
+      if (typeof row?.name === "string") deviceName = sanitizeOriginLabel(row.name, ctx.redactor);
+    }
+    return {
+      origin: "phone",
+      ...(phoneDeviceId ? { originDeviceId: phoneDeviceId } : {}),
+      ...(deviceName ? { originLabel: deviceName } : {}),
+    };
+  }
+  if (source === "acp") {
+    const state = ctx.opts?.acp?.state();
+    let label: string | undefined;
+    if (state?.connected) {
+      const name = sanitizeOriginLabel(state.client.name, ctx.redactor);
+      const version = sanitizeOriginLabel(state.client.version, ctx.redactor);
+      label = sanitizeOriginLabel(
+        name ? (version && version !== "unknown" ? `${name} ${version}` : name) : undefined,
+        ctx.redactor,
+      );
+    }
+    return { origin: "editor_acp", ...(label ? { originLabel: label } : {}) };
+  }
+  return { origin: "desktop" };
+}
+
 export function registerBusinessRpc<K extends keyof typeof KernelMethods>(
   ctx: StartupContext,
   method: K,
@@ -89,13 +157,15 @@ export function registerBusinessRpc<K extends keyof typeof KernelMethods>(
   const execute = action as (params: unknown, context: RpcRequestContext) => Promise<unknown>;
   const invoke = async (params: unknown, context: RpcRequestContext): Promise<unknown> => {
     const source = ctx.opts?.requestSource?.();
+    const isPhone = ctx.opts?.isPhoneRequest?.() === true;
+    const phoneDeviceId = isPhone ? ctx.opts?.phoneRequestDeviceId?.() : undefined;
+    const origin = resolveRpcOrigin(ctx, source, isPhone, phoneDeviceId, context.origin);
     context = {
       ...context,
       source: source === "acp" ? source : undefined,
       desktopMain: source === "desktop-main",
-      ...(ctx.opts?.isPhoneRequest?.()
-        ? { phone: true, phoneDeviceId: ctx.opts.phoneRequestDeviceId?.() }
-        : {}),
+      ...(isPhone ? { phone: true, phoneDeviceId } : {}),
+      origin,
     };
     context.signal.throwIfAborted();
     if (ctx.stopping) throw new RpcError(-32001, "Brain stopping");
@@ -105,7 +175,7 @@ export function registerBusinessRpc<K extends keyof typeof KernelMethods>(
     ctx.loopWatch?.mark(method);
     if (!ctx.backgroundPrefixes.some((prefix) => method.startsWith(prefix)))
       ctx.noteUserActivity?.();
-    const request = Promise.resolve().then(async () => {
+    const runRequest = async () => {
       context.signal.throwIfAborted();
       if (!ctx.interactiveAttached && !ctx.offlineAllowed.has(method))
         throw new RpcError(RpcErrorCodes.closed, "Interactive client unavailable");
@@ -127,7 +197,10 @@ export function registerBusinessRpc<K extends keyof typeof KernelMethods>(
       if (!ctx.interactiveAttached && !ctx.offlineAllowed.has(method))
         throw new RpcError(RpcErrorCodes.closed, "Interactive client unavailable");
       return execute(params, context);
-    });
+    };
+    const request = ctx.requestOrigin
+      ? ctx.requestOrigin.run(origin, () => Promise.resolve().then(runRequest))
+      : Promise.resolve().then(runRequest);
     ctx.requests.add(request);
     // Background methods (scheduling) keep working without a desktop client, so they never
     // hold up the interactive drain.
@@ -182,7 +255,7 @@ export function piSettingsRpc(methods: import("@pibot/protocol-base").MethodTabl
     if (!schema || !handler) throw new RpcError(RpcErrorCodes.unsupported, "settings_unavailable");
     const parsed = schema.params.safeParse(params);
     if (!parsed.success) throw new RpcError(RpcErrorCodes.invalidParams, "settings_invalid_value");
-    return schema.result.parse(await handler(parsed.data, { signal }));
+    return schema.result.parse(await handler(parsed.data, { signal, origin: { origin: "bot" } }));
   };
   return {
     call,

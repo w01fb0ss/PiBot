@@ -2,7 +2,7 @@
 
 [中文](../zh/outbound-connections.md)
 
-This page lists every network connection Pi Bot can make: the desktop app, the Android phone app and the runner. For each one it says who receives it, what is sent, when it happens, whether it is on by default, and how to turn it off. The list is taken from the source code (Pi Bot 0.0.3); when a change adds or changes a connection, this page changes in the same release.
+This page lists every network connection Pi Bot can make: the desktop app, the phone app (Android and iPhone / iPad) and the runner. For each one it says who receives it, what is sent, when it happens, whether it is on by default, and how to turn it off. The list is taken from the source code (Pi Bot 0.0.3); when a change adds or changes a connection, this page changes in the same release.
 
 ## In short
 
@@ -20,17 +20,19 @@ This page lists every network connection Pi Bot can make: the desktop app, the A
 | [Model providers](#model-providers) | The provider you configure | Only after you set up a model |
 | [Import memory distillation](#import-memory-distillation) | The provider and model named in the preview | Off. Opt in for each import. |
 | [ChatGPT plan](#chatgpt-plan) | `auth.openai.com`, `api.openai.com` or `chatgpt.com` | When signing in, refreshing sign-in or using a signed-in model |
-| [Web search](#web-search) | DuckDuckGo, Bing, Brave, Tavily, Keenable or your SearXNG | Yes, asks on first use |
+| [Web search](#web-search) | DuckDuckGo, Bing, Brave, Tavily, Keenable, You.com or your SearXNG | Yes, asks on first use |
 | [Websites Bots visit](#websites-bots-visit) | The sites themselves | Yes |
 | [Commands Bots run](#commands-bots-run) | Package registries, your allowed sites, your SSH hosts | Yes, limited |
 | [MCP servers and connected apps](#mcp-servers-and-connected-apps) | The services you connect | No |
+| [Douyin (official CLI)](#douyin-official-cli) | ByteDance / Douyin (`lf-aihub.douyinpic.com`, `open.douyin.com`, `api.amemv.com`) | No |
 | [Gmail](#gmail) (not released yet) | Google, `auth.pibot.space` | No |
 | [Skills](#skills) | GitHub, PyPI, npm | Only when you import or prepare one |
 | [External agents](#external-agents) | npm, then the agent's own vendor | No |
 | [Phone and runners: relay](#relay) | `relay.pibot.space` or your own relay | No |
 | [Phone and runners: direct connection](#direct-connection-stun) | `stun.cloudflare.com`, `stun.chat.bilibili.com` (STUN) | Yes, once the relay is on |
-| [Phone notifications](#phone-notifications) | Expo, Google Firebase | Only if the phone allows notifications |
+| [Phone notifications](#phone-notifications) | Expo, Google Firebase (Android), Apple Push Notification service (iPhone) | Only if the phone allows notifications |
 | [Phone offline replies](#phone-offline-replies) | The model provider, from the phone | No |
+| [Messaging apps](#messaging-apps) | Telegram, Feishu / Lark, DingTalk, WeCom, Slack, Discord (only platforms you enable) | No |
 | [Problem reports](#problem-reports) | GitHub, in your browser | Only when you click |
 | [Other](#other) | Links you open, spell-check dictionaries, the sandbox doctor | See below |
 
@@ -47,6 +49,8 @@ Pi Bot's own servers are reached only over HTTPS or WSS. STUN is a small UDP que
 - **To stop it:** there is no setting for automatic checks. They only ever read version information; if you want none at all, block `pibot.space` in your firewall and update by downloading new versions yourself.
 
 **Android phone app (from 0.1.0).** The app sends a plain HTTPS GET to `https://pibot.space/updates/android.json` without account, device or installation identifiers. The server can see your IP address and does not store it; it counts these requests per day, which is how phone use is estimated. Automatic checks are on by default and run at app startup, at most once a day. You can also check on demand from **Devices**. Offline mode skips these checks. The app downloads the APK from `pibot.space` only when you choose to download and install the update.
+
+**iPhone and iPad app.** It makes no update checks and does not contact `pibot.space`: the App Store handles updates.
 
 ### Role library
 
@@ -92,8 +96,9 @@ Off by default. The preview names the model. For cloud models, it also shows est
   - **No API key (automatic)**, the default: DuckDuckGo (`html.duckduckgo.com`), falling back to Bing (`cn.bing.com` or `www.bing.com`) when DuckDuckGo can't be reached.
   - **DuckDuckGo** or **Bing** on their own.
   - **Brave Search API** (`api.search.brave.com`), **Tavily** (`api.tavily.com`) or **Keenable** (`api.keenable.ai`), with your API key.
+  - **You.com**: `api.you.com` without a key (about 100 free requests per day), or `ydc-index.io` when you save an API key. An API key is optional.
   - **Self-hosted SearXNG**: only the address you enter.
-- **What is sent:** the search terms the Bot writes, plus your key for Brave, Tavily or Keenable. Pi Bot also sends the app name `Pi Bot` in the `X-Keenable-Title` header on Keenable requests, and nothing about you or your device. Keenable logs search requests (the query and the results, with the request's IP address and user agent) under its default data policy; adding a key does not turn that off. Only an Enterprise zero-data-retention agreement with Keenable changes it. See [Keenable's data and privacy page](https://docs.keenable.ai/data-privacy).
+- **What is sent:** the search terms the Bot writes, plus your key for Brave, Tavily, Keenable or You.com (when you have saved one). Pi Bot also sends the app name `Pi Bot` in the `X-Keenable-Title` header on Keenable requests, and a User-Agent of `youdotcom-integration/w01fb0ss-pibot` only on You.com requests, and nothing about you or your device. Keenable logs search requests (the query and the results, with the request's IP address and user agent) under its default data policy; adding a key does not turn that off. Only an Enterprise zero-data-retention agreement with Keenable changes it. See [Keenable's data and privacy page](https://docs.keenable.ai/data-privacy). See [You.com's privacy policy](https://you.com/privacy).
 - **When:** when a Bot searches the web. The keyless services ask in the chat the first time.
 - **To stop it:** set **Visit websites** to **Never** in Settings › Permissions (for all Bots or for one Bot). This also blocks web search.
 
@@ -125,6 +130,17 @@ Off by default. The preview names the model. For cloud models, it also shows est
 - **What is sent:** what each call to that service needs. Writes and outgoing sends are confirmed each time.
 - **When / default:** only after you add a connection and give it to a Bot. **Bring over from other AI tools** only reads settings on this computer.
 - **To stop it:** remove the connection, or take it away from the Bot.
+
+### Douyin (official CLI)
+
+- **Receiver:**
+  - **Program download:** on first use (or after disconnect), Pi Bot downloads the pinned release (`1.0.12`) over HTTPS from `lf-aihub.douyinpic.com` only, verifies its built-in byte length and SHA-256 digest, and stores it read-only inside Pi Bot’s own plugin data folder.
+  - **Sign-in and reads:** `open.douyin.com` (Open Platform API requests and version checks) and `api.amemv.com` (QR sign-in, polling and token refresh). Traffic goes directly between your computer and Douyin and never passes through Pi Bot’s servers.
+  - **Telemetry and metrics note:** Pi Bot launches the official CLI with `DOUYIN_OPEN_CLI_TELEMETRY=0` and `METRICS_LOG_LEVEL=none` to disable event reporting (`mcs.zijieapi.com`); however, Douyin’s closed-source binary may still attempt to contact its metrics endpoint (`bytetsd-router.byted.org`).
+- **What is sent:** during sign-in and refresh, the CLI’s built-in device component sends device information to ByteDance; after sign-in, only read requests for your videos, video text and favourites are sent. Sign-in credentials stay in your system Keychain (or Windows DPAPI encrypted storage) where Pi Bot cannot read them. Sign-in QR codes appear only in the desktop connection details and never enter chat, logs, audit, mobile or messaging apps.
+- **Proxy:** if you configure a proxy in Settings › General › Network proxy, both the release download and CLI requests use it.
+- **When / default:** off by default. No network requests occur until you click Connect on Douyin in Connections after reviewing its notice, download the pinned binary, and scan the QR code in connection details. Because the official program cannot sign in inside the sandbox, it runs outside the sandbox as you (pinned version, verified before every run, and audited).
+- **To stop it:** click **Sign out** or **Delete program** in Douyin's connection details, or ask a Bot to disconnect Douyin: Pi Bot signs out when possible and deletes the downloaded program and plugin state folder.
 
 ### Gmail
 
@@ -174,8 +190,8 @@ The Gmail plugin has two sign-in methods:
 
 ### Phone notifications
 
-- **Receiver:** Expo's push service (`exp.host`) and Google Firebase Cloud Messaging, which delivers notifications on Android.
-- **What is sent:** the phone gets a push token from Expo. When a Bot needs approval or a task finishes or fails, your computer asks the relay to send a push through Expo. It contains only a fixed sentence ("Approval requested", "Task completed", "Task failed") and an encrypted reference that only your phone can read: no chat, approval content or Bot output. To wake the phone app when the computer needs one of the phone's capabilities, a push with no visible text is sent the same way.
+- **Receiver:** Expo's push service (`exp.host`), and the service that delivers the notification: Google Firebase Cloud Messaging on Android, Apple Push Notification service (APNs) on iPhone and iPad.
+- **What is sent:** the phone gets a push token from Expo (to issue it, Expo receives the push token the system gave this phone and a random installation ID, with no account or personal details). When a Bot needs approval or a task finishes or fails, your computer asks the relay to send a push through Expo. It contains only a fixed sentence ("Approval requested", "Task completed", "Task failed") and an encrypted reference that only your phone can read: no chat, approval content or Bot output. To wake the phone app when the computer needs one of the phone's capabilities, a push with no visible text is sent the same way (Android only).
 - **Default:** only if you allow notifications on the phone.
 - **To stop it:** turn off notifications for Pi Bot in the phone's settings, or unpair the phone.
 
@@ -184,8 +200,23 @@ The Gmail plugin has two sign-in methods:
 - **Receiver:** the model provider of each Bot you allow, called directly from the phone.
 - **What is sent:** the same kind of content as on the computer: the conversation, the Bot's persona and the memories you selected. The keys sync to the phone only after you turn this on. The phone's privacy ledger lists each request (provider, model, number of messages, never the content).
 - **When:** only while the computer is offline.
-- **Default:** off; turn it on per phone in Settings › Devices › that phone › **When this computer is offline**.
+- **Default:** off; turn it on per phone in Settings › Remote access › Phones & computers › that phone › **When this computer is offline**.
 - **To stop it:** turn it off there, revoke the phone or unpair; the keys on the phone are deleted.
+
+### Messaging apps
+
+- **Receiver:** only the official servers of the platforms you explicitly connect in Settings › Remote access › Messaging apps (outbound connections directly from your computer; traffic never passes through Pi Bot's relay or any Pi Bot server):
+  - **Telegram:** `api.telegram.org` (long polling and Bot API).
+  - **Feishu / Lark:** Feishu Open Platform (`open.feishu.cn`) or Lark (`open.larksuite.com`) persistent connection and OpenAPI.
+  - **DingTalk:** DingTalk Open Platform (`api.dingtalk.com`) Stream mode and OpenAPI.
+  - **WeCom:** WeCom Smart Bot persistent connection and API (`qyapi.weixin.qq.com`).
+  - **Slack:** Slack Socket Mode and Web API (`slack.com`, `wss-primary.slack.com`).
+  - **Discord:** Discord Gateway and REST API (`discord.com`, `gateway.discord.gg`).
+- **What is sent:** messages (including images and files) you and authorized people send to Pi in that app, Bot replies, approval cards, and notifications you turn on. Images and files you send to a Bot are downloaded to Pi Bot's data folder on this computer. Notifications about conversations started on your computer or phone send only a short line (such as "Mia: reply finished") by default; summaries are sent only if you enable **Include a short summary**. Bot tokens and secrets stay in your system keychain and never enter logs or model prompts. Message text and attachment contents are not stored in channel routing tables or audit logs (audit records only platform, conversation, Bot, text length, attachment count and total size, pairing, access changes and approval outcomes).
+- **Proxy:** if you configure a proxy in Settings › General › Network proxy, messaging app connections use it.
+- **When:** only after you review the disclosure, paste credentials, and enable that platform while this computer is running. Pi does not reply while your computer sleeps or is off.
+- **Default:** all off.
+- **To stop it:** toggle the platform off in Settings › Remote access › Messaging apps to disconnect immediately, or click **Remove** to delete its saved credentials, paired people and group mappings (your Pi Bot chat history stays).
 
 ## Problem reports
 

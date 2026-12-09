@@ -1,7 +1,7 @@
 {
   "name": "pibot-desktop",
-  "version": "0.1.3",
-  "description": "Open Pi Bot from pi with /pibot: an open-source desktop app where a team of named Bots built on pi works on your own computer, with group chats, readable approvals and an Android app.",
+  "version": "0.2.0",
+  "description": "Install Pi Bot with pi install npm:pibot-desktop and open it from pi with /pibot: an open-source desktop app where a team of named Bots built on pi works on your own computer, with group chats, readable approvals and a phone app.",
   "keywords": [
     "pi-package",
     "pi-extension",
@@ -19,6 +19,8 @@
   "type": "module",
   "files": [
     "extensions/index.ts",
+    "install.mjs",
+    "install.d.mts",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
@@ -34,6 +36,10 @@
     "layer": "L5"
   },
   "scripts": {
+    "postinstall": "node install.mjs",
     "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=20.3"
   }
 }

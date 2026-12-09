@@ -89,10 +89,22 @@ export function ImportProgress({
         </p>
       )}
       {status.state === "completed" &&
-      (status.memories || status.persona || status.projectFiles || status.folders) ? (
+      (status.memories ||
+        status.skippedMemories ||
+        status.persona ||
+        status.projectFiles ||
+        status.folders) ? (
         <div className={styles.card}>
           {!!status.memories && (
-            <p>{t("conversationImport.addedMemories", { count: status.memories })}</p>
+            <p>
+              {t("conversationImport.memoryResult", {
+                resident: status.memories - (status.referenceMemories ?? 0),
+                reference: status.referenceMemories ?? 0,
+              })}
+            </p>
+          )}
+          {!!status.skippedMemories && (
+            <p>{t("conversationImport.memorySkipped", { count: status.skippedMemories })}</p>
           )}
           {status.persona && <p>{t("conversationImport.personaChanged")}</p>}
           {!!status.folders && (

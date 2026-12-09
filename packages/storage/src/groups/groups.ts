@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   type Group,
   GroupPatchSchema,
+  GroupQuickStartsSchema,
   GroupSchema,
   type KernelMethodParams,
   KernelMethods,
@@ -14,20 +15,58 @@ import { type CleanupManifest, deleteConversations } from "../database/cleanup.t
 import { transaction } from "../database/database.ts";
 import { defined } from "../database/paging.ts";
 import { ManagedWorktreesRepo } from "../workspace/managed-worktrees.ts";
+import { type ChannelGroupScope, ChannelGroupScopes } from "./channel-group-scopes.ts";
 import { GroupFoldersRepo } from "./group-folders.ts";
 import { GroupMemberWorkspacesRepo } from "./group-member-workspaces.ts";
 
+export type GroupQuickStartsSource = "template" | "generated";
+
 const columns =
-  "archived_at AS archivedAt,id,name,coordinator_bot_id AS coordinatorBotId,announcement,auto_round_limit AS autoRoundLimit,external_agent_step_context AS externalAgentStepContext,paused,workplace,created_at AS createdAt,updated_at AS updatedAt";
+  "archived_at AS archivedAt,id,name,coordinator_bot_id AS coordinatorBotId,announcement,quick_starts AS quickStarts,auto_round_limit AS autoRoundLimit,external_agent_step_context AS externalAgentStepContext,paused,workplace,created_at AS createdAt,updated_at AS updatedAt";
+
+function parseStoredQuickStarts(raw: unknown): string[] | undefined {
+  if (typeof raw !== "string") return undefined;
+  try {
+    const parsed = GroupQuickStartsSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    // Ignore malformed legacy metadata so reading a group never fails.
+    return undefined;
+  }
+}
 export class GroupsRepo {
   constructor(private readonly db: DatabaseSync) {}
   get(id: string): Group | undefined {
-    const row = this.db.prepare(`SELECT ${columns} FROM groups WHERE id=?`).get(id);
-    if (!row) return undefined;
+    const stored = this.db.prepare(`SELECT ${columns} FROM groups WHERE id=?`).get(id);
+    if (!stored) return undefined;
+    const sourceId = new ChannelGroupScopes(this.db).source(id);
+    if (sourceId === null) return undefined;
+    const source = sourceId
+      ? this.db
+          .prepare(`SELECT ${columns} FROM groups WHERE id=? AND archived_at IS NULL`)
+          .get(sourceId)
+      : undefined;
+    if (sourceId && !source) return undefined;
+    // Keep the current group settings and its safety stops without exposing its current topic,
+    // task threads, or workspace. The saved member rows also satisfy the group/task foreign keys.
+    const row: typeof stored = source
+      ? {
+          ...stored,
+          name: source.name ?? null,
+          announcement: source.announcement ?? null,
+          quickStarts: source.quickStarts ?? null,
+          autoRoundLimit: source.autoRoundLimit ?? null,
+          paused: stored.paused === 1 || source.paused === 1 ? 1 : 0,
+          archivedAt: null,
+        }
+      : stored;
     const conversation = new ConversationsRepo(this.db).forGroup(id);
     if (!conversation) throw new TypeError("Missing group conversation");
+    const { quickStarts: rawQuickStarts, ...rowRest } = row;
+    const quickStarts = parseStoredQuickStarts(rawQuickStarts);
     return GroupSchema.parse({
-      ...row,
+      ...rowRest,
+      ...(quickStarts ? { quickStarts } : {}),
       paused: row.paused === 1,
       externalAgentStepContext: row.externalAgentStepContext === 1,
       workplace: JSON.parse(String(row.workplace)),
@@ -70,7 +109,9 @@ export class GroupsRepo {
   idsForBot(botId: string): string[] {
     return this.db
       .prepare(
-        "SELECT group_id AS id FROM group_members WHERE bot_id=? AND left_at IS NULL ORDER BY group_id",
+        `SELECT group_id AS id FROM group_members AS m WHERE bot_id=? AND left_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM channel_group_scopes AS s WHERE s.group_id=m.group_id)
+         ORDER BY group_id`,
       )
       .all(botId)
       .map((row) => String(row.id));
@@ -87,6 +128,7 @@ export class GroupsRepo {
       SELECT g.id,g.name,COALESCE(c.updated_at,g.updated_at) AS activityAt
       FROM groups g LEFT JOIN conversations c ON c.group_id=g.id AND c.kind='group' AND c.id=(SELECT id FROM conversations WHERE group_id=g.id AND kind='group' ORDER BY id=(SELECT conversation_id FROM group_current_topics WHERE group_id=g.id) DESC,archived_at IS NULL DESC,updated_at DESC,id DESC LIMIT 1)
       WHERE ${archived ? "g.archived_at IS NOT NULL" : "g.archived_at IS NULL"}
+        AND NOT EXISTS (SELECT 1 FROM channel_group_scopes AS s WHERE s.group_id=g.id)
     )`;
     const cursor = before
       ? this.db.prepare(`${base} SELECT * FROM activity WHERE id=?`).get(before)
@@ -111,7 +153,9 @@ export class GroupsRepo {
     const { before, limit = 50 } = PageSchema.parse(page);
     return this.db
       .prepare(
-        "SELECT group_id FROM group_members WHERE bot_id=? AND left_at IS NULL AND group_id>? ORDER BY group_id LIMIT ?",
+        `SELECT group_id FROM group_members AS m WHERE bot_id=? AND left_at IS NULL AND group_id>?
+         AND NOT EXISTS (SELECT 1 FROM channel_group_scopes AS s WHERE s.group_id=m.group_id)
+         ORDER BY group_id LIMIT ?`,
       )
       .all(botId, before ?? "", limit)
       .flatMap((row) => {
@@ -132,8 +176,15 @@ export class GroupsRepo {
       .run(archived ? new Date().toISOString() : null, new Date().toISOString(), id);
     return this.get(id) as Group;
   }
-  create(input: KernelMethodParams["groups.create"]): Group {
+  create(
+    input: KernelMethodParams["groups.create"],
+    options?: { quickStarts?: readonly string[]; quickStartsSource?: GroupQuickStartsSource },
+  ): Group {
     const p = KernelMethods["groups.create"].params.parse(input);
+    const quickStarts = options?.quickStarts?.length
+      ? GroupQuickStartsSchema.parse([...options.quickStarts])
+      : undefined;
+    const quickStartsSource = quickStarts ? (options?.quickStartsSource ?? null) : null;
     return transaction(this.db, () => {
       for (const id of p.botIds) this.activeBot(id);
       const coordinator =
@@ -156,13 +207,15 @@ export class GroupsRepo {
         now = new Date().toISOString();
       this.db
         .prepare(
-          "INSERT INTO groups(id,name,coordinator_bot_id,announcement,auto_round_limit,external_agent_step_context,workplace,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO groups(id,name,coordinator_bot_id,announcement,quick_starts,quick_starts_source,auto_round_limit,external_agent_step_context,workplace,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         )
         .run(
           id,
           p.name,
           coordinator,
           p.announcement ?? "",
+          quickStarts ? JSON.stringify(quickStarts) : null,
+          quickStartsSource,
           p.autoRoundLimit,
           Number(p.externalAgentStepContext ?? true),
           JSON.stringify(p.workplace ?? { kind: "coordinator" }),
@@ -183,6 +236,38 @@ export class GroupsRepo {
       const value = this.get(id) as Group;
       this.workplace(value);
       return value;
+    });
+  }
+  channelSourceGroup(groupId: string): string | undefined {
+    return new ChannelGroupScopes(this.db).source(groupId) ?? undefined;
+  }
+  /** A sender's topic shares the approved group identity, with independent history and cycle state. */
+  channelTopic(sourceGroupId: string, scope: ChannelGroupScope): Group | undefined {
+    return transaction(this.db, () => {
+      const scopes = new ChannelGroupScopes(this.db);
+      if (
+        scopes.source(sourceGroupId) !== undefined ||
+        !scopes.permitted(sourceGroupId, scope.channelConversationId, scope.personId)
+      )
+        return undefined;
+      const source = this.get(sourceGroupId);
+      if (!source || source.archivedAt) return undefined;
+      const existing = scopes.current(sourceGroupId, scope);
+      if (existing) return this.get(existing);
+      const group = this.create({
+        name: source.name,
+        botIds: source.members.map(({ botId }) => botId),
+        coordinatorBotId: source.coordinatorBotId,
+        autoRoundLimit: source.autoRoundLimit,
+        externalAgentStepContext: false,
+        workplace: { kind: "coordinator" },
+      });
+      // Older builds do not know this projection. They must never run a private IM scope as an
+      // ordinary group. Keep it archived on disk and outside the ordinary sidebar.
+      this.db.prepare("UPDATE groups SET archived_at=? WHERE id=?").run(group.createdAt, group.id);
+      this.db.prepare("DELETE FROM sidebar_entries WHERE chat_group_id=?").run(group.id);
+      scopes.bind(group.id, sourceGroupId, scope);
+      return this.get(group.id);
     });
   }
   update(
@@ -239,6 +324,26 @@ export class GroupsRepo {
         );
       return value;
     });
+  }
+  quickStartsSource(id: string): GroupQuickStartsSource | null {
+    const row = this.db
+      .prepare("SELECT quick_starts_source AS source FROM groups WHERE id=?")
+      .get(id);
+    return row?.source === "template" || row?.source === "generated" ? row.source : null;
+  }
+  /** Persist starter suggestions without bumping updated_at, so lazy generation does not reorder the sidebar. */
+  setQuickStarts(
+    id: string,
+    quickStarts: readonly string[],
+    source: GroupQuickStartsSource,
+  ): Group | undefined {
+    const parsed = GroupQuickStartsSchema.parse([...quickStarts]);
+    const current = this.get(id);
+    if (!current) return undefined;
+    this.db
+      .prepare("UPDATE groups SET quick_starts=?,quick_starts_source=? WHERE id=?")
+      .run(JSON.stringify(parsed), source, id);
+    return this.get(id);
   }
   addMember(groupId: string, botId: string): Group {
     return transaction(this.db, () => {

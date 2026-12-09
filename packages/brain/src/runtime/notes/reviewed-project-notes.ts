@@ -2,7 +2,13 @@ import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { RpcError } from "@pibot/protocol-base";
-import { MessagesRepo, RunsRepo, SettingsRepo, transaction } from "@pibot/storage";
+import {
+  currentAuditOrigin,
+  MessagesRepo,
+  RunsRepo,
+  SettingsRepo,
+  transaction,
+} from "@pibot/storage";
 import type { ToolRunContext } from "../../core/local-types.ts";
 import { resolvePersonaLanguage } from "../../core/personas/language.ts";
 import type { LocalService } from "../../local-service.ts";
@@ -75,6 +81,7 @@ export async function writeReviewedProjectNotes(
       status: "streaming",
       runId,
     });
+    const ambientOrigin = currentAuditOrigin(local.deps.db);
     runs.create({
       id: runId,
       botId,
@@ -90,6 +97,14 @@ export async function writeReviewedProjectNotes(
       afterRunId: null,
       ancestry: [],
       triggerKey: null,
+      ...(ambientOrigin?.origin ? { origin: ambientOrigin.origin } : {}),
+      ...(ambientOrigin?.origin === "channel" && ambientOrigin.originChannel
+        ? { originChannel: ambientOrigin.originChannel }
+        : {}),
+      ...(ambientOrigin?.originDeviceId ? { originDeviceId: ambientOrigin.originDeviceId } : {}),
+      ...(ambientOrigin?.originLabel ? { originLabel: ambientOrigin.originLabel } : {}),
+      ...(ambientOrigin?.originBotId ? { originBotId: ambientOrigin.originBotId } : {}),
+      ...(ambientOrigin?.originRoutineId ? { originRoutineId: ambientOrigin.originRoutineId } : {}),
     });
     runs.start(runId);
     return reply;

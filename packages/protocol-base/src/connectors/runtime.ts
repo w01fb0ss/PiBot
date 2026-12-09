@@ -15,6 +15,8 @@ export interface PreparedConnector {
   secretUses?: { name: string; revision: number }[];
   /** Set by the trusted connection registry for the built-in inspiration search only. */
   translateImageInspirationQuery?: true;
+  /** Optional per-call timeout budget declared by a trusted built-in stdio plugin. */
+  callTimeoutMs?: number;
   pluginRevision: number;
   pluginDigest: string;
   connector: Connector;
@@ -51,6 +53,65 @@ export const IDEMPOTENCY_KEY_META = "pibot/idempotencyKey";
 /** Trusted built-in stdio services only: asks the owning connector to enter needs_auth. */
 export const CONNECTOR_AUTH_REQUIRED_META = "pibot/authRequired";
 
+/** In-process conversation context for trusted built-in plugins; never serialized over MCP wire. */
+export interface ConnectorCallContext {
+  botId: string;
+  conversationId: string;
+  runId: string;
+  /** True only for interactive chat runs (never routines or background tasks). */
+  interactive: boolean;
+}
+
+/** Local-only sign-in request sent by brain to a trusted built-in stdio plugin. */
+export type PluginSignInRequest =
+  | { action: "status" }
+  | { action: "start"; force?: boolean }
+  | { action: "poll" }
+  | { action: "signOut"; removeRuntime?: boolean };
+
+export const PluginSignInProgressSchema = z.strictObject({
+  phase: z.enum(["downloading", "verifying", "extracting"]),
+  percent: z.number().int().min(0).max(100).optional(),
+  receivedBytes: z.number().int().nonnegative().safe().optional(),
+  totalBytes: z.number().int().nonnegative().safe().optional(),
+});
+export type PluginSignInProgress = z.output<typeof PluginSignInProgressSchema>;
+
+/**
+ * Local-only sign-in status returned by a trusted built-in stdio plugin.
+ * `qrDataUrl` is shown ONLY in desktop Connection Details: never logged, never audited,
+ * and never sent to mobile or messaging apps.
+ */
+export const PluginSignInStatusSchema = z.strictObject({
+  state: z.enum([
+    "not_installed",
+    "installing",
+    "signed_out",
+    "pending_qr",
+    "scanned",
+    "signed_in",
+    "expired",
+    "reauth_required",
+    "error",
+  ]),
+  qrDataUrl: z
+    .string()
+    .max(1_500_000)
+    .refine((value) => value.startsWith("data:image/png;base64,"), "QR must be PNG data URL")
+    .optional(),
+  expiresAt: z.iso.datetime().optional(),
+  pollIntervalSec: z.number().int().min(2).max(60).optional(),
+  accountDisplayName: z.string().trim().min(1).max(120).optional(),
+  runtimeInstalled: z.boolean().optional(),
+  progress: PluginSignInProgressSchema.optional(),
+  errorCode: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/)
+    .optional(),
+  usageNotesUrl: z.url({ protocol: /^https$/ }).optional(),
+});
+export type PluginSignInStatus = z.output<typeof PluginSignInStatusSchema>;
+
 /** A connection belongs to the brain pool, not an SDK session. */
 export interface ConnectorConnection {
   listTools(input: { cursor?: string; signal: AbortSignal }): Promise<ConnectorToolPage>;
@@ -66,7 +127,11 @@ export interface ConnectorConnection {
     idempotencyKey?: string;
     /** Trusted local dispatch callback. The MCP SDK never serializes it. */
     networkApproval?: ConnectorNetworkApproval;
+    /** Trusted local conversation scope for built-in plugins. Never serialized over MCP wire. */
+    callContext?: ConnectorCallContext;
   }): Promise<unknown>;
+  /** Trusted built-in stdio plugins only: interactive sign-in control for Connection Details. */
+  pluginSignIn?(request: PluginSignInRequest, signal: AbortSignal): Promise<PluginSignInStatus>;
   onToolsChanged(listener: () => void): () => void;
   /** Resolves only after calls and owned transport/process resources have actually drained. */
   close(): Promise<void>;
@@ -91,6 +156,8 @@ export type ConnectorConnectionOptions = {
       transport: "stdio";
       /** Initialization only; later tool calls retain their normal timeout. */
       startupTimeoutMs?: number;
+      /** Per-tool-call request timeout declared by a trusted built-in stdio plugin. */
+      requestTimeoutMs?: number;
       stream: ConnectorStream;
       /** Only the builtin registry may enable this; remote MCP metadata is otherwise untrusted. */
       trustedAuthErrors?: boolean;

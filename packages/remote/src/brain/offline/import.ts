@@ -169,6 +169,9 @@ export class OfflineImport {
             summary: "Phone offline control / 手机离线指挥",
             detail: {
               actor: "phone",
+              origin: "phone",
+              originDeviceId: deviceId,
+              originLabel: device.name,
               deviceId,
               conversationId,
               target: "offline.runner",
@@ -198,6 +201,9 @@ export class OfflineImport {
               : "Phone offline tool call / 手机离线工具调用",
           detail: {
             actor: "phone",
+            origin: "phone",
+            originDeviceId: deviceId,
+            originLabel: device.name,
             deviceId,
             toolName: entry.tool,
             target: "offline.tool",
@@ -220,6 +226,9 @@ export class OfflineImport {
           summary: "Phone sent the chat to a model vendor / 手机把对话发给了模型厂商",
           detail: {
             actor: "phone",
+            origin: "phone",
+            originDeviceId: deviceId,
+            originLabel: device.name,
             deviceId,
             target: "offline.model_request",
             reasonCode: "sent",

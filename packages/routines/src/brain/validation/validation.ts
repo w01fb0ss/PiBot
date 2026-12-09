@@ -8,7 +8,7 @@ import {
   requireImageModel,
   routineSelectionFor,
 } from "@pibot/brain/kit";
-import { containsPath, siteCovers } from "@pibot/policy";
+import { containsPath, isPublicRoutineDomain, siteCovers } from "@pibot/policy";
 import {
   type Bot,
   canonicalImageModelId,
@@ -109,6 +109,7 @@ export async function validateRoutine(
       throw new RpcError(-32602, "Preauthorization exceeds permission ceiling");
     if (
       op.scope.kind === "domain" &&
+      !isPublicRoutineDomain(op.scope.domain) &&
       !permissions.network.allowAll &&
       !permissions.network.domains.includes(op.scope.domain)
     )
@@ -119,10 +120,11 @@ export async function validateRoutine(
         throw new RpcError(-32602, "Preauthorization includes a blocked app");
       continue;
     }
-    // Submitting forms is bounded by its site and the network list, no folder.
+    // Submitting forms is bounded by its site (public domains do not require duplicating into global network list).
     if (op.scope.kind === "submit") {
       const domain = op.scope.domain;
       if (
+        !isPublicRoutineDomain(domain) &&
         !permissions.network.allowAll &&
         !permissions.network.domains.some((entry) => siteCovers(entry, domain))
       )

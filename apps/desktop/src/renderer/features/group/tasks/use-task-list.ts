@@ -46,6 +46,7 @@ export function useTaskList(
               before,
               limit: Math.min(50, maximum - tasks.length),
               includeBackgroundStatus: true,
+              includeQueueStop: true,
             }),
           signal,
         );
@@ -118,7 +119,7 @@ export function useTaskBatches(peer: ChatPeer, groupId: string, messageIds: stri
         messageIds: string[],
       ): Promise<MethodResults["groups.tasks.summary"]> => {
         const page = await waitRpc(
-          () => peer.call("groups.tasks.summary", { groupId, messageIds }),
+          () => peer.call("groups.tasks.summary", { groupId, messageIds, includeQueueStop: true }),
           signal,
         );
         // Accepted parent messages have bounded rounds; split full pages to preserve older rows.

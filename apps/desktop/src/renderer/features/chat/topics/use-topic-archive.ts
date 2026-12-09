@@ -17,6 +17,17 @@ export function topicArchiveError(error: unknown): TranslationKey {
   return actionError(error);
 }
 
+export function topicDeleteError(error: unknown): TranslationKey {
+  if (error instanceof RpcError) {
+    if (error.message === "topic_delete_not_archived") return "topic.deleteNotArchived";
+    if (["topic_delete_busy", "topic_workplace_busy"].includes(error.message))
+      return "topic.deleteBusy";
+    if (error.message === "topic_delete_routine") return "topic.deleteRoutine";
+    if (error.message === "topic_unavailable") return "topic.unavailable";
+  }
+  return actionError(error);
+}
+
 export function useTopicArchive(
   peer: ChatPeer | null | undefined,
   botId?: string,

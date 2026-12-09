@@ -40,6 +40,14 @@ export const chatZh = {
   "errors.workspace_changed": "工作文件夹已变化，运行已停止",
   "errors.bot_retired": "这个 Bot 已归档或停用，运行已停止",
   "errors.workflow_stopped": "计划流程已停止",
+  "errors.background_source_changed": "原来的后台操作已变化，这次接续没有开始。",
+  "errors.task_source_changed": "原来的任务已结束或有变化，这次运行没有开始。",
+  "errors.group_run_unavailable": "群成员或话题已变化，这次运行没有开始。",
+  "errors.group_plan_waits_for_user": "群计划正在等你决定或已结束，这次运行没有开始。",
+  "errors.group_cycle_stale": "群里已开始新一轮，这次运行已取消。",
+  "errors.group_paused": "群已暂停，这次运行已取消。",
+  "errors.member_request_source_stopped": "发起提问的运行已停止，成员没有开始处理。",
+  "errors.queue_admission_failed": "排队时出错，这次运行没有开始。",
   "chat.citationsUnread": "引用提示：{count} 个链接未在本轮成功读取，请核对后再使用。",
   "chat.citationsIncomplete": "引用提示：本轮来源记录或回复超出核对范围，未能完整核对。",
   "chat.citationsScope": "此检查仅核对链接是否读过，不证明页面含有所引数字或结论正确。",
@@ -220,7 +228,8 @@ export const chatZh = {
   "attachments.open": "打开 {name}",
   "attachments.close": "关闭",
   "attachments.tooMany": "一条消息最多添加 5 个附件（图片和文件合计）。",
-  "attachments.unsupported": "暂不支持这种文件。支持文本、代码、PDF 和 Word（.docx）。",
+  "attachments.unsupported":
+    "暂不支持这种文件。支持文本、代码、PDF、Word、Excel、PowerPoint、RTF、OpenDocument、图片及常见音视频文件。",
   "attachments.imageUnsupported": "当前模型不支持这项图片能力，请选择支持当前模式的模型。",
   "attachments.imageTooLarge": "单张图片不能超过 10 MB。",
   "attachments.fileTooLarge": "单个文件不能超过 20 MB。",
@@ -230,11 +239,26 @@ export const chatZh = {
   "attachments.imageFailed": "图片加载失败",
   "attachments.previewReleased": "预览已释放，请重试",
   "attachments.openFailed": "无法打开这个文件，请检查本地副本和默认程序。",
+  "attachments.pdfPreview.encrypted": "「{name}」已发送，但文件加密，无法自动读取文字。",
+  "attachments.pdfPreview.scanned":
+    "「{name}」已发送，但扫描件没有可提取的文字。Bot 可能需要使用其他工具读取。",
+  "attachments.pdfPreview.too_large": "「{name}」已发送，但文件过大或过于复杂，无法自动读取文字。",
+  "attachments.pdfPreview.timeout":
+    "「{name}」已发送，但自动读取文字耗时过长。Bot 可以按需再读取。",
+  "attachments.pdfPreview.unreadable":
+    "「{name}」已发送，但无法自动读取文字。Bot 可以尝试使用文件工具。",
+  "attachments.pdfPreview.context_full":
+    "「{name}」已发送，但当前模型没有足够空间接收预览文字。Bot 可以按需读取。",
   "attachments.truncated": "文件太长，只发送了前 {percent}%。",
+  "attachments.truncatedTiny":
+    "文件很长，只发送了开头一小段（不到 1%）。完整文件已保存，Bot 需要时可以读取。",
+  "errors.agentImageUnsupported": "{agent} 不接收图片，可以把图片存成文件后让它读取。",
   "errors.image_unsupported": "当前模型不支持这项图片能力，请选择支持当前模式的模型。",
   "errors.attachment_invalid": "附件无效：请检查文件类型、文件头和 UTF-8 编码。",
   "errors.scanned_pdf_unsupported": "这个 PDF 是扫描件，当前模型无法读取。请换成支持图片的模型。",
   "errors.attachment_conversion": "附件转换失败或超时。请检查文件是否损坏、加密或过于复杂。",
+  "errors.attachment_context_full":
+    "附件加起来太长，当前模型这一次放不下，所以没有发出去。请少放几个文件分开发送，或换一个上下文更大的模型。",
   "errors.mention_unresolved":
     "这个 @ 对应不上群里唯一的一个 Bot。请从 @ 列表里选出要找的 Bot 再发送。",
   "chat.metadataError": "无法加载 Bot 和模型信息，请重试。",
@@ -293,6 +317,17 @@ export const chatEn: { [K in keyof typeof chatZh]: string } = {
   "errors.workspace_changed": "Stopped because the working folder changed",
   "errors.bot_retired": "Stopped because this Bot was archived or retired",
   "errors.workflow_stopped": "Plan workflow stopped",
+  "errors.background_source_changed":
+    "The original background operation changed, so this continuation never started.",
+  "errors.task_source_changed": "The original task ended or changed, so this run never started.",
+  "errors.group_run_unavailable": "The group members or topic changed, so this run never started.",
+  "errors.group_plan_waits_for_user":
+    "The group plan is waiting for your decision or has ended, so this run never started.",
+  "errors.group_cycle_stale": "A new round started in the group, so this run was cancelled.",
+  "errors.group_paused": "The group was paused, so this run was cancelled.",
+  "errors.member_request_source_stopped":
+    "The run that asked the question stopped before the member could start.",
+  "errors.queue_admission_failed": "A queue error prevented this run from starting.",
   "chat.citationsUnread":
     "Citation note: {count} links were not successfully read in this run. Verify them before use.",
   "chat.citationsIncomplete":
@@ -508,7 +543,7 @@ export const chatEn: { [K in keyof typeof chatZh]: string } = {
   "attachments.close": "Close",
   "attachments.tooMany": "A message can contain at most 5 attachments, including images and files.",
   "attachments.unsupported":
-    "This file type is not supported yet. Use text, code, PDF, or Word (.docx).",
+    "This file type is not supported yet. Use text, code, PDF, Word, Excel, PowerPoint, RTF, OpenDocument, images, or common audio and video files.",
   "attachments.imageUnsupported":
     "The current model doesn’t support images. Choose an image-capable model in Settings.",
   "attachments.imageTooLarge": "Each image must be 10 MB or smaller.",
@@ -520,7 +555,23 @@ export const chatEn: { [K in keyof typeof chatZh]: string } = {
   "attachments.imageFailed": "Image failed to load",
   "attachments.previewReleased": "Preview released; retry to reload",
   "attachments.openFailed": "Couldn’t open this file. Check the saved copy and default app.",
+  "attachments.pdfPreview.encrypted":
+    "“{name}” was sent, but it is encrypted and its text could not be read automatically.",
+  "attachments.pdfPreview.scanned":
+    "“{name}” was sent, but the scan has no extractable text. The Bot may need other tools.",
+  "attachments.pdfPreview.too_large":
+    "“{name}” was sent, but it is too large or complex for automatic text extraction.",
+  "attachments.pdfPreview.timeout":
+    "“{name}” was sent, but reading its text took too long. The Bot can read it when needed.",
+  "attachments.pdfPreview.unreadable":
+    "“{name}” was sent, but its text could not be read automatically. The Bot can try file tools.",
+  "attachments.pdfPreview.context_full":
+    "“{name}” was sent, but the model has no room for its text preview. The Bot can read it when needed.",
   "attachments.truncated": "The file is too long. Only the first {percent}% was sent.",
+  "attachments.truncatedTiny":
+    "The file is very long. Only its opening (under 1%) was sent. The full file is saved, and the Bot can read it when needed.",
+  "errors.agentImageUnsupported":
+    "{agent} does not accept images. Save the image as a file and ask it to read the file.",
   "errors.image_unsupported":
     "The current model does not support this image capability. Choose a model supporting the current mode.",
   "errors.attachment_invalid":
@@ -529,6 +580,8 @@ export const chatEn: { [K in keyof typeof chatZh]: string } = {
     "This PDF is a scan. The current model can’t read it. Choose an image-capable model.",
   "errors.attachment_conversion":
     "Attachment conversion failed or timed out. Check for damage, encryption, or excessive complexity.",
+  "errors.attachment_context_full":
+    "These attachments are too long for the current model to take in at once, so nothing was sent. Send fewer files at a time, or choose a model with a larger context window.",
   "errors.mention_unresolved":
     "This @mention doesn’t match exactly one Bot in the group. Pick the Bot from the @ list, then send again.",
   "chat.metadataError": "Couldn’t load the Bot and model information. Please try again.",

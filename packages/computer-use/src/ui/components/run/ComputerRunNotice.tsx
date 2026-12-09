@@ -1,4 +1,5 @@
-import { useRpc, useT } from "@pibot/renderer-kit";
+import { bringAskKey } from "@pibot/computer-use-contract/full";
+import { hostPlatform, useRpc, useT } from "@pibot/renderer-kit";
 import { Button, IconTile, StatusDot } from "@pibot/ui";
 import { useRef, useState } from "react";
 import styles from "../computer.module.css";
@@ -12,10 +13,13 @@ import { useComputerStates } from "../state-store.ts";
 export function ComputerRunNotice({
   botId,
   runId,
+  showActive = true,
   showStopped = true,
 }: {
   botId: string;
   runId: string;
+  /** Only the active step group of a split-message run shows live foreground / pause cards. */
+  showActive?: boolean;
   /** A run has one stop: only the step group where it happened says so (maintainers 2026-11-14). */
   showStopped?: boolean;
 }) {
@@ -27,7 +31,7 @@ export function ComputerRunNotice({
   const locked = useRef(false);
   if (!state || state.runId !== runId) return null;
   const foreground = state.foreground;
-  if (foreground?.status === "asking") {
+  if (showActive && foreground?.status === "asking") {
     const answer = async (allow: boolean) => {
       if (!peer || locked.current) return;
       locked.current = true;
@@ -46,7 +50,12 @@ export function ComputerRunNotice({
       <section className={styles.foregroundAsk} aria-label={t("computerUse.foreground.label")}>
         <IconTile icon="hand" tone="amber" size="sm" />
         <span>
-          {t("computerUse.foreground.ask", { app: foreground.app.name, action: foreground.action })}
+          {t(
+            foreground.visibilityReason
+              ? bringAskKey(foreground.visibilityReason, hostPlatform())
+              : "computerUse.foreground.ask",
+            { app: foreground.app.name, action: foreground.action },
+          )}
           {error && <> · {t(error)}</>}
         </span>
         <div className={styles.foregroundActions}>
@@ -59,13 +68,17 @@ export function ComputerRunNotice({
             disabled={!peer}
             onClick={() => void answer(true)}
           >
-            {t("computerUse.foreground.allow")}
+            {t(
+              foreground.visibilityReason
+                ? "computerUse.foreground.bringAllow"
+                : "computerUse.foreground.allow",
+            )}
           </Button>
         </div>
       </section>
     );
   }
-  if (foreground && foreground.status !== "running")
+  if (showActive && foreground && foreground.status !== "running")
     return (
       <p className={styles.chatNote} role="status">
         <StatusDot state="waiting" />
@@ -75,7 +88,7 @@ export function ComputerRunNotice({
         })}
       </p>
     );
-  if (state.state === "paused")
+  if (showActive && state.state === "paused")
     return (
       <p className={styles.chatNote} role="status">
         <StatusDot state="waiting" />

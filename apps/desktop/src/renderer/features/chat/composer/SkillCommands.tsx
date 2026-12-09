@@ -13,6 +13,7 @@ import {
 import styles from "./skill-commands.module.css";
 
 type Owner = { id: string; name: string };
+export type SlashEntry = Entry;
 type Entry =
   | { kind: "skill"; skill: Skill; owner: Owner }
   | { kind: ConnectorCommand["kind"]; connection: ConnectorCommand; owner: Owner };
@@ -23,7 +24,7 @@ const sections = [
   { kind: "mcp", label: "skillCommands.mcp", icon: "plug", tone: "violet" },
 ] as const;
 const PAGE = 50;
-const entryToken = (entry: Entry) =>
+export const entryToken = (entry: Entry) =>
   entry.kind === "skill" ? entry.skill.name : entry.connection.token;
 
 /** Slash menu selection only edits the draft. */
@@ -333,6 +334,10 @@ export function useSkillCommands(options: {
   ) : null;
   return {
     popup,
+    // An agent Bot's own "/" menu lists these Pi Bot entries above the agent's commands.
+    sections: grouped,
+    loading,
+    commandText,
     helpCompletion,
     onKeyDown,
     open,

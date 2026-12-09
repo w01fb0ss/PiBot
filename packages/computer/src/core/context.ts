@@ -236,7 +236,11 @@ async function findApp(
   return found;
 }
 
-const usable = (w: WindowInfo) => w.layer === 0 && w.bounds.width > 1 && w.bounds.height > 1;
+// A minimized window can report a parked, title-bar-sized rectangle (Windows) and is still the
+// window the user means: it must stay pickable so it can be brought forward. Untitled minimized
+// rows stay out, like other helper windows without a size.
+const usable = (w: WindowInfo) =>
+  w.layer === 0 && ((w.minimized && w.title !== "") || (w.bounds.width > 1 && w.bounds.height > 1));
 
 // A window that exists for the window server but not yet for Accessibility (just created), or
 // an app still launching: both settle within a second or two.

@@ -163,6 +163,20 @@ function nearestDimensions(width: number, height: number, choices: readonly stri
 
 const landscape: Record<number, string> = { 480: "854x480", 720: "1280x720", 1080: "1920x1080" };
 
+function fitAspect(aspect: string | undefined, choices: readonly string[] | undefined) {
+  if (!choices?.length) return aspect;
+  if (aspect) {
+    if (choices.includes(aspect)) return aspect;
+    const target = ratio(aspect);
+    return nearest(
+      choices,
+      (choice) => ratioDistance(ratio(choice), target),
+      (choice) => ratio(choice),
+    );
+  }
+  return choices.includes("16:9") ? "16:9" : choices[0];
+}
+
 function fitSize(
   api: VideoApi,
   support: Support,
@@ -188,11 +202,20 @@ function fitSize(
     return resolution ? { size: resolution, aspect: aspect ?? shape } : { size };
   }
   const rank = resolutionRank(size);
-  if (support.dimensionsOnly && rank !== undefined) {
+  if (rank !== undefined && (support.dimensionsOnly || (support.sizes && !support.resolutions))) {
+    const targetAspect = fitAspect(aspect, support.aspectRatios);
+    const targetRatio = targetAspect ? ratio(targetAspect) : 16 / 9;
+    if (support.sizes) {
+      // Scale from the resolution's short side so shape matching preserves the requested aspect.
+      const width = targetRatio >= 1 ? rank * targetRatio : rank;
+      const height = targetRatio >= 1 ? rank : rank / targetRatio;
+      const fitted = nearestDimensions(width, height, support.sizes);
+      if (fitted) return { size: fitted };
+    }
     const short = Number(nearestResolution(rank, ["480p", "720p", "1080p"])?.slice(0, -1) ?? 720);
     const wide = landscape[short] ?? "1280x720";
     const [width, height] = wide.split("x");
-    return { size: aspect && ratio(aspect) < 1 ? `${height}x${width}` : wide };
+    return { size: targetRatio < 1 ? `${height}x${width}` : wide };
   }
   if (!support.resolutions || rank === undefined)
     return { size: api === "agnes" ? size : size.replace(/P$/, "p") };
@@ -257,6 +280,13 @@ export function fitVideo(
   } else if (support.resolutions?.length === 1 && !support.dimensionsOnly) {
     // The only resolution the model offers is also the one it will bill for.
     size = support.resolutions[0];
+  } else if (
+    support.sizes?.length === 1 &&
+    (!support.resolutions || support.dimensionsOnly) &&
+    !support.noSize
+  ) {
+    // Same for a frame-size-only model with a single supported size.
+    size = support.sizes[0];
   }
   const dims = size ? dimensions(size) : undefined;
   if (dims && (api === "openrouter-videos" || api === "openai-videos")) {
@@ -267,15 +297,12 @@ export function fitVideo(
     aspect = shape;
   }
   if (aspect && support.aspectRatios && !support.aspectRatios.includes(aspect)) {
-    const target = ratio(aspect);
-    const fitted = nearest(
-      support.aspectRatios,
-      (choice) => ratioDistance(ratio(choice), target),
-      (choice) => ratio(choice),
-    );
-    if (input.aspect && !adjustments.some((item) => item.field === "aspect"))
-      adjustments.push({ field: "aspect", from: input.aspect, to: fitted });
-    aspect = fitted;
+    const fitted = fitAspect(aspect, support.aspectRatios);
+    if (fitted) {
+      if (input.aspect && !adjustments.some((item) => item.field === "aspect"))
+        adjustments.push({ field: "aspect", from: input.aspect, to: fitted });
+      aspect = fitted;
+    }
   }
   if (!aspect && support.aspectRatios && !support.aspectRatios.includes("16:9") && !dims)
     // Most APIs fall back to 16:9 when no ratio is sent; send one this model accepts instead.

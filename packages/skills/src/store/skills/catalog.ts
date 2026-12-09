@@ -250,12 +250,50 @@ export class SkillCatalogRepo {
     const originKeys = new Set(
       this.db
         .prepare(
-          "SELECT DISTINCT origin_key AS key FROM skills WHERE origin_key IS NOT NULL LIMIT 10000",
+          // A deleted skill is archived, not removed; it can be brought over again.
+          `SELECT DISTINCT origin_key AS key FROM skills
+           WHERE origin_key IS NOT NULL AND archived_at IS NULL LIMIT 10000`,
         )
         .all()
         .map((row) => String(row.key)),
     );
     return { names, originKeys };
+  }
+
+  /**
+   * Id and scope of live copies (built-in methods excluded: they never name programs to install),
+   * for the check whether any saved skill still uses a program Pi Bot installed.
+   */
+  liveCopies(limit: number): { id: string; botId: string; groupId: string | null }[] {
+    return this.db
+      .prepare(`SELECT id, bot, grp FROM (${COPIES}) WHERE builtin IS NULL LIMIT ?`)
+      .all(limit)
+      .map((row) => ({
+        id: String(row.id),
+        botId: String(row.bot),
+        groupId: row.grp === null ? null : String(row.grp),
+      }));
+  }
+
+  /** Whether any live Bot or group has a skill of this name (catalog rows, case-insensitive). */
+  hasName(name: string): boolean {
+    return !!this.db
+      .prepare(`SELECT 1 FROM (${COPIES}) WHERE lower(name)=lower(?) LIMIT 1`)
+      .get(name);
+  }
+
+  /**
+   * A private copy of a skill brought in as an import (another tool, a folder, a link) under this
+   * name, preferring `botId`'s own; the source for turning on a skill's sibling skills.
+   */
+  importedByName(name: string, botId: string): string | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM (${COPIES}) WHERE grp IS NULL AND source='imported' AND builtin IS NULL
+         AND lower(name)=lower(?) ORDER BY bot=? DESC, id LIMIT 1`,
+      )
+      .get(name, botId);
+    return row ? String(row.id) : undefined;
   }
 
   /** A clashing name gets " 2", " 3"…, checked against every Bot so a later copy never clashes. */

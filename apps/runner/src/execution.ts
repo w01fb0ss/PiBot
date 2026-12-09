@@ -241,6 +241,7 @@ export function runnerExecution(
         homeDir: commandHome,
         skillGroupId: undefined,
         skillPackageIds: undefined,
+        skillToolIds: undefined,
       });
     },
     // The entry scan runs here, against this runner's files and its own command HOME.
@@ -260,6 +261,7 @@ export function runnerExecution(
         homeDir: commandHome,
         skillGroupId: undefined,
         skillPackageIds: undefined,
+        skillToolIds: undefined,
       });
     },
     async inspectPath(input) {

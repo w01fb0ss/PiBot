@@ -87,7 +87,7 @@ export const KERNEL_TOOL_ATTRIBUTES = {
   keys: { permission: "computer" },
   list_dir: { permission: "list_dir" },
   memory_add: {},
-  memory_read: {},
+  memory_get: {},
   memory_remove: {},
   memory_search: {},
   memory_update: {},

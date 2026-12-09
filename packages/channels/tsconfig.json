@@ -1,0 +1,46 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "composite": true,
+    "noEmit": false,
+    "declaration": true,
+    "declarationMap": false,
+    "emitDeclarationOnly": true,
+    "outDir": ".cache/tsc",
+    "tsBuildInfoFile": ".cache/tsc/tsconfig.tsbuildinfo",
+    "disableSourceOfProjectReferenceRedirect": true,
+    "noCheck": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["src/ui/**", "**/*.test.ts", "**/*.test.tsx", "test/**"],
+  "references": [
+    {
+      "path": "../brain"
+    },
+    {
+      "path": "../channels-contract"
+    },
+    {
+      "path": "../client-core"
+    },
+    {
+      "path": "../i18n"
+    },
+    {
+      "path": "../protocol"
+    },
+    {
+      "path": "../protocol-base"
+    },
+    {
+      "path": "../renderer-kit"
+    },
+    {
+      "path": "../storage"
+    },
+    {
+      "path": "../ui"
+    }
+  ]
+}

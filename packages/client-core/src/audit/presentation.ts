@@ -4,11 +4,14 @@ import {
   type AuditKind,
   connectorAuditEvent,
   internalConnectorAuditEvents,
+  isQuietAudit,
   PI_REPAIR_ACTIONS,
   type PiRepairAction,
 } from "@pibot/protocol";
 import { toolNameKey } from "../tools/presentation.ts";
-import { checkpointAuditResult, isFileCheckpoint } from "./checkpoint.ts";
+import { agentAuditResult, agentAuditSummary, isAgentAudit } from "./agent-audit.ts";
+import { channelAuditResult, channelAuditSummary, isChannelAudit } from "./channel-audit.ts";
+import { checkpointAuditResult, checkpointAuditSummary, isFileCheckpoint } from "./checkpoint.ts";
 import {
   type AuditT,
   auditAuth,
@@ -17,14 +20,19 @@ import {
   auditOperation,
   auditProvider,
   auditReason,
+  auditTarget,
+  commandOperation,
   gitInstallReason,
   isKnownImageReason,
   safeAuditText,
 } from "./facts.ts";
 import { groupWorkflowSummary } from "./group-workflow.ts";
+import { remoteAuditResult, remoteAuditSummary } from "./remote-audit.ts";
 import { isRoutineAuditKind, routineAuditResult, routineAuditSummary } from "./routine-audit.ts";
 
 type T = AuditT;
+
+export { auditActor, auditOwnerHidden, isSystemAudit, isUserAudit } from "./actor.ts";
 export const auditFilters = [
   "all",
   "approval",
@@ -35,7 +43,10 @@ export const auditFilters = [
   "send",
   "connectors",
   "phone",
+  "messaging",
   "collaboration",
+  "conversation",
+  "memory",
   "identity",
 ] as const;
 export type AuditFilter = (typeof auditFilters)[number];
@@ -68,6 +79,9 @@ const kindGroups: Record<AuditKind, readonly [AuditGroup, ...AuditGroup[]]> = {
   "hook.finished": ["run"],
   "remote.request": ["phone"],
   "remote.changed": ["phone"],
+  // Messaging apps are their own place, not the phone (Telegram, 飞书, Slack…).
+  "channel.changed": ["messaging"],
+  "channel.request": ["messaging"],
   "phone.data_read": ["phone"],
   "phone.wake": ["phone"],
   "personal_todo.changed": ["run"],
@@ -81,6 +95,11 @@ const kindGroups: Record<AuditKind, readonly [AuditGroup, ...AuditGroup[]]> = {
   "routine.proposal.resolved": ["scheduling"],
   "routine.preauth.allowed": ["scheduling"],
   "routine.preauth.revoked": ["scheduling"],
+  "routine.auto_approve.changed": ["scheduling"],
+  "routine.auto_approve.allowed": ["scheduling"],
+  "routine.step.blocked": ["scheduling"],
+  "routine.step.rerun": ["scheduling"],
+  "routine.first_run.promoted": ["scheduling"],
   "group.topic.renamed": ["collaboration"],
   "group.topic.restored": ["collaboration"],
   "group.topic.switched": ["collaboration"],
@@ -131,7 +150,7 @@ const kindGroups: Record<AuditKind, readonly [AuditGroup, ...AuditGroup[]]> = {
   "collaboration.completed": ["collaboration"],
   "collaboration.cancelled": ["collaboration"],
   "group.task.quiet": ["collaboration"],
-  "topic.model_override": ["run"],
+  "topic.model_override": ["conversation"],
   "group.task.model_override": ["collaboration"],
   "group.workflow.started": ["collaboration"],
   "group.workflow.migrated": ["collaboration"],
@@ -153,10 +172,13 @@ const kindGroups: Record<AuditKind, readonly [AuditGroup, ...AuditGroup[]]> = {
   "skill.changed": ["connectors"],
   // Preparing a runtime installs a skill's dependencies, so it belongs beside the skill it serves.
   "skill.runtime.prepared": ["connectors"],
+  // A program installed into Pi Bot's own folder for a skill; it belongs beside that skill.
+  "skill.tool.installed": ["connectors"],
   "skill.downloaded": ["connectors"],
   // A system installer the user started from a Git card; it ran outside the sandbox.
   "git.install": ["run"],
-  "memory.changed": ["run"],
+  // Memory and a topic's work mode / plan were filed under 运行命令 although no command ran.
+  "memory.changed": ["memory"],
   "credential.saved": ["web"],
   "credential.updated": ["web"],
   "credential.deleted": ["web"],
@@ -165,17 +187,18 @@ const kindGroups: Record<AuditKind, readonly [AuditGroup, ...AuditGroup[]]> = {
   "exec.background.started": ["run"],
   "exec.background.stopped": ["run"],
   "yolo.changed": ["approval"],
-  "topic.archived": ["collaboration"],
-  "topic.restored": ["collaboration"],
-  "execution.changed": ["run"],
-  "execution.todo.changed": ["run"],
-  "execution.todo.paused": ["run"],
-  "execution.continuation.limited": ["run"],
-  "execution.continuation.restored": ["run"],
+  "topic.archived": ["conversation"],
+  "topic.restored": ["conversation"],
+  "topic.deleted": ["conversation"],
+  "execution.changed": ["conversation"],
+  "execution.todo.changed": ["conversation"],
+  "execution.todo.paused": ["conversation"],
+  "execution.continuation.limited": ["conversation"],
+  "execution.continuation.restored": ["conversation"],
   "runtime.drain_failed": ["run"],
   "runtime.force_release": ["run"],
   "runtime.commands_paused": ["run"],
-  "execution.task.changed": ["run"],
+  "execution.task.changed": ["conversation"],
   "team.created": ["collaboration"],
   "pi.managed": ["collaboration"],
   "pi.dispatched": ["collaboration"],
@@ -235,19 +258,6 @@ export function auditGroup(entry: Pick<AuditEntry, "kind" | "detail">): AuditGro
   // 审批 · 执行操作); their other candidate covers the remaining rows.
   return groups.length > 1 && entry.detail.category === "send_out" ? "send" : groups[0];
 }
-/** A client-wide failure has no owning Bot; the record is filed under main but belongs to the system. */
-export function isSystemAudit(entry: AuditEntry): boolean {
-  return (
-    entry.kind === "runtime.drain_failed" && entry.detail.reasonCode === "interactive_drain_failed"
-  );
-}
-/**
- * Rows a person did themselves are filed under main (the audit table needs a Bot) but belong to
- * the user: today the Git install, which only a click on its card starts.
- */
-export function isUserAudit(entry: Pick<AuditEntry, "kind" | "detail">): boolean {
-  return entry.kind === "git.install" && entry.detail.actor === "user";
-}
 function gitInstallSummary(entry: AuditEntry, t: T): string {
   const code = entry.detail.reasonCode;
   if (code === "started")
@@ -267,6 +277,7 @@ export function isInternalAudit(entry: Pick<AuditEntry, "kind" | "detail" | "sum
   const connector = connectorEvent(entry);
   return (
     detail.internal === true ||
+    isQuietAudit(entry) ||
     isDeliveryEvidence(entry) ||
     // Every side-effect call writes a started + finished pair; the command / write rows
     // already tell the story, so only replay refusals and unknown outcomes reach the list.
@@ -311,46 +322,22 @@ export function singleLine(value: string): string {
     .replace(/\s+/gu, " ")
     .trim();
 }
-/** Phone requests worth a readable title; the rest show a generic phone action. */
-const phoneActions: Record<string, TranslationKey> = {
-  "chat.send": "activity.phone.send",
-  "chat.append": "activity.phone.send",
-  "chat.abort": "activity.phone.stop",
-  "approvals.resolve": "activity.phone.approval",
-  "runs.retry": "activity.phone.retry",
-  "chat.retryFromMessage": "activity.phone.retry",
-  "changes.checkpoints.restore": "activity.phone.restore",
-  "conversations.yolo.set": "activity.phone.yolo",
-  "execution.set": "activity.phone.mode",
-  "topics.create": "activity.phone.topic",
-  "groups.topics.create": "activity.phone.topic",
-  "remote.browser.takeover": "activity.phone.takeover",
-  "remote.browser.view": "activity.phone.browser",
-  "remote.share.upload": "activity.phone.share",
-  "remote.session.update": "activity.phone.push",
-  "permissions.set": "activity.phone.settings",
-  "bots.update": "activity.phone.settings",
-  "groups.update": "activity.phone.settings",
-  "groups.create": "activity.phone.settings",
-  // Offline grants (computer side), and what a phone did by itself while offline.
-  "remote.offline": "activity.phone.offlineModels",
-  "offline.tool": "activity.phone.offlineTool",
-  "offline.model_request": "activity.phone.offlineModel",
-  "remote.offline.upload": "activity.phone.offlineUpload",
-};
 export function auditSummary(
   entry: AuditEntry,
   t: T,
   context: { botName?: string; source?: AuditEntry } = {},
 ): string {
-  if (isFileCheckpoint(entry)) return t("audit.checkpoint.automatic");
+  if (isFileCheckpoint(entry)) return checkpointAuditSummary(entry, t);
+  if (isChannelAudit(entry)) return channelAuditSummary(entry, t);
+  if (isAgentAudit(entry)) return agentAuditSummary(entry, t);
+  if (entry.kind === "remote.request" || entry.kind === "remote.changed")
+    return remoteAuditSummary(entry, t);
   const workflow = groupWorkflowSummary(entry, t);
   if (workflow) return workflow;
   if (entry.kind === "import.changed") return t("audit.conversationImport");
   if (entry.kind === "feedback.opened") return t("appMenu.feedbackOpened");
   // The stored summary carries both languages for exports; the page shows the reader's own.
   if (entry.kind === "git.install") return gitInstallSummary(entry, t);
-  if (entry.kind === "external_agent.prewarmed") return t("audit.externalAgent.prewarmed");
   if (isRoutineAuditKind(entry.kind)) return routineAuditSummary(entry, t);
   const detail = { ...context.source?.detail, ...entry.detail };
   if (isDeliveryEvidence(entry)) return t("audit.result.recorded");
@@ -407,33 +394,6 @@ export function auditSummary(
         detail.reasonCode === "budget_raised" ? "audit.run.resumedBudget" : "audit.run.resumed",
         { count: detail.entryCount ?? 0 },
       );
-    case "remote.request":
-    case "remote.changed": {
-      if (detail.offlineRunner) return t("activity.phone.offlineControl");
-      const method = typeof detail.target === "string" ? detail.target : "";
-      // A resume the computer could not serve (it restarted, or the gap left its buffer) is how
-      // reconnecting works: the phone reloads its screens. Read as a refusal, it looked like a
-      // security block (phone test 2026-11-16). A request refused at the gate still says refused.
-      if (method === "events.resume" && detail.reasonCode === "failed")
-        return t("activity.phone.resumeReload");
-      const action = phoneActions[method];
-      const refused = detail.reasonCode === "refused" || detail.reasonCode === "failed";
-      const key =
-        method === "devices.runnerPair"
-          ? refused
-            ? "activity.runner.refused"
-            : "activity.runner.paired"
-          : entry.kind === "remote.changed"
-            ? refused
-              ? "activity.remote.refused"
-              : "activity.remote.action"
-            : refused
-              ? "activity.phone.refused"
-              : "activity.phone.action";
-      return t(key, {
-        action: action ? t(action) : t("activity.phone.other"),
-      });
-    }
     case "connector.called": {
       if (entry.detail.reasonCode === "draft_duplicate") return t("draft.duplicateSkipped");
       const status = {
@@ -447,9 +407,12 @@ export function auditSummary(
       } as const;
       const key = entry.detail.reasonCode as keyof typeof status;
       if (Object.hasOwn(status, key)) return t(`draft.status.${status[key]}`);
-      return entry.detail.reasonCode?.startsWith("draft_")
+      const base = entry.detail.reasonCode?.startsWith("draft_")
         ? t("audit.connector.draft")
         : t("audit.connector.read");
+      return entry.detail.outsideSandbox
+        ? `${base} · ${t("connectors.outsideSandbox.badge")}`
+        : base;
     }
     case "connector.changed":
     case "plugin.changed": {
@@ -471,7 +434,22 @@ export function auditSummary(
     case "bot.updated":
       return detail.reasonCode === "builtin_thinking_low"
         ? t("builtin.audit.thinkingLow")
-        : t("audit.result.changed");
+        : t("audit.botUpdated");
+    // These store one English line for every action ("Group topic updated").
+    case "group.topic.created":
+      return t("audit.groupTopic.created");
+    case "group.topic.switched":
+      return t("audit.groupTopic.switched");
+    case "group.topic.renamed":
+      return t("audit.groupTopic.renamed");
+    case "group.topic.restored":
+      return t("audit.groupTopic.restored");
+    case "group.topic.archived":
+      return t("audit.groupTopic.archived");
+    case "group.reference.purged":
+      return t("audit.groupReferencePurged");
+    case "capability.changed":
+      return t("audit.capabilityChanged");
     case "builtin.catalog":
       return t(
         detail.reasonCode === "catalog_installed"
@@ -539,6 +517,12 @@ export function auditSummary(
       return t("audit.summary.approval.paused");
     case "approval.requested":
     case "approval.resolved":
+      if (isForegroundStep(entry)) {
+        const app = auditTarget(detail);
+        return app
+          ? t("audit.computer.foregroundApp", { actor, app })
+          : t("audit.computer.foreground", { actor });
+      }
       return t("audit.describe.approval", { actor, operation });
     case "policy.denied":
       if (detail.reasonCode === "workspace_folder_added")
@@ -553,6 +537,8 @@ export function auditSummary(
       return t("topic.auditArchived");
     case "topic.restored":
       return t("topic.auditRestored");
+    case "topic.deleted":
+      return t("topic.auditDeleted");
     case "execution.changed":
       return t("execution.auditMode");
     case "personal_todo.changed":
@@ -608,15 +594,20 @@ export function auditSummary(
     case "exec.started":
     case "exec.finished":
     case "exec.background.started":
-      return auditOperation({ ...detail, toolName: detail.toolName ?? "run_command" }, t);
+      return commandOperation(detail, t);
     case "exec.promoted_to_background":
       return t("background.promoted");
     case "exec.background.stopped":
       return t("background.audit.stopped");
     case "image.loaded":
       return t("externalImage.audit", { domain: detail.target ?? "" });
-    case "file.sent":
-      return auditOperation({ ...detail, toolName: "send_file" }, t);
+    // Each sent file is its own record (an image re-share counts its pictures instead).
+    case "file.sent": {
+      const name = auditTarget({ ...detail, toolName: "send_file" });
+      return name
+        ? t("audit.fileSent", { name })
+        : t("audit.fileSent.count", { count: detail.imageCount ?? detail.fileCount ?? 1 });
+    }
     case "file.written":
       return auditOperation({ ...detail, toolName: detail.toolName ?? "write_file" }, t);
     case "file.read":
@@ -709,8 +700,29 @@ export function auditSummary(
       };
       if (entry.kind === "team.exported") return t("builtin.audit.exported", counts);
       const reason = detail.reasonCode;
+      if (reason === "role") {
+        const bot = safeAuditText(detail.botName ?? context.botName);
+        const role = safeAuditText(detail.target);
+        const hasSkills = counts.skills > 0;
+        if (role && bot)
+          return t(
+            hasSkills
+              ? "builtin.audit.created.role.named"
+              : "builtin.audit.created.role.namedNoSkills",
+            { ...counts, role, bot },
+          );
+        if (bot)
+          return t(
+            hasSkills ? "builtin.audit.created.role.bot" : "builtin.audit.created.role.botNoSkills",
+            { ...counts, bot },
+          );
+        return t(
+          hasSkills ? "builtin.audit.created.role" : "builtin.audit.created.role.noSkills",
+          counts,
+        );
+      }
       return t(
-        reason === "role" || reason === "template" || reason === "profession"
+        reason === "template" || reason === "profession"
           ? `builtin.audit.created.${reason}`
           : "builtin.audit.created.import",
         counts,
@@ -718,7 +730,15 @@ export function auditSummary(
     }
     case "skill.downloaded":
       return t("skills.audit.downloaded", { host: safeAuditText(detail.skillDownload?.host) });
+    case "skill.tool.installed":
+      return skillToolSummary(entry, t);
     case "skill.changed":
+      // The Bot it was given to is the row's Bot; the row itself now shows the person.
+      if (detail.reasonCode === "assigned" || detail.reasonCode === "unassigned")
+        return t(`skills.audit.${detail.reasonCode}`, {
+          name: safeAuditText(detail.target),
+          bot: safeAuditText(context.botName) || t("audit.actor.bot"),
+        });
       if (detail.reasonCode === "imported" && detail.fileCount !== undefined)
         return t("skills.audit.importedPackage", {
           name: safeAuditText(detail.target),
@@ -787,14 +807,38 @@ export function auditSummary(
         { actor, title },
       );
     default:
-      return safeAuditText(entry.summary);
+      return summaryInLanguage(safeAuditText(entry.summary), t);
   }
 }
-export function auditResult(
-  entry: AuditEntry,
-  t: T,
-): { text: string; tone: "ok" | "warn" | "danger" | "muted" } {
+/**
+ * Many audit rows store their summary as "English / 中文" (or "中文 / English") for exported
+ * logs; the records page showed both halves side by side ("Memory extracted automatically /
+ * 自动提炼记忆"). A summary that is only an event name ("acp.attach") is never shown as a title.
+ */
+function summaryInLanguage(summary: string, t: T) {
+  if (!summary || /^[a-z][\w-]*(\.[\w-]+)+$/u.test(summary)) return t("audit.summary.generic");
+  const language = t("audit.summaryLanguage");
+  const english = /^([^\u3400-\u9fff]+?) \/ (.*[\u3400-\u9fff].*)$/u.exec(summary);
+  if (english) return (language === "zh" ? english[2] : english[1]) ?? summary;
+  const chinese = /^(.*[\u3400-\u9fff].*?) \/ ([^\u3400-\u9fff]+)$/u.exec(summary);
+  if (chinese) return (language === "zh" ? chinese[1] : chinese[2]) ?? summary;
+  return summary;
+}
+type AuditOutcome = { text: string; tone: "ok" | "warn" | "danger" | "muted" };
+/**
+ * The row's badge. "Updated" / "Recorded" sat on almost every row and told the person nothing,
+ * so those become no badge at all; the title already says what happened.
+ */
+export function auditResult(entry: AuditEntry, t: T): AuditOutcome {
+  const result = recordOutcome(entry, t);
+  return result.text === t("audit.result.changed") || result.text === t("audit.result.recorded")
+    ? { text: "", tone: result.tone }
+    : result;
+}
+function recordOutcome(entry: AuditEntry, t: T): AuditOutcome {
   if (isFileCheckpoint(entry)) return checkpointAuditResult(entry, t);
+  if (isChannelAudit(entry)) return channelAuditResult(entry, t);
+  if (isAgentAudit(entry)) return agentAuditResult(entry, t);
   if (isRoutineAuditKind(entry.kind)) return routineAuditResult(entry, t);
   const detail = entry.detail;
   if (detail.offlineRunner) {
@@ -807,6 +851,8 @@ export function auditResult(
           ? { text: t("activity.deniedUnknown"), tone: "danger" }
           : { text: t("audit.toolJournal.result.unknown"), tone: "warn" };
   }
+  if (entry.kind === "remote.request" || entry.kind === "remote.changed")
+    return remoteAuditResult(entry, t);
   if (isDeliveryEvidence(entry)) return { text: t("audit.result.recorded"), tone: "muted" };
   if (entry.kind === "tool.journal.started")
     return {
@@ -869,7 +915,9 @@ export function auditResult(
   }
   if (entry.kind === "approval.paused")
     return { text: t("execution.pause.approval"), tone: "warn" };
-  if (entry.kind === "approval.requested") return { text: t("activity.waiting"), tone: "warn" };
+  // The request row stays in history after it is answered; its outcome is the resolved row next
+  // to it, so "waiting for you" here read as still pending (what is pending lives in 待办).
+  if (entry.kind === "approval.requested") return { text: t("activity.requested"), tone: "muted" };
   if (entry.kind === "approval.resolved") {
     if (detail.reasonCode === "workspace_folder_added")
       return { text: t("policy.reason.workspace_folder_added"), tone: "muted" };
@@ -973,6 +1021,8 @@ export function auditResult(
   if (entry.kind === "group.task.quiet") return { text: t("audit.result.recorded"), tone: "muted" };
   if (entry.kind.startsWith("group.workflow."))
     return { text: t("audit.result.changed"), tone: "muted" };
+  if (entry.kind === "skill.tool.installed" && detail.skillTool?.result === "failed")
+    return { text: t("audit.result.failed"), tone: "danger" };
   if (entry.kind === "skill.downloaded") {
     const reason = detail.reasonCode;
     return {
@@ -996,7 +1046,13 @@ export function auditResult(
   }
   if (entry.kind === "grant.created" || entry.kind === "grant.revoked")
     return {
-      text: t(entry.kind === "grant.created" ? "audit.result.remembered" : "audit.result.revoked"),
+      text: t(
+        entry.kind === "grant.revoked"
+          ? "audit.result.revoked"
+          : runScopedGrants.has(detail.reasonCode ?? "")
+            ? "audit.result.thisRun"
+            : "audit.result.remembered",
+      ),
       tone: "muted",
     };
   if (entry.kind === "network.changed") return { text: t("network.saved"), tone: "muted" };
@@ -1143,6 +1199,61 @@ export function auditDays<TEntry extends { at: string }>(
     group.entries.push(entry);
   }
   return [...groups.entries()];
+}
+
+/**
+ * Operation grants that last for one run (the computer card's 「本次允许」, YOLO, the always-list or
+ * a routine preauthorization covering it); only the always-list update and a remembered approval
+ * are kept, so only those may read 「已记住」.
+ */
+const runScopedGrants = new Set([
+  "computer_card",
+  "yolo",
+  "computer_always_list",
+  "routine_preauth",
+]);
+
+/** A foreground step's answer is filed as an approval but has no card of its own. */
+function isForegroundStep(entry: AuditEntry): boolean {
+  const detail = entry.detail;
+  return (
+    entry.kind === "approval.resolved" &&
+    detail.category === "computer" &&
+    !detail.approvalId &&
+    !detail.toolCallId
+  );
+}
+
+/** Which program, from which package, for which skill; the stored summary named none of them. */
+function skillToolSummary(entry: AuditEntry, t: T): string {
+  const tool = entry.detail.skillTool;
+  const program = safeAuditText(tool?.program) || t("audit.summary.generic");
+  const vars = {
+    program,
+    skill: safeAuditText(entry.detail.target),
+    package: safeAuditText([tool?.package, tool?.version].filter(Boolean).join(" ")) || program,
+  };
+  switch (tool?.result) {
+    case "requested":
+      return t("skills.audit.tool.requested", vars);
+    case "approved":
+      return t(
+        tool.reasonCode === "windows_install_scripts"
+          ? "skills.audit.tool.approvedScripts"
+          : "skills.audit.tool.approved",
+        vars,
+      );
+    case "declined":
+      return t("skills.audit.tool.declined", vars);
+    case "installed":
+      return t("skills.audit.tool.installed", vars);
+    case "failed":
+      return t("skills.audit.tool.failed", vars);
+    case "removed":
+      return t("skills.audit.tool.removed", vars);
+    default:
+      return summaryInLanguage(safeAuditText(entry.summary), t);
+  }
 }
 
 const skillAuditReasons = [

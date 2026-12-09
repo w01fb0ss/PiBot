@@ -9,6 +9,8 @@ export function AppDialog({
   kind,
   mark,
   busy,
+  headingAction,
+  wide,
   canClose,
   close: onClose,
   children,
@@ -18,6 +20,8 @@ export function AppDialog({
   /** The dialog's coloured mark; its tone also washes the top of the dialog. */
   mark?: { icon: IconName; tone: Exclude<Tone, "neutral" | "red"> };
   busy?: boolean;
+  headingAction?: ReactNode;
+  wide?: boolean;
   canClose?(): boolean;
   close(): void;
   children: ReactNode;
@@ -39,6 +43,7 @@ export function AppDialog({
       className={`${dialogStyles.dialog} ${styles.dialog}`}
       data-closing={closing || undefined}
       data-app-dialog={kind}
+      data-wide={wide || undefined}
       style={mark ? ({ "--dialog-c": `var(--avatar-${mark.tone})` } as CSSProperties) : undefined}
       tabIndex={-1}
       onKeyDown={trapFocus}
@@ -61,7 +66,10 @@ export function AppDialog({
           {mark && <IconTile icon={mark.icon} tone={mark.tone} size="lg" />}
           {title}
         </h1>
-        <CloseButton label={t("appMenu.close")} onClick={requestClose} disabled={busy} />
+        <div className={styles.headerActions}>
+          {headingAction}
+          <CloseButton label={t("appMenu.close")} onClick={requestClose} disabled={busy} />
+        </div>
       </header>
       <div className={styles.content}>{children}</div>
     </dialog>

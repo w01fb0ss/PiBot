@@ -101,7 +101,10 @@ export const ComputerMethods = {
     result: ThumbnailContentSchema,
   },
   // "Click to see larger": bounded by the attachment image limit, fetched one at a time.
-  "computer.screenshot.view": { params: ComputerStepIdParamsSchema, result: ImageContentSchema },
+  "computer.screenshot.view": {
+    params: ComputerStepIdParamsSchema.extend({ format: z.literal("png").optional() }),
+    result: ImageContentSchema,
+  },
   // Apps installed on this computer for the blocklist, always-list and routine pickers.
   // brain forwards `host.computer.installedApps` without icon paths (the renderer cannot read files).
   "computer.installedApps": { params: noParams, result: ComputerInstalledAppsSchema },

@@ -235,10 +235,27 @@ export const stopReason = z.enum([
   "refusal",
   "cancelled",
 ]);
+// End-turn counters are independent of the context snapshot in usage_update.
+// An unavailable draft field must not hide counters the agent did report.
+const promptTokenCount = z.number().int().nonnegative().optional().catch(undefined);
+const promptUsage = z
+  .object({
+    inputTokens: promptTokenCount,
+    outputTokens: promptTokenCount,
+    cachedReadTokens: promptTokenCount,
+    cachedWriteTokens: promptTokenCount,
+    thoughtTokens: promptTokenCount,
+    totalTokens: promptTokenCount,
+  })
+  .optional()
+  .catch(undefined);
+export type PromptUsage = z.infer<typeof promptUsage>;
+
 export const promptResult = z.looseObject({
   stopReason: z
     .string()
     .max(40)
     .transform((value) => stopReason.catch("end_turn").parse(value)),
+  usage: promptUsage,
 });
 export type PromptResult = z.infer<typeof promptResult>;

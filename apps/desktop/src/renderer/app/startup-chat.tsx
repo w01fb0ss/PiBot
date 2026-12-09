@@ -31,8 +31,12 @@ export function CachedChat({
   const group = !!conversation?.groupId;
   const messages = conversation?.messages ?? [];
   const today = new Date().toDateString();
+  // Same colour as the live chat: the Bot's, or for a group its coordinator's.
+  const bubble = group
+    ? userBubbleStyle(conversation?.color, "group")
+    : userBubbleStyle(conversation?.avatar?.color);
   return (
-    <main className={styles.main}>
+    <main className={styles.main} style={bubble}>
       <header className={styles.header} data-chat-header>
         <div className={styles.headerLead}>
           <span
@@ -64,10 +68,7 @@ export function CachedChat({
       <div className={styles.body}>
         <div className={styles.chatColumn}>
           <div ref={scroll} className={styles.scroll}>
-            <div
-              className={styles.messages}
-              style={userBubbleStyle(conversation?.avatar?.color, group ? "group" : "dm")}
-            >
+            <div className={styles.messages} style={bubble}>
               {conversation?.complete && messages.length > 0 && (
                 <p className={styles.notice}>{t("chat.noMoreHistory")}</p>
               )}

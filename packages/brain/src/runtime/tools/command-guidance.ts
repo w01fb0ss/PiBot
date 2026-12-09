@@ -1,5 +1,10 @@
 import { basename } from "node:path";
-import { rememberableSystemService, type SandboxBlock } from "@pibot/execution";
+import {
+  isSharedTempItem,
+  PROCESS_LIST_RULE,
+  rememberableSystemService,
+  type SandboxBlock,
+} from "@pibot/execution";
 import type { CommandInvocation, Platform } from "@pibot/policy";
 import { sandboxSignatureGuidance } from "./sandbox-signatures.ts";
 
@@ -45,6 +50,26 @@ const BLOCK_ADVICE: Partial<Record<SandboxBlock["kinds"][number], string>> = {
 /** The only two ways to a CLI's real login; nothing else may be offered for it. */
 const CREDENTIAL_TAIL =
   "要用用户真实的登录和配置，只有两种做法：(a) 用 run_command 的 outsideSandbox: true 重跑同一条命令（同一工作目录），会请用户确认在沙箱外运行这一次，那次使用用户自己的主目录和配置，没有文件和网络隔离；(b) 请用户在设置的「固定在沙箱外运行的命令」里加上这个程序（例如 aws *），以后每次仍会请用户确认。 / To use the user's real login and config there are only two ways: (a) rerun the same command in the same folder with run_command outsideSandbox: true; the user is asked to confirm running it once outside the sandbox, with the user's own home folder and config and without file or network isolation; (b) ask the user to add the program to Settings → \"Commands that run outside the sandbox\" (for example aws *); each run is still confirmed.";
+
+/**
+ * The system temp folder is shared by every run, so writePaths never opens it for a tool's own temp
+ * file; without this the model listed the file and the card offered the whole folder.
+ */
+const SYSTEM_TEMP_ADVICE =
+  "系统临时文件夹（/tmp、/private/tmp、/var/folders/…/T）本身和里面别的 pibot-* 文件夹在沙箱里都不能写，也不要把其中的文件写进 writePaths；只有 $TMPDIR 里面可以写（它以 / 结尾，后面直接接文件名或再加一个 / 都在里面）。有的程序不管 TMPDIR 直接往 /tmp 写临时文件（macOS 的 diff 读管道或 <(…) 时）：先把内容写到 $TMPDIR 下的文件，再比较两个普通文件。 / The system temp folder itself (/tmp, /private/tmp, /var/folders/…/T) and the other pibot-* folders in it cannot be written in the sandbox; do not list files there in writePaths. Only the inside of $TMPDIR is writable (it ends in /, so a file name right after it, or after one more /, is inside). Some programs write their temp files to /tmp whatever TMPDIR says (macOS diff reading a pipe or <(…)): write the content to a file under $TMPDIR first, then compare two plain files.";
+
+/**
+ * A process check the sandbox cannot answer must not become a silent "nothing is running", nor a
+ * precondition that can never pass: a Bot deleted nothing from a cleanup the user had chosen
+ * because of it (Mac, 2026-12-06). The way on is one ask_user card, never a plan pause.
+ */
+const PROCESS_LIST_CHOICE =
+  "仍查不到时只说明一次，用 ask_user 让用户选：照常继续、在沙箱外检查一次、停止；不要因此暂停计划。 / If it still cannot be checked, say so once and call ask_user with: go ahead anyway, check once outside the sandbox, stop; do not pause the plan over it.";
+function processListAdvice(platform: Platform) {
+  return platform === "linux"
+    ? `进程检查提示：Linux 命令沙箱有自己的进程空间，ps、pgrep、pkill、pidof、killall、top、lsof、fuser 在里面只能看到沙箱自己的进程，空结果或「没有匹配」不能说明电脑上没有进程在用；需要可靠结果时请用户确认在沙箱外运行一次。 / Process check note: the Linux command sandbox has its own process space, so ps, pgrep, pkill, pidof, killall, top, lsof and fuser see only the sandbox's own processes there; an empty result or "no match" does not mean nothing on the computer uses it. For a reliable answer, have the user confirm one run outside the sandbox.\n${PROCESS_LIST_CHOICE}`
+    : `进程检查提示：macOS 命令沙箱不能运行 ps、top、killall，也不给 pgrep/pkill 进程列表，所以这里的空结果、0 或「没有匹配」不能说明没有进程。lsof 和 fuser 在沙箱里能看到当前用户的进程打开了哪些文件：查目录里的文件是否被占用用 lsof +D <目录>，查单个文件用 fuser <文件>。 / Process check note: the macOS command sandbox cannot run ps, top or killall and gives pgrep/pkill no process list, so an empty result, 0 or "no match" here does not mean nothing is running. lsof and fuser do see which files the user's processes hold open inside the sandbox: use lsof +D <folder> for files in a folder and fuser <file> for one file.\n${PROCESS_LIST_CHOICE}`;
+}
 
 /** MacOS can open one named system service for this folder and program on a card. */
 const SYSTEM_SERVICE_RETRY =
@@ -93,6 +118,9 @@ export function sandboxBlockGuidance(
               ? [WEBSITE_RETRY]
               : (BLOCK_ADVICE[kind] ?? []),
   );
+  if (block.items.some(isSharedTempItem)) advice.push(SYSTEM_TEMP_ADVICE);
+  if (block.items.some((item) => item.rule === PROCESS_LIST_RULE))
+    advice.push(processListAdvice(platform));
   if (
     block.items.some(
       (item) =>
@@ -167,6 +195,25 @@ export function commandReadGuidance(
   return language === "zh"
     ? "读文件提示：读文件用 read_file（可带 offset/limit），搜文本用 search_text / find_files，比经 run_command 读更快，因为不用起命令沙箱。"
     : "File-read note: use read_file (with offset/limit) to read files and search_text / find_files to search text; they are faster than reading through run_command because no command sandbox has to start.";
+}
+
+/**
+ * lsof/fuser do work in the macOS sandbox (process-inspection.ts); without saying so a Bot treated
+ * a clean "no match" as unconfirmed and stopped a cleanup the user had chosen. Sandboxed runs only.
+ */
+export function commandProcessGuidance(
+  language: "zh" | "en",
+  platform: Platform,
+  programs: readonly string[],
+): string | undefined {
+  if (
+    platform !== "darwin" ||
+    !programs.some((program) => /^(?:lsof|fuser)$/.test(basename(program.replaceAll("\\", "/"))))
+  )
+    return undefined;
+  return language === "zh"
+    ? "进程检查提示：lsof/fuser 在 macOS 命令沙箱里能看到当前用户的其他进程，对用户项目路径的「没有匹配」是可信的；看不到的只有 root 或其他用户的进程（沙箱外不加 sudo 也一样）和受保护位置（Pi Bot 数据、浏览器资料、凭据目录）里的文件。查目录里的文件要用 lsof +D <目录>，只写目录名只查目录本身。"
+    : "Process check note: inside the macOS command sandbox lsof/fuser see the user's other processes, so \"no match\" is reliable for the user's project paths; only root's or other users' processes (hidden outside the sandbox too without sudo) and files in protected locations (Pi Bot data, browser profiles, credential stores) are not shown. Use lsof +D <folder> for the files inside a folder; a bare folder argument checks only the folder itself.";
 }
 
 /** A successful system-browser launch should teach the Bot's default browser path once. */

@@ -26,6 +26,7 @@ import {
   type AdapterStore,
   isAdapterAgent,
 } from "../adapters/adapter-install.ts";
+import { CODEX_MANAGED_APPROVALS } from "../adapters/codex-adapter-patch.ts";
 import { CODEX_PROFILE_MODE, codexLauncher } from "../adapters/codex-launch.ts";
 import { findAgentProgram } from "../detect/detect.ts";
 import { AcpClosedError, AcpConnection, AcpRemoteError } from "./acp-connection.ts";
@@ -150,6 +151,7 @@ async function prepareLaunch(
     return { ok: false, status: "unavailable" };
   const env: Record<string, string> = { [descriptor.launch.adapter.programEnv]: program };
   const readRoots: string[] = [];
+  if (agentId === "codex") env[CODEX_MANAGED_APPROVALS] = platform === "win32" ? "native" : "outer";
   if (agentId === "codex" && platform !== "win32") {
     const launcher = await codexLauncher(deps.launch.dataDir, program);
     env[descriptor.launch.adapter.programEnv] = launcher.path;

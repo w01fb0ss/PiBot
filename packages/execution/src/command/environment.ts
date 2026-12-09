@@ -4,7 +4,7 @@ import { posix, win32 } from "node:path";
 import { ExecError } from "../core/types.ts";
 import { installedWindowsRoot } from "../core/windows-environment.ts";
 import { bundledGit, bundledGitReady } from "../git/bundled-git.ts";
-import { commandPaths } from "./command-paths.ts";
+import { commandPaths, userCommandDirectories } from "./command-paths.ts";
 
 /**
  * Windows has no command sandbox: permitted commands run directly, so the
@@ -59,6 +59,7 @@ export function commandEnvironment(
   temp: string,
   additions: string[] = [],
   resourcesDir?: string,
+  systemHome?: string,
 ): NodeJS.ProcessEnv {
   const { delimiter, isAbsolute, join } = platform === "win32" ? win32 : posix;
   if (
@@ -77,11 +78,19 @@ export function commandEnvironment(
   const user = windows
     ? windowsUserPath(original, [...paths, ...additions])
     : commandPaths(platform, original.PATH ?? "");
-  // Explicit choices and the launcher environment select the user's Node/toolchain on Unix.
+  // GUI launchers often omit user-installed executables. Discover just the conventional
+  // locations without running shell startup files or importing other environment variables.
+  const fallback = systemHome ? userCommandDirectories(platform, systemHome) : [];
+  // Explicit choices and the launcher's environment select the user's Node/toolchain on Unix.
   // Windows retains System32 precedence. No variables other than PATH are imported here.
   const search = windows
     ? [...paths, ...additions, ...user, ...bundledGitPath(platform, original, resourcesDir)]
-    : [...additions, ...user, ...paths];
+    : [
+        ...additions,
+        ...user.filter((entry) => !fallback.includes(posix.normalize(entry))),
+        ...paths,
+        ...fallback,
+      ];
   return {
     PATH: [...new Set(search)].join(delimiter),
     HOME: home,
@@ -161,7 +170,15 @@ export function userTerminalEnvironment(
   additions: string[] = [],
   resourcesDir?: string,
 ): NodeJS.ProcessEnv {
-  const env = commandEnvironment(platform, original, userHome, temp, additions, resourcesDir);
+  const env = commandEnvironment(
+    platform,
+    original,
+    userHome,
+    temp,
+    additions,
+    resourcesDir,
+    userHome,
+  );
   // Pinned only so a sandboxed command cannot plant a global file for a later one.
   delete env.GIT_CONFIG_GLOBAL;
   for (const [name, valid] of Object.entries(USER_POINTERS)) {

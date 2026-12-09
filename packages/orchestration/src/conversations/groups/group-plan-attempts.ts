@@ -92,18 +92,22 @@ export class GroupPlanAttemptsController {
         : undefined);
     const groupId = run?.groupId ?? root?.groupId;
     const coordinator = groupId ? this.service.groups.get(groupId)?.coordinatorBotId : undefined;
-    if (state?.status === "ended" || state?.status === "waiting") throw new GroupToolError(HELD);
+    if (state?.status === "ended" || state?.status === "waiting")
+      throw new GroupToolError(tool === "assign_task" ? "assignment_plan_held" : HELD);
     if (DELIVERABLE_WRITES.has(tool) && this.planOwnsWrites(context))
       throw new GroupToolError(PLAN_OWNS_WRITES);
     if (state?.status === "solo") {
       // The solo note is written for the coordinator; a member only needs to stop.
-      if (context.botId !== coordinator) throw new GroupToolError(HELD);
+      if (context.botId !== coordinator)
+        throw new GroupToolError(tool === "assign_task" ? "assignment_plan_held" : HELD);
       if (["group_plan", "assign_task", "task_spawn", "ask_bot"].includes(tool))
-        throw new GroupToolError(SOLO_HELD);
+        throw new GroupToolError(tool === "assign_task" ? "assignment_plan_solo" : SOLO_HELD);
     }
     if (state?.planningOnly && !PLANNING_TOOLS.has(tool) && !this.planStep(context))
       throw new GroupToolError(
-        "延长只允许重新规划。请提交计划交给程序执行；自行执行须用户选择让统筹自己做 / Planning only: submit a plan for the engine to execute. Solo execution requires the user's explicit solo choice.",
+        tool === "assign_task"
+          ? "assignment_planning_only"
+          : "延长只允许重新规划。请提交计划交给程序执行；自行执行须用户选择让统筹自己做 / Planning only: submit a plan for the engine to execute. Solo execution requires the user's explicit solo choice.",
       );
   }
   /** Only the coordinator's main-topic run of a cycle whose plan is still pending or running. */

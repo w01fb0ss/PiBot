@@ -1,4 +1,5 @@
 // Keep optional vendor text available to a future explicitly confirmed mapping step.
+import type { MemorySourceLabel } from "@pibot/protocol-base";
 import { z } from "zod";
 import { ImportFailure, type ProjectRef } from "../adapter.ts";
 import { claudeProjectKey } from "./claude.ts";
@@ -11,6 +12,10 @@ export type Supplement = {
   sourcePath?: string;
   /** Optional explicit classification for local memory stores ("preference" -> 关于你, "method" -> Bot). */
   memoryKind?: "preference" | "method";
+  /** A label the source put on the memory (Claude Code frontmatter `type:`); it decides the layer. */
+  memoryLabel?: MemorySourceLabel;
+  /** When the source last changed it (ms since epoch); newer memories win when space runs out. */
+  changedAt?: number;
   /** Project knowledge and project-scoped memories name the project they belong to. */
   project?: ProjectRef;
 };

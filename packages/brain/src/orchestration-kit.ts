@@ -31,6 +31,11 @@ export { abortable } from "./core/abort.ts";
 export { auditText, collaborationAuditFields } from "./core/audit-fields.ts";
 export type { KernelRegisterRpc } from "./core/business-rpc.ts";
 export { GroupToolError } from "./core/collaboration-tool-error.ts";
+export {
+  assertDraftYoloSupported,
+  type DraftYoloCommit,
+  enableDraftConversationYolo,
+} from "./core/draft-yolo.ts";
 export { activeGroup, visibleGroupMessage } from "./core/group-access.ts";
 export type { CollaborationPort, ToolRunContext } from "./core/local-types.ts";
 export type {
@@ -92,6 +97,7 @@ export {
 export { resultPrompt } from "./runtime/continuation/continuation-prompts.ts";
 export { attachmentModelForBot, validateImageInputs } from "./runtime/media/image-preflight.ts";
 export type { OfficePort } from "./runtime/media/office-port.ts";
+export { memoryProjectPath } from "./runtime/memory/project.ts";
 export {
   type RunModelScope,
   runModelOverride,
@@ -99,6 +105,7 @@ export {
   withModelOverride,
 } from "./runtime/models/run-model.ts";
 export { canAskUser } from "./runtime/questions/user-question-tools.ts";
+export { groupApprovalResume } from "./runtime/queue/approval-resume.ts";
 export { BudgetExceededError, BudgetService } from "./runtime/queue/budget-service.ts";
 export { resumeRun } from "./runtime/queue/resume-service.ts";
 export { retryRun } from "./runtime/queue/retry-service.ts";
@@ -107,7 +114,7 @@ export type { QueueInput, RunQueue } from "./runtime/queue/run-queue.ts";
 export { groupPlanStartFailure } from "./runtime/tools/group-plan-failure.ts";
 export { groupAuthorization } from "./runtime/tools/local-prepare.ts";
 export { flattenInputIssues, inputIssueFacts } from "./runtime/tools/tool-input-issues.ts";
-export { parseTool, type ToolInput } from "./runtime/tools/tools.ts";
+export { parseTool, type ToolInput, toolInputFailure } from "./runtime/tools/tools.ts";
 export { checkDelivery } from "./runtime/workflows/delivery-check.ts";
 export type { DeliverySources } from "./runtime/workflows/delivery-citations.ts";
 export {

@@ -1,4 +1,4 @@
-import { botAvatarLook } from "@pibot/renderer-kit/bot-avatar";
+import { botAvatarLook, groupColor } from "@pibot/renderer-kit/bot-avatar";
 import { Avatar, Button, Icon, IconTile } from "@pibot/ui";
 import type { CSSProperties } from "react";
 import type { StartupTranslate } from "../../shared/startup-labels.ts";
@@ -159,10 +159,10 @@ function CachedRow({
   return (
     <div
       className={pinned ? `${styles.row} ${styles.pinnedRow}` : styles.row}
-      // Same colour rule as the live row: the Bot's colour, groups teal.
+      // Same colour rule as the live row: the Bot's colour, groups their coordinator's.
       style={
         {
-          "--row-c": `var(--avatar-${entry.key.startsWith("group:") ? "teal" : botAvatarLook({ avatarColor: entry.avatar?.color }).color})`,
+          "--row-c": `var(--avatar-${entry.key.startsWith("group:") ? groupColor({ avatarColor: entry.color }) : botAvatarLook({ avatarColor: entry.avatar?.color }).color})`,
         } as CSSProperties
       }
     >

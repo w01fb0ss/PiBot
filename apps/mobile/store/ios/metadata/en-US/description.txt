@@ -1,0 +1,23 @@
+Pi Bot puts the Bots working on your computer in your pocket. Chat with them, follow their tasks and approve risky steps from anywhere, while the work itself stays on your own computer.
+
+Pi Bot for iPhone and iPad is the companion to the free Pi Bot desktop app for macOS, Windows and Linux. You need the desktop app to use it: pair once by scanning the code shown on your computer.
+
+WHAT YOU CAN DO
+• Chat with your Bots and groups: the same conversations as on your computer. Messages you write while the computer is offline wait on the phone and are sent in order once it is back.
+• Approve or deny from your phone: each approval card says what the Bot wants to do and why it needs your OK. Dangerous actions ask for Face ID or your passcode first, and unanswered approvals are denied when time runs out.
+• Follow tasks: running tasks, group plans and routine runs. Stop them or let them continue.
+• Keep your to-dos: your personal to-dos on a month calendar, the same list as on your computer, and editable offline.
+• Watch a Bot's browser: see the page a Bot is working on and take over when it needs you.
+• Share the photos you choose: send pictures to a Bot, and, only if you turn it on, let Bots on your computer view the photos you allow.
+• Get replies while the computer is offline: if you allow it for a Bot on the computer, the phone answers private chats itself with that Bot's model.
+
+PRIVATE BY DESIGN
+• No Pi Bot account, no ads, no analytics, no tracking.
+• Phone and computer are end-to-end encrypted. On the same Wi-Fi they connect directly; elsewhere they connect through a relay that only sees ciphertext.
+• Chats, files, memories and keys live on your computer. The phone keeps a cache, and its keys stay in the iOS keychain on this device only. Unpairing deletes them.
+• Model requests go only to the providers you set up on your computer, with your own keys.
+
+OPEN SOURCE
+Pi Bot is open source under the Apache-2.0 license: github.com/w01fb0ss/PiBot
+
+Get the desktop app and the user guide at pibot.space.

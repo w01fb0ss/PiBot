@@ -11,9 +11,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import { SandboxDenials } from "../command/output-notices.ts";
 import { parseHostViolations } from "../command/process.ts";
 import { checkedRoot, within } from "../core/paths.ts";
-import type { ExecRedactor } from "../core/types.ts";
+import type { ExecRedactor, SandboxBlock } from "../core/types.ts";
 import { ExecError } from "../core/types.ts";
 import {
   CONNECTOR_NETWORK_WAIT_MS,
@@ -47,6 +48,10 @@ const EXIT_SETTLE_MS = 1000;
 const KERNEL_REPORT_MS = 600;
 /** Longest a start waits for the kernel-report stream before sending the payload anyway. */
 const MONITOR_READY_MS = 800;
+/** Kernel reports held between a command check and the turn's diagnosis. */
+const MAX_CARRIED_REPORTS = 256;
+/** The tail of an agent command's output scanned for denial lines. */
+const MAX_HINT_CHARS = 64 * 1024;
 
 /** Structural match of the protocol's ConnectorStream; exec has no workspace dependencies. */
 export interface ConnectorServerStream {
@@ -62,6 +67,24 @@ export interface ConnectorServerStream {
    * whether it succeeded or not. Safe after close().
    */
   diagnose(retainKernelMonitor?: boolean): Promise<ConnectorServerDiagnosis>;
+  /**
+   * External agents: whether this boundary refused what one of the agent's own commands needed,
+   * from the kernel's reports since the last look (macOS) and, when the command failed, the
+   * denial lines in its output. The kernel watch is re-armed and the reports stay for the next
+   * diagnose(), so the turn's notices still see them. Absent for a server without a sandbox
+   * (Windows runs agents unisolated): there is nothing to have refused it.
+   */
+  commandBlock?(input: AgentCommandOutcome): Promise<SandboxBlock | undefined>;
+}
+
+export interface AgentCommandOutcome {
+  command: string;
+  /** Absolute folder the command ran in. */
+  cwd: string;
+  /** What the agent reported the command printed (untrusted hints only). */
+  output: string;
+  /** The agent reported it failed (status or exit code); otherwise only strong reports count. */
+  failed: boolean;
 }
 
 export interface SandboxedStdioOptions {
@@ -172,9 +195,11 @@ export async function openSandboxedStdio(
   // `exec` replaces the wrapping shell so signals hit the server directly and
   // the group stays small; the server keeps the inherited request/response fds.
   // SRT replaces the payload's TMPDIR with its shared /tmp/claude; set ours again in the shell.
+  // TMPDIR ends in "/" as macOS's own does: agents write `${TMPDIR}name`, which without it put
+  // the file beside this folder, in the shared parent every sandbox hides (Mac retest 2026-12-06).
   const line = [
     `export ${[
-      ...variables.map((name) => `${name}=${quote(temp)}`),
+      ...variables.map((name) => `${name}=${quote(name === "TMPDIR" ? `${temp}/` : temp)}`),
       ...Object.entries(options.agentTemp?.subfolders ?? {}).map(
         ([name, folder]) => `${name}=${quote(join(temp, folder))}`,
       ),
@@ -275,6 +300,8 @@ export async function openSandboxedStdio(
   let hostFailed = false;
   /** The host's proxy refusals, sent once on fd 3 as it exits. */
   let proxyViolations: string[] = [];
+  /** Kernel reports a command check already took; the next diagnose() still reports them. */
+  let carried: string[] = [];
   let watch: Promise<string[]> | undefined;
   const endWatch = (retain = false) => {
     watch ??= (async () => {
@@ -296,9 +323,11 @@ export async function openSandboxedStdio(
   const diagnose = async (retainKernelMonitor = false): Promise<ConnectorServerDiagnosis> => {
     await settleWithin(exited, EXIT_SETTLE_MS);
     const kernel = await endWatch(retainKernelMonitor);
+    const earlier = carried;
+    carried = [];
     const block = classifySandboxBlock({
       candidates: [],
-      violations: [...kernel, ...proxyViolations],
+      violations: [...earlier, ...kernel, ...proxyViolations],
       homes: [...new Set([options.systemHome, home])],
       cwd: serverCwd,
       config,
@@ -317,6 +346,27 @@ export async function openSandboxedStdio(
       stderrTail: stderrTail.slice(-DIAGNOSIS_STDERR_CHARS),
       denials: block?.items ?? [],
     };
+  };
+  const commandBlock = async (input: AgentCommandOutcome): Promise<SandboxBlock | undefined> => {
+    const kernel = await endWatch(true);
+    carried = [...carried, ...kernel].slice(-MAX_CARRIED_REPORTS);
+    // Output lines are hints from the agent; only a failed command's hints are read, and only a
+    // path outside this boundary's own grants (or a fixed signal) becomes a block.
+    const hints = input.failed ? new SandboxDenials() : undefined;
+    hints?.push(input.output.slice(-MAX_HINT_CHARS));
+    const found = hints?.finish();
+    return classifySandboxBlock({
+      candidates: found?.paths ?? [],
+      signals: found?.signals ?? [],
+      violations: kernel,
+      homes: [...new Set([options.systemHome, home])],
+      succeeded: !input.failed,
+      quietLoginKeychainMetadata: options.home.kind === "real",
+      command: input.command,
+      cwd: input.cwd,
+      config,
+      platform: options.platform,
+    });
   };
 
   const markClosed = () => {
@@ -658,5 +708,6 @@ export async function openSandboxedStdio(
     close,
     stderrTail: () => stderrTail,
     diagnose,
+    commandBlock,
   };
 }

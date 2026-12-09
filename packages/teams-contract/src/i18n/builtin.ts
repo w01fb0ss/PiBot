@@ -49,7 +49,10 @@ export const builtinZh = {
   "builtin.role.noPermissions": "不收紧，跟随全局默认",
   "builtin.role.permissionsNote":
     "运行命令可在隔离内直接执行；全局禁止时不会设置自动运行。安装、非包仓库联网和后台启动仍需确认，其他权限只收紧。已有 Bot 显式询问或禁止的命令设置保留。",
+  "builtin.role.permissionsNote.win32":
+    "Windows 上没有命令隔离，运行命令每次都会先问你（开了自动批准的对话除外）；全局禁止时不会自动运行，其他权限只收紧。已有 Bot 显式询问或禁止的命令设置保留。",
   "builtin.permission.sandboxedCommand": "隔离内自动运行",
+  "builtin.permission.windowsCommand": "每条命令先问你",
   "builtin.role.defaultLabel": "当前默认模型",
   "builtin.role.model": "模型：{model}（默认模型）",
   "builtin.role.noModel": "还没有默认模型，建好后在资料面板里选。",
@@ -130,6 +133,13 @@ export const builtinZh = {
     "导出成 .pibot 文件：成员 Bot、人设、工作规范和技能（含脚本）。不含聊天记录、记忆、密钥、保存的账号密码和文件夹路径。",
   "builtin.audit.thinkingLow": "已将内置非工程角色的默认思考强度调整为低",
   "builtin.audit.created.role": "按角色新建了 Bot（{skills} 个技能，其中 {scripts} 个脚本）",
+  "builtin.audit.created.role.noSkills": "按角色新建了 Bot",
+  "builtin.audit.created.role.bot":
+    "按角色新建了 Bot「{bot}」（{skills} 个技能，其中 {scripts} 个脚本）",
+  "builtin.audit.created.role.botNoSkills": "按角色新建了 Bot「{bot}」",
+  "builtin.audit.created.role.named":
+    "按角色「{role}」新建了 Bot「{bot}」（{skills} 个技能，其中 {scripts} 个脚本）",
+  "builtin.audit.created.role.namedNoSkills": "按角色「{role}」新建了 Bot「{bot}」",
   "builtin.audit.created.template":
     "按群聊模板新建了 {bots} 个 Bot、{groups} 个群（{skills} 个技能）",
   "builtin.audit.created.profession":
@@ -272,7 +282,10 @@ export const builtinEn: Record<keyof typeof builtinZh, string> = {
   "builtin.role.noPermissions": "Nothing tightened; follows the global defaults",
   "builtin.role.permissionsNote":
     "Commands may run directly in isolation; automatic execution is not set when the global default is Never. Installation, non-package network access and background starts need approval. Other permissions only tighten. Existing Bots keep explicit Ask or Never command settings.",
+  "builtin.role.permissionsNote.win32":
+    "Windows has no command isolation, so commands always ask you first (except in conversations with auto-approve on). Automatic execution is not set when the global default is Never, and other permissions only tighten. Existing Bots keep explicit Ask or Never command settings.",
   "builtin.permission.sandboxedCommand": "Run automatically in isolation",
+  "builtin.permission.windowsCommand": "Asks before each command",
   "builtin.role.defaultLabel": "Current default model",
   "builtin.role.model": "Model: {model} (default model)",
   "builtin.role.noModel": "No default model yet; pick one in the profile after creating.",
@@ -358,6 +371,13 @@ export const builtinEn: Record<keyof typeof builtinZh, string> = {
   "builtin.audit.thinkingLow":
     "Lowered the default thinking level for a built-in non-engineering role",
   "builtin.audit.created.role": "Created a Bot from a role ({skills} skills, {scripts} scripts)",
+  "builtin.audit.created.role.noSkills": "Created a Bot from a role",
+  "builtin.audit.created.role.bot":
+    "Created Bot “{bot}” from a role ({skills} skills, {scripts} scripts)",
+  "builtin.audit.created.role.botNoSkills": "Created Bot “{bot}” from a role",
+  "builtin.audit.created.role.named":
+    "Created Bot “{bot}” from role “{role}” ({skills} skills, {scripts} scripts)",
+  "builtin.audit.created.role.namedNoSkills": "Created Bot “{bot}” from role “{role}”",
   "builtin.audit.created.template":
     "Created Bots: {bots}, groups: {groups} from a template ({skills} skills)",
   "builtin.audit.created.profession":

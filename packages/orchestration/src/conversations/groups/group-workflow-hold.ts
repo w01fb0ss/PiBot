@@ -1,8 +1,15 @@
 // A plan that cannot go on by itself waits for the user's choice on its card instead of ending.
-import { type KernelMethodParams, RpcError } from "@pibot/protocol-base";
-import { type GroupWorkflowRunRecord, MessagesRepo, transaction } from "@pibot/storage";
+import { type KernelMethodParams, RpcError, type WorkflowStep } from "@pibot/protocol-base";
+import {
+  type GroupWorkflowRunRecord,
+  type GroupWorkflowStepRecord,
+  MessagesRepo,
+  transaction,
+} from "@pibot/storage";
 import type { GroupService } from "./group-service.ts";
-import { progressOf } from "./group-workflow-progress.ts";
+import { pendingStepDecision } from "./group-step-question.ts";
+import { stepExecution } from "./group-workflow-execution.ts";
+import { progressOf, type WorkflowProgress } from "./group-workflow-progress.ts";
 import { unresolvedVerdicts } from "./group-workflow-verdicts.ts";
 
 type Choice = KernelMethodParams["groups.plan.choose"]["choice"];
@@ -11,6 +18,63 @@ const choices: Record<"replan_limit" | "fix_skipped", readonly Choice[]> = {
   replan_limit: ["continue", "new_plan", "stop"],
   fix_skipped: ["accept", "stop"],
 };
+
+/**
+ * Owner 2026-12-04 (A109 §5): a plan-level hold stops only the steps it is about and everything
+ * downstream of them (through dependsOn or an input), so an independent branch keeps running
+ * until it needs this decision. Empty when there is no hold.
+ */
+export function heldSteps(
+  steps: readonly Pick<WorkflowStep, "id" | "dependsOn" | "inputs">[] | undefined,
+  hold: WorkflowProgress["hold"],
+): ReadonlySet<string> {
+  const held = new Set<string>(hold?.stepIds ?? []);
+  if (!held.size || !steps?.length) return held;
+  const successors = new Map<string, string[]>();
+  for (const step of steps)
+    for (const upstream of new Set([
+      ...step.dependsOn,
+      ...(step.inputs ?? []).map((input) => input.stepId),
+    ])) {
+      const next = successors.get(upstream) ?? [];
+      next.push(step.id);
+      successors.set(upstream, next);
+    }
+  const pending = [...held];
+  while (pending.length) {
+    for (const next of successors.get(pending.pop() as string) ?? []) {
+      if (held.has(next)) continue;
+      held.add(next);
+      pending.push(next);
+    }
+  }
+  return held;
+}
+
+/**
+ * Owner 2026-12-04 (A109 §5): a scope or safety decision a running step waits on stops new
+ * dispatch for the whole plan, so other branches do not do work the answer may throw away.
+ * Permission and irreversible decisions only hold their own step. Running steps keep running.
+ */
+export function planWideDecision(
+  service: GroupService,
+  record: GroupWorkflowRunRecord,
+  states: readonly GroupWorkflowStepRecord[],
+) {
+  return states.some((state) => {
+    if (state.status !== "running") return false;
+    const run = stepExecution(service, record, state)?.run;
+    if (!run) return false;
+    const asked = pendingStepDecision(service, run)?.category;
+    if (asked === "scope" || asked === "security") return true;
+    return (
+      (run.status === "running" || run.status === "waiting") &&
+      service.deps.local.approvals.repo
+        .pendingDecisionsForRun(run.id)
+        .some((decision) => decision.category === "security")
+    );
+  });
+}
 
 /**
  * No replans are left but nothing hit a hard limit (budget, rounds, time): ending the plan here

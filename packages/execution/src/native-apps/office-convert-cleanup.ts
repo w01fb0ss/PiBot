@@ -3,6 +3,7 @@ import { lstat, mkdtemp, open, readdir, realpath, rename, rm, writeFile } from "
 import { join } from "node:path";
 import { z } from "zod";
 import { groupAlive } from "../command/background/processes.ts";
+import { snapshotReporter } from "../command/command-diagnostics.ts";
 import { commandEnvironment } from "../command/environment.ts";
 import { snapshot } from "../command/process-tree.ts";
 import type { ExecOptions } from "../core/types.ts";
@@ -94,6 +95,8 @@ export function createOfficeConvertCleanup(options: ExecOptions, signal: AbortSi
                 options.tempDir,
               ),
               options.platform,
+              undefined,
+              snapshotReporter(options, "office-convert"),
             )
           ).map(({ pid, started }) => [pid, started]),
         )

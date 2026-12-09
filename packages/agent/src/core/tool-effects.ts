@@ -75,7 +75,7 @@ const TOOL_EFFECTS: Readonly<Record<string, ToolEffectClass>> = {
   // Only adds a card; the move is the user's own RPC.
   workplace_use_runner: "local_effect",
   memory_search: "read",
-  memory_read: "read",
+  memory_get: "read",
   ...APP_READ_EFFECTS,
 
   project_notes: "local_effect",

@@ -1,8 +1,9 @@
+import { t } from "@pibot/i18n";
 import type { Attachment } from "@pibot/protocol";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Image, Pressable, Text, View } from "react-native";
-import { useMobileSelector, useRuntime, useText } from "../../runtime/context.tsx";
+import { useLanguage, useMobileSelector, useRuntime, useText } from "../../runtime/context.tsx";
 import { useColors } from "../../theme/use-theme.ts";
 import { Icon } from "../../ui/icons.tsx";
 import { fileHref, sourceKey } from "./source.ts";
@@ -97,6 +98,7 @@ export function ImageThumb({ messageId, item }: { messageId: string; item: Attac
   );
 }
 function FileChip({ messageId, item }: { messageId: string; item: Attachment }) {
+  const language = useLanguage();
   const colors = useColors(),
     router = useRouter();
   return (
@@ -122,6 +124,11 @@ function FileChip({ messageId, item }: { messageId: string; item: Attachment }) 
           {item.name}
         </Text>
         <Text style={{ fontSize: 11.5, color: colors.text2 }}>{sizeText(item.size)}</Text>
+        {item.extractionWarning && (
+          <Text style={{ fontSize: 11.5, color: colors.text2 }}>
+            {t(`attachments.pdfPreview.${item.extractionWarning}`, { name: item.name }, language)}
+          </Text>
+        )}
       </View>
     </Pressable>
   );

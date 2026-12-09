@@ -1,13 +1,26 @@
 // Show the conversation's YOLO switch and its confirmation.
 import { type ChatPeer, isolationReasonText } from "@pibot/client-core";
+import type { ConversationYolo, FolderSelection } from "@pibot/protocol";
 import { useAction, useSettings, useT } from "@pibot/renderer-kit";
 import { Button, Icon, IconButton, IconTile } from "@pibot/ui";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { menuKeys, useMenuPopover } from "../../workspace/profile/use-menu-popover.ts";
 import { useGroupTopicArchive, useTopicArchive } from "../topics/use-topic-archive.ts";
 import { useConversationYolo } from "./use-conversation-yolo.ts";
 import { YoloConfirmation } from "./YoloConfirmation.tsx";
 import styles from "./yolo.module.css";
+
+export interface DraftYoloProps {
+  draftId: string;
+  botId?: string;
+  groupId?: string;
+  workplace?: FolderSelection;
+  /** Execution runner ID when a group draft selects a remote folder. */
+  location?: string;
+  enabled: boolean;
+  disabled?: boolean;
+  onChange(next: { enabled: boolean; windowsAcknowledged?: true }): void;
+}
 
 /**
  * The conversation header's "more" menu with the YOLO switch, and while it is on a
@@ -19,23 +32,118 @@ export function YoloControl({
   group = false,
   topicBotId,
   topicGroupId,
+  draft,
 }: {
   peer: ChatPeer | null | undefined;
-  /** The DM topic or group conversation; a new-topic draft has none (and starts off). */
+  /** The DM topic or group conversation; a new-topic draft uses `draft` until first send. */
   conversationId?: string;
   group?: boolean;
   /** Topic archival preserves the Bot or group itself and enters a fresh draft. */
   topicBotId?: string;
   topicGroupId?: string;
+  draft?: DraftYoloProps;
 }) {
   const { t, settings } = useSettings();
   const { state, set } = useConversationYolo(peer, conversationId);
+  const activeDraft = !conversationId && peer ? draft : undefined;
+  const draftId = activeDraft?.draftId;
+  const draftBotId = activeDraft?.botId;
+  const draftGroupId = activeDraft?.groupId;
+  const draftLocation = activeDraft?.location;
+  const draftEnabled = activeDraft?.enabled === true;
+  const draftWorkplaceKey = activeDraft?.workplace
+    ? JSON.stringify(activeDraft.workplace)
+    : undefined;
+  const [draftScope, setDraftScope] = useState<ConversationYolo | null>(null);
+  const latestDraftScope = useRef<ConversationYolo | null>(null);
+  useEffect(() => {
+    setDraftScope(null);
+    latestDraftScope.current = null;
+    if (!peer || !draftId || !draftEnabled) return;
+    const workplace = draftWorkplaceKey
+      ? (JSON.parse(draftWorkplaceKey) as FolderSelection)
+      : undefined;
+    let request: AbortController | undefined;
+    const load = () => {
+      request?.abort();
+      request = new AbortController();
+      const { signal } = request;
+      return peer
+        .call(
+          "conversations.yolo.draftScope",
+          {
+            draftId,
+            ...(draftBotId ? { botId: draftBotId } : {}),
+            ...(draftGroupId ? { groupId: draftGroupId } : {}),
+            ...(workplace ? { workplace } : {}),
+            ...(draftLocation ? { location: draftLocation } : {}),
+          },
+          { signal },
+        )
+        .then(
+          (value) => {
+            if (!signal.aborted) {
+              latestDraftScope.current = value;
+              setDraftScope(value);
+            }
+          },
+          () => {
+            // Badge still stays visible while offline or reloading; tooltip falls back to generic hint.
+          },
+        );
+    };
+    const offs = [
+      peer.on("brain.status", (event) => {
+        if (event.state === "ready") void load();
+      }),
+      peer.on("devices.changed", () => void load()),
+    ];
+    void load();
+    return () => {
+      request?.abort();
+      for (const off of offs) off();
+    };
+  }, [peer, draftEnabled, draftId, draftBotId, draftGroupId, draftLocation, draftWorkplaceKey]);
+  // Translate YoloConfirmation's `conversations.yolo.get` probe to the brain's draft scope check
+  // so draft topics share the exact same confirmation dialog and Windows consent flow unmodified.
+  const confirmationPeer = useMemo<ChatPeer | null | undefined>(() => {
+    if (!peer || !draftId) return peer;
+    const workplace = draftWorkplaceKey
+      ? (JSON.parse(draftWorkplaceKey) as FolderSelection)
+      : undefined;
+    return {
+      on: peer.on.bind(peer),
+      call: ((method: string, params: unknown, options?: unknown) => {
+        if (method === "conversations.yolo.get") {
+          return peer
+            .call(
+              "conversations.yolo.draftScope",
+              {
+                draftId,
+                ...(draftBotId ? { botId: draftBotId } : {}),
+                ...(draftGroupId ? { groupId: draftGroupId } : {}),
+                ...(workplace ? { workplace } : {}),
+                ...(draftLocation ? { location: draftLocation } : {}),
+              },
+              options as Parameters<ChatPeer["call"]>[2],
+            )
+            .then((value) => {
+              latestDraftScope.current = value;
+              return value;
+            });
+        }
+        return (peer.call as (...args: unknown[]) => Promise<unknown>)(method, params, options);
+      }) as ChatPeer["call"],
+    };
+  }, [peer, draftId, draftBotId, draftGroupId, draftLocation, draftWorkplaceKey]);
+
+  const effectiveIsolation = state?.isolation ?? draftScope?.isolation;
   const notice =
-    state?.isolation.reason === "windows_unisolated"
+    effectiveIsolation?.reason === "windows_unisolated"
       ? isolationReasonText(
-          state.isolation.reason,
+          effectiveIsolation.reason,
           t,
-          settings?.yoloUnisolatedCommands ?? state.isolation.windowsYoloConsent,
+          settings?.yoloUnisolatedCommands ?? effectiveIsolation.windowsYoloConsent,
         )
       : t("yolo.badgeHint");
   const dmArchive = useTopicArchive(peer, topicBotId, conversationId);
@@ -44,24 +152,32 @@ export function YoloControl({
   const action = useAction();
   const [menu, setMenu] = useState<{ opener: HTMLElement; x: number; y: number }>();
   const [confirmingId, setConfirmingId] = useState<string>();
-  const confirming = confirmingId !== undefined && confirmingId === conversationId;
-  if (!state && !archive.available && !confirming) return null;
-  const change = (enabled: boolean) =>
-    action.run(
-      (signal) => set(enabled, signal),
+  const activeTargetId = conversationId ?? activeDraft?.draftId;
+  const confirming = confirmingId !== undefined && confirmingId === activeTargetId;
+  if (!state && !activeDraft && !archive.available && !confirming) return null;
+  const enabled = state ? state.enabled : activeDraft ? activeDraft.enabled : undefined;
+  const busy = action.busy || archive.busy || !!activeDraft?.disabled;
+  const change = (next: boolean) => {
+    if (activeDraft) {
+      if (!next) activeDraft.onChange({ enabled: false });
+      return Promise.resolve();
+    }
+    return action.run(
+      (signal) => set(next, signal),
       () => "yolo.failed",
     );
+  };
   return (
     <span className={styles.control}>
-      {state?.enabled && (
-        <span className={styles.badge} role="status" title={notice}>
+      {enabled && (
+        <span className={styles.badge} role="status" title={notice} data-yolo-badge>
           <span className={styles.badgeLabel}>{t("yolo.badge")}</span>
           <button
             type="button"
             className={styles.badgeOff}
             aria-label={t("yolo.turnOff")}
             title={`${t("yolo.badgeHint")} · ${t("yolo.turnOff")}`}
-            disabled={action.busy}
+            disabled={busy}
             onClick={() => void change(false)}
           >
             <Icon name="close" size={12} className={styles.badgeClose} />
@@ -87,12 +203,12 @@ export function YoloControl({
       {menu && (
         <YoloMenu
           {...menu}
-          enabled={state ? state.enabled : undefined}
+          enabled={enabled}
           close={() => setMenu(undefined)}
           toggle={() => {
             setMenu(undefined);
-            if (state?.enabled) void change(false);
-            else setConfirmingId(state?.conversationId);
+            if (enabled) void change(false);
+            else setConfirmingId(state?.conversationId ?? activeDraft?.draftId);
           }}
           archive={
             archive.available
@@ -102,7 +218,7 @@ export function YoloControl({
                 }
               : undefined
           }
-          busy={action.busy || archive.busy}
+          busy={busy}
         />
       )}
       {(action.error || archive.error) && !confirming && (
@@ -110,14 +226,34 @@ export function YoloControl({
           {t(action.error ?? archive.error ?? "yolo.failed")}
         </span>
       )}
-      {confirming && peer && (
+      {confirming && confirmationPeer && (
         <YoloConfirmation
           key={confirmingId}
-          peer={peer}
+          peer={confirmationPeer}
           conversationId={confirmingId}
           group={group}
           close={() => setConfirmingId(undefined)}
-          enable={(signal, acknowledged) => set(true, signal, acknowledged)}
+          enable={
+            activeDraft
+              ? async (_signal, acknowledged) => {
+                  activeDraft.onChange({
+                    enabled: true,
+                    ...(acknowledged ? { windowsAcknowledged: true as const } : {}),
+                  });
+                  const scope = latestDraftScope.current;
+                  if (scope) setDraftScope(scope);
+                  return {
+                    conversationId: activeDraft.draftId,
+                    enabled: true,
+                    enabledAt: new Date().toISOString(),
+                    isolation: scope?.isolation ?? { available: true },
+                    ...(scope?.windowsDirectRun
+                      ? { windowsDirectRun: scope.windowsDirectRun }
+                      : {}),
+                  };
+                }
+              : (signal, acknowledged) => set(true, signal, acknowledged)
+          }
         />
       )}
     </span>

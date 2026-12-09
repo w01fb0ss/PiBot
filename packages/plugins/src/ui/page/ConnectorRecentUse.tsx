@@ -66,6 +66,7 @@ function UseRow({ use }: { use: ConnectionUse }) {
         label={`${use.tool ?? t("connectors.use.unknownTool")} · ${t(`connectors.use.${use.kind}`)}`}
         note={`${new Date(use.at).toLocaleString()} · ${who}`}
       >
+        {use.outsideSandbox && <Chip tone="warn">{t("connectors.outsideSandbox.badge")}</Chip>}
         <Chip tone={use.outcome === "failed" ? "danger" : "neutral"}>{result}</Chip>
         {receipt && (
           <Button variant="ghost" aria-expanded={open} onClick={() => setOpen((value) => !value)}>

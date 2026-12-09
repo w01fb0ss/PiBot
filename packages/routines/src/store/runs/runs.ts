@@ -5,14 +5,20 @@ import {
   IdSchema,
   type Page,
   PageSchema,
+  type RoutineBlockedStep,
+  RoutineBlockedStepSchema,
   RoutineDraftSchema,
   type RoutineHistoryQuery,
+  type RoutineNonRememberableOp,
+  RoutineNonRememberableOpSchema,
   type RoutineRun,
   RoutineRunSchema,
   type RoutineRunStatus,
   RoutineTimingDefaults,
   RoutineTimingSchema,
   RoutineTriggerInputSchema,
+  type RoutineWaitCheckpoint,
+  RoutineWaitCheckpointSchema,
 } from "@pibot/protocol";
 import { readPage, transaction } from "@pibot/storage";
 import { routineHistory, routineHistoryCount } from "./history.ts";
@@ -29,6 +35,10 @@ export type EnqueueRoutineRun = Pick<
   status?: "scheduled" | "missed" | "skipped_missed";
   /** The failed run this one resumes; it inherits that run's occurrence. */
   resumeOf?: string;
+  /** The run whose blocked approval step this one reruns ("Allow and rerun this step"). */
+  rerunOf?: string;
+  /** The blocked step ID on `rerunOf` that this rerun targets. */
+  rerunStepId?: string;
 };
 const terminal = [
   "done",
@@ -72,8 +82,8 @@ export class RoutineRunsRepo {
       ["routine_id", IdSchema.parse(routineId)],
     ]).map(parse);
   }
-  history(query: RoutineHistoryQuery = {}) {
-    return routineHistory(this.db, query);
+  history(query: RoutineHistoryQuery = {}, includeAvatarImage = true) {
+    return routineHistory(this.db, query, includeAvatarImage);
   }
   historyCount(query: Parameters<typeof routineHistoryCount>[1]) {
     return routineHistoryCount(this.db, query);
@@ -163,6 +173,10 @@ export class RoutineRunsRepo {
       const resumed = input.resumeOf ? this.get(input.resumeOf) : undefined;
       if (input.resumeOf && (!resumed || resumed.routineId !== value.routineId))
         throw new TypeError("Wrong resumed run");
+      const rerunSource = input.rerunOf ? this.get(input.rerunOf) : undefined;
+      if (input.rerunOf && (!rerunSource || rerunSource.routineId !== value.routineId))
+        throw new TypeError("Wrong rerun source run");
+      const inherited = resumed ?? rerunSource;
       const existing = this.db
         .prepare(`SELECT ${columns} FROM routine_runs WHERE dedupe_key=?`)
         .get(value.dedupeKey);
@@ -184,12 +198,25 @@ export class RoutineRunsRepo {
         !this.db.prepare("SELECT 1 FROM bots WHERE id=? AND archived_at IS NULL").get(value.botId)
       )
         throw new TypeError("Unknown or archived Bot");
+      let isFirstRun = false;
       if (value.routineId) {
         const routine = this.db
-          .prepare("SELECT bot_id,deleted_at FROM routines WHERE id=?")
+          .prepare("SELECT bot_id,deleted_at,trial_completed_at FROM routines WHERE id=?")
           .get(value.routineId);
         if (!routine || routine.bot_id !== value.botId || routine.deleted_at)
           throw new TypeError("Wrong routine Bot");
+        if (
+          routine.trial_completed_at == null &&
+          !input.resumeOf &&
+          !input.rerunOf &&
+          value.status === "scheduled" &&
+          !this.db
+            .prepare(
+              "SELECT 1 FROM routine_runs WHERE routine_id=? AND (is_first_run=1 OR status IN ('done','failed','cancelled','timeout'))",
+            )
+            .get(value.routineId)
+        )
+          isFirstRun = true;
         if (
           value.triggerId &&
           !this.db
@@ -230,7 +257,7 @@ export class RoutineRunsRepo {
       const ended = terminal.includes(value.status as (typeof terminal)[number]);
       this.db
         .prepare(
-          "INSERT INTO routine_runs(id,routine_id,bot_id,trigger_id,reason,scheduled_for,status,trial_draft,dedupe_key,created_at,finished_at,queued_at,queue_expires_at,max_duration_min,resume_of,occurrence_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO routine_runs(id,routine_id,bot_id,trigger_id,reason,scheduled_for,status,trial_draft,dedupe_key,created_at,finished_at,queued_at,queue_expires_at,max_duration_min,resume_of,rerun_of,rerun_step_id,occurrence_id,is_first_run) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         )
         .run(
           value.id,
@@ -248,7 +275,10 @@ export class RoutineRunsRepo {
           ended ? null : value.queueExpiresAt,
           value.maxDurationMin,
           resumed?.id ?? null,
-          resumed ? (resumed.occurrenceId ?? resumed.id) : null,
+          rerunSource?.id ?? null,
+          input.rerunStepId ? IdSchema.parse(input.rerunStepId) : null,
+          inherited ? (inherited.occurrenceId ?? inherited.id) : null,
+          isFirstRun && !ended ? 1 : null,
         );
       if (ended) completeOnceAppointments(this.db, now, value.id);
       return this.require(value.id);
@@ -341,6 +371,27 @@ export class RoutineRunsRepo {
   claim(...args: Parameters<RoutineRunLifecycleRepo["claim"]>) {
     return new RoutineRunLifecycleRepo(this.db).claim(...args);
   }
+  /** Rebind the exact still-pending parked checkpoint inside the consent transaction. */
+  rebindApprovedWait(id: string, checkpoint: RoutineWaitCheckpoint, operationHash: string) {
+    const next = RoutineWaitCheckpointSchema.parse({ ...checkpoint, operationHash });
+    const current = this.require(id);
+    if (
+      current.status !== "waiting" ||
+      current.ownerToken ||
+      current.decisionConsumedAt ||
+      !current.waitCheckpoint?.drain ||
+      JSON.stringify(current.waitCheckpoint) !== JSON.stringify(checkpoint)
+    )
+      return false;
+    return (
+      this.db
+        .prepare(`UPDATE routine_runs SET wait_checkpoint=? WHERE id=? AND status='waiting'
+      AND owner_token IS NULL AND decision_consumed_at IS NULL AND EXISTS (
+        SELECT 1 FROM approvals WHERE id=? AND routine_run_id=? AND status='pending'
+      )`)
+        .run(JSON.stringify(next), id, checkpoint.approvalId, id).changes === 1
+    );
+  }
   beginWaiting(...args: Parameters<RoutineRunLifecycleRepo["beginWaiting"]>) {
     return new RoutineRunLifecycleRepo(this.db).beginWaiting(...args);
   }
@@ -420,6 +471,104 @@ export class RoutineRunsRepo {
           "UPDATE routine_runs SET inbox_dismissed_at=? WHERE id=? AND status='skipped_missed' AND inbox_dismissed_at IS NULL",
         )
         .run(new Date().toISOString(), IdSchema.parse(id)).changes > 0
+    );
+  }
+  /** The newly created routine's first run acting as a trial run, if one exists. */
+  firstRun(routineId: string) {
+    const row = this.db
+      .prepare(
+        `SELECT ${columns} FROM routine_runs WHERE routine_id=? AND is_first_run=1 ORDER BY created_at DESC,id DESC LIMIT 1`,
+      )
+      .get(IdSchema.parse(routineId));
+    return row ? parse(row) : undefined;
+  }
+  /** Records a step blocked by an unanswered / timed-out approval without halting the run. */
+  recordBlockedStep(
+    id: string,
+    input: Omit<RoutineBlockedStep, "id" | "status" | "rerunRoutineRunId" | "resolvedAt">,
+  ) {
+    return transaction(this.db, () => {
+      const r = this.get(id);
+      if (!r) return undefined;
+      const list = [...(r.blockedSteps ?? [])];
+      const existing = list.find((item) => item.approvalId === input.approvalId);
+      if (existing) return existing;
+      if (list.length >= 50) return undefined;
+      const step = RoutineBlockedStepSchema.parse({
+        ...input,
+        id: randomUUID(),
+        status: "blocked",
+        rerunRoutineRunId: null,
+        resolvedAt: null,
+      });
+      list.push(step);
+      this.db
+        .prepare("UPDATE routine_runs SET blocked_steps=? WHERE id=?")
+        .run(JSON.stringify(list), IdSchema.parse(id));
+      return step;
+    });
+  }
+  /** Updates a recorded blocked step's status when "Allow and rerun this step" starts or settles. */
+  updateBlockedStep(
+    id: string,
+    stepId: string,
+    patch: {
+      status: RoutineBlockedStep["status"];
+      rerunRoutineRunId?: string | null;
+      resolvedAt?: string | null;
+    },
+  ) {
+    return transaction(this.db, () => {
+      const r = this.get(id);
+      if (!r) return undefined;
+      const currentSteps = r.blockedSteps ?? [];
+      const index = currentSteps.findIndex((item) => item.id === stepId);
+      if (index < 0) return undefined;
+      const current = currentSteps[index] as RoutineBlockedStep;
+      const updated = RoutineBlockedStepSchema.parse({
+        ...current,
+        status: patch.status,
+        ...(patch.rerunRoutineRunId !== undefined
+          ? { rerunRoutineRunId: patch.rerunRoutineRunId }
+          : {}),
+        ...(patch.resolvedAt !== undefined ? { resolvedAt: patch.resolvedAt } : {}),
+      });
+      const list = [...currentSteps];
+      list[index] = updated;
+      this.db
+        .prepare("UPDATE routine_runs SET blocked_steps=? WHERE id=?")
+        .run(JSON.stringify(list), IdSchema.parse(id));
+      return updated;
+    });
+  }
+  /** Records a non-rememberable operation observed during a routine's first run / trial. */
+  recordNonRememberable(id: string, input: RoutineNonRememberableOp) {
+    const op = RoutineNonRememberableOpSchema.parse(input);
+    return transaction(this.db, () => {
+      const r = this.get(id);
+      if (!r || (!r.isFirstRun && r.reason !== "trial")) return;
+      const list = [...(r.nonRememberableOps ?? [])];
+      const key = JSON.stringify([op.category, op.reason, op.summary.en]);
+      if (
+        list.some((item) => JSON.stringify([item.category, item.reason, item.summary.en]) === key)
+      )
+        return;
+      if (list.length >= 100) return;
+      list.push(op);
+      this.db
+        .prepare("UPDATE routine_runs SET non_rememberable_ops=? WHERE id=?")
+        .run(JSON.stringify(list), IdSchema.parse(id));
+    });
+  }
+  /** Marks a first run's eligible operations as promoted (or dismissed). */
+  markTrialPromoted(id: string, now = new Date().toISOString()) {
+    CanonicalTimeSchema.parse(now);
+    return (
+      this.db
+        .prepare(
+          "UPDATE routine_runs SET trial_promoted_at=? WHERE id=? AND trial_promoted_at IS NULL",
+        )
+        .run(now, IdSchema.parse(id)).changes > 0
     );
   }
   recover(now = new Date().toISOString()) {

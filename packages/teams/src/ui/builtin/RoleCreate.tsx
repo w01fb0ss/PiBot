@@ -1,5 +1,5 @@
 import { type Bot, type BuiltinRoleView, RpcError, RpcErrorCodes } from "@pibot/protocol";
-import { useAction, useRpc, useSettings, useT } from "@pibot/renderer-kit";
+import { hostPlatform, useAction, useRpc, useSettings, useT } from "@pibot/renderer-kit";
 import { Button, Chip, Icon } from "@pibot/ui";
 import { useEffect, useId, useState } from "react";
 import styles from "./builtin.module.css";
@@ -172,7 +172,13 @@ export function RoleCreate({
         ) : (
           <p className={styles.note}>{t("builtin.role.noPermissions")}</p>
         )}
-        <p className={styles.note}>{t("builtin.role.permissionsNote")}</p>
+        <p className={styles.note}>
+          {t(
+            hostPlatform() === "win32"
+              ? "builtin.role.permissionsNote.win32"
+              : "builtin.role.permissionsNote",
+          )}
+        </p>
         <h2 className={styles.subheading}>
           {role.skills.length
             ? t("builtin.role.skills", { count: role.skills.length })

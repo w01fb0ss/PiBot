@@ -15,6 +15,7 @@ const KEYCHAIN_ERROR_MESSAGES = new Set([
 const KEYCHAIN_ERROR_KEYS = new Set<string>([
   "models.noSecretStore",
   "models.secretStoreTemporary",
+  "models.secretStoreTimeout",
   "errors.secrets_unavailable",
   "connectors.keychainUnavailable",
   "connectors.secrets.unavailable",
@@ -33,9 +34,20 @@ export function isKeychainError(error: unknown): boolean {
   return typeof item.message === "string" && KEYCHAIN_ERROR_MESSAGES.has(item.message);
 }
 
+/** True when OS secret storage timed out, e.g. while waiting for a first-time keyring password. */
+export function isKeychainTimeoutError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  return (error as { message?: unknown }).message === "secure_storage_timeout";
+}
+
 /** True when a translated UI error key represents an OS keychain / secret-store failure. */
 export function isKeychainErrorKey(key: string | undefined): boolean {
   return !!key && KEYCHAIN_ERROR_KEYS.has(key);
+}
+
+/** True when a translated UI error key specifically indicates a keyring wait/timeout. */
+export function isKeychainTimeoutKey(key: string | undefined): boolean {
+  return key === "models.secretStoreTimeout";
 }
 
 export type KeychainPlatform = "darwin" | "win32" | "linux" | "other";

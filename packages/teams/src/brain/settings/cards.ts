@@ -117,7 +117,10 @@ export const settingsCard: ToolCardDescriber = (_context, _input, language, prep
   }
   return {
     title: t(plan?.security ? "piSettings.securityTitle" : "piSettings.title"),
-    lead: t(plan?.security ? risk(row) : "piSettings.apply"),
+    lead: [
+      t(plan?.security ? risk(row) : "piSettings.apply"),
+      ...(plan?.windowsCommandsAsk ? [t("piSettings.yoloWindowsCommandsAsk")] : []),
+    ].join(" "),
     facts: rows.map((row) => ({
       kind: "write",
       label: [row.target, row.label ?? t(row.field.label)].filter(Boolean).join(" · ").slice(0, 80),

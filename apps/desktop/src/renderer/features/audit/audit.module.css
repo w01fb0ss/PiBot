@@ -144,6 +144,18 @@
 .row > svg {
   flex: none;
 }
+.actorFace {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--text2);
+}
+
 .botName {
   width: 72px;
   flex: none;

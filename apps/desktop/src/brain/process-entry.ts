@@ -50,9 +50,12 @@ function utilityPort(port: MessagePortMain): Port {
   };
 }
 
-/** The compile-cache flush waits for this much quiet after the last user request. */
-const CACHE_FLUSH_QUIET_MS = 5_000;
-const CACHE_FLUSH_MAX_WAIT_MS = 10 * 60_000;
+/**
+ * The compile-cache flush waits for this much quiet after the last user request. Five seconds was
+ * not enough: on a Windows VM the person clicked "create Bot" 6 s into the quiet and waited out a
+ * 6.6 s flush. A long quiet usually means nobody is at the app; Node also flushes on exit.
+ */
+const CACHE_FLUSH_QUIET_MS = 60_000;
 const parent = process.parentPort;
 if (!parent) throw new Error("Brain entry requires a utilityProcess parent");
 export function startBrainProcess(
@@ -204,6 +207,22 @@ export function startBrainProcess(
         mainBusinessPort.close();
         acpPort.close();
       });
+      // Node would flush on exit anyway; doing it here puts the cost of a session that never had
+      // a long quiet into the log, where the idle flush reports its own.
+      const flushBegan = performance.now();
+      try {
+        flushCompileCache();
+        logger.info(
+          JSON.stringify({
+            module: "startup",
+            event: "compile_cache_flushed",
+            durationMs: Math.round(performance.now() - flushBegan),
+            atShutdown: true,
+          }),
+        );
+      } catch {
+        logger.warn(JSON.stringify({ module: "startup", event: "compile_cache_flush_failed" }));
+      }
       if (failures.length) {
         logger.error(`brain shutdown failed ${failures.join("; ")}`);
         process.exit(1);
@@ -409,22 +428,35 @@ export function startBrainProcess(
       }),
     );
     parent.postMessage({ type: "ready" });
-    // Writing the compile cache is one synchronous native call. After a fresh install or update it
-    // writes every module this thread compiled and held the brain for about two seconds, 30 s after
-    // ready, often while the user was typing. It now waits until nobody has used the app for a
-    // few seconds (or flushes anyway after ten minutes; the process also flushes on exit).
-    const flushStarted = performance.now();
-    const flushWhenQuiet = () => {
+    // Writing the compile cache is one synchronous native call that writes one file per module
+    // this thread compiled; it costs file count more than bytes (writing 1,372 small files through
+    // a temporary name took 457 ms on an Intel Mac, as long as flushing the SDK's 1,372 entries).
+    // After a fresh install or update that is still ~640 brain modules (8 MB) once the SDK's come
+    // from the warm-up worker. So it waits for a long quiet and is never forced: a session without
+    // one is covered by the flush on shutdown.
+    //
+    // A quiet brain is not enough: on a Windows VM the first flush after install still blocked
+    // the loop 3.7 s at 60 s quiet, where the next click would have waited it out (later
+    // sessions flush in ~30 ms; the shutdown flush took 4.2 s where nobody waits). So it also
+    // waits until nobody has touched the keyboard or mouse for as long; a busy person gets the
+    // flush on shutdown instead.
+    const later = (ms: number) => {
+      cacheTimer = setTimeout(flushWhenQuiet, ms);
+      cacheTimer.unref();
+    };
+    const flushWhenQuiet = async () => {
       if (stopping) return;
       const quiet = brain?.quietForMs() ?? Number.POSITIVE_INFINITY;
-      if (
-        quiet < CACHE_FLUSH_QUIET_MS &&
-        performance.now() - flushStarted < CACHE_FLUSH_MAX_WAIT_MS
-      ) {
-        cacheTimer = setTimeout(flushWhenQuiet, CACHE_FLUSH_QUIET_MS - quiet + 250);
-        cacheTimer.unref();
-        return;
-      }
+      if (quiet < CACHE_FLUSH_QUIET_MS) return later(CACHE_FLUSH_QUIET_MS - quiet + 250);
+      const idleMs = await hostPeer
+        .call("host.memoryDreamActivity", undefined, { timeoutMs: 2000 })
+        .then(
+          (activity) => (activity ? activity.idleSeconds * 1000 : Number.POSITIVE_INFINITY),
+          // No answer from the host: someone may be using the app, so try again later.
+          () => 0,
+        );
+      if (stopping) return;
+      if (idleMs < CACHE_FLUSH_QUIET_MS) return later(CACHE_FLUSH_QUIET_MS - idleMs + 250);
       brain?.markPhase("compile_cache.flush");
       const began = performance.now();
       try {
@@ -434,27 +466,46 @@ export function startBrainProcess(
             module: "startup",
             event: "compile_cache_flushed",
             durationMs: Math.round(performance.now() - began),
+            quietMs: Math.round(quiet),
+            ...(Number.isFinite(idleMs) ? { idleMs: Math.round(idleMs) } : {}),
           }),
         );
       } catch {
         logger.warn(JSON.stringify({ module: "startup", event: "compile_cache_flush_failed" }));
       }
-      if (cache.root && cache.key)
+    };
+    cacheTimer = setTimeout(() => {
+      // Removing old versions' folders is asynchronous and need not wait for the flush.
+      if (cache.root && cache.key && !stopping)
         void pruneCompileCache(cache.root, cache.key).then((ok) => {
           if (!ok)
             logger.warn(
               JSON.stringify({ module: "startup", event: "compile_cache_cleanup_failed" }),
             );
         });
-    };
-    cacheTimer = setTimeout(flushWhenQuiet, 30_000);
+      void flushWhenQuiet();
+    }, 30_000);
     cacheTimer.unref();
   })().catch((error: unknown) => {
     if (error instanceof Error && error.message === "database_newer_than_app") {
       logger.error(JSON.stringify({ module: "startup", event: "database_newer_than_app" }));
       parent.postMessage({ type: "startup-failed", reason: "database_newer_than_app" });
     }
-    logger.error("brain startup failed");
+    // Issue #47: without the cause the log only said this line three times. The logger redacts.
+    const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+    logger.error(
+      JSON.stringify({
+        module: "startup",
+        event: "brain_startup_failed",
+        ...(error instanceof Error
+          ? {
+              name: error.name,
+              ...(typeof code === "string" ? { code } : {}),
+              message: error.message.slice(0, 300),
+            }
+          : {}),
+      }),
+    );
     rtcBridge.dispose();
     hostPeer.dispose();
     process.exit(1);

@@ -29,7 +29,7 @@ import {
 import type { OfflineGrantRecord, RemoteOfflineRepo } from "../../store/index.ts";
 import { legacyThinkingLevel } from "../rpc/thinking-compat.ts";
 import type { RemoteResources } from "../runtime/context.ts";
-import { digest, type OfflineModels } from "./models.ts";
+import { digest, type OfflineCatalog, type OfflineModels } from "./models.ts";
 import { hasRunners, type RunnerNote, runnerName, runnerNoteText } from "./runner-note.ts";
 
 // A phone message keeps the whole snapshot in memory and on disk; a few thousand notes do not fit.
@@ -83,7 +83,11 @@ export class OfflineSnapshots {
         .map((bot) => bot.id),
     );
   }
-  async usableModels(grants: readonly OfflineGrantRecord[], bots: readonly Bot[]) {
+  async usableModels(
+    grants: readonly OfflineGrantRecord[],
+    bots: readonly Bot[],
+    catalog: OfflineCatalog,
+  ) {
     const models: OfflineModel[] = [];
     for (const grant of grants) {
       // The whole catalog of a router provider is hundreds of models,
@@ -103,7 +107,12 @@ export class OfflineSnapshots {
         const user = bots.find(
           (bot) => bot.modelProvider === grant.providerId && bot.modelId === modelId,
         );
-        const model = await this.models.describe(grant, user?.thinkingLevel ?? "off", modelId);
+        const model = await this.models.describe(
+          grant,
+          user?.thinkingLevel ?? "off",
+          catalog,
+          modelId,
+        );
         if (model) models.push(model);
       }
     }
@@ -242,10 +251,15 @@ export class OfflineSnapshots {
     };
     return { ...body, version: digest(JSON.stringify(body)) };
   }
-  async manifest(deviceId: string, signal: AbortSignal, extendedThinking: boolean) {
+  async manifest(
+    deviceId: string,
+    signal: AbortSignal,
+    extendedThinking: boolean,
+    catalog: OfflineCatalog,
+  ) {
     const bots = this.activeBots();
     const offline = this.enabled(deviceId);
-    const models = await this.usableModels(this.repo.grants(deviceId), bots);
+    const models = await this.usableModels(this.repo.grants(deviceId), bots, catalog);
     signal.throwIfAborted();
     const delivered = models.filter((m) => m.delivered);
     const entries: OfflineManifest["bots"] = [];
@@ -285,9 +299,9 @@ export class OfflineSnapshots {
     const bot = this.activeBots().find((entry) => entry.id === botId);
     if (!bot || !this.enabled(deviceId).has(botId))
       throw new RpcError(RpcErrorCodes.invalidParams, "offline_bot_unavailable");
-    const models = (await this.usableModels(this.repo.grants(deviceId), [bot])).filter(
-      (m) => m.delivered,
-    );
+    const models = (
+      await this.usableModels(this.repo.grants(deviceId), [bot], this.models.catalog())
+    ).filter((m) => m.delivered);
     const grant = models.find(
       (m) => m.providerId === bot.modelProvider && m.modelId === bot.modelId,
     );

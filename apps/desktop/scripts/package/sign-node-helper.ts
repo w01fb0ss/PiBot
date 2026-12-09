@@ -11,7 +11,13 @@ export const NODE_HELPER_IDENTIFIER = "app.pibot.node-helper";
  * its own entitlements), so the keychain never treats it as Pi Bot even when one certificate signs
  * both. Signed after electron-builder's pass and before the bundle is sealed again.
  */
-export async function signNodeHelper(app: string, identity: string, desktop: string) {
+export async function signNodeHelper(
+  app: string,
+  identity: string,
+  desktop: string,
+  // Notarization rejects code without Apple's secure timestamp; local builds skip the network call.
+  timestamp = false,
+) {
   const helper = join(app, "Contents", "Resources", "bin", "node");
   await run(
     "/usr/bin/codesign",
@@ -25,7 +31,7 @@ export async function signNodeHelper(app: string, identity: string, desktop: str
       "runtime",
       "--entitlements",
       join(desktop, "build", "node-helper.entitlements.plist"),
-      "--timestamp=none",
+      timestamp ? "--timestamp" : "--timestamp=none",
       helper,
     ],
     { timeout: 120_000, killSignal: "SIGKILL" },

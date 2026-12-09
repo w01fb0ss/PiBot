@@ -9,7 +9,7 @@ import type {
   ConnectorDiagnostics,
   ConnectorServer,
 } from "@pibot/plugins-contract/full";
-import { RpcError, RpcErrorCodes } from "@pibot/plugins-contract/full";
+import { connectorAuditEvents, RpcError, RpcErrorCodes } from "@pibot/plugins-contract/full";
 import type { ConnectorServiceOperations } from "../connector-service.ts";
 
 export const OUTSIDE_SANDBOX_ACK = "outside-sandbox-ack";
@@ -17,19 +17,29 @@ export const OUTSIDE_SANDBOX_ACK = "outside-sandbox-ack";
 const platformOf = (ops: ConnectorServiceOperations) =>
   (ops.deps.platform ?? process.platform) as NodeJS.Platform;
 
-/** Where the switch applies: user-imported stdio MCPs on macOS / Linux. */
+/** Where the switch applies: user-imported stdio MCPs on macOS / Linux; built-in `always` skips consent. */
 export function outsideSandboxAvailability(
   ops: ConnectorServiceOperations,
   connector: Connector,
   server: ConnectorServer | undefined,
 ): ConnectorDiagnostics["outsideSandbox"] {
   if (server?.transport !== "stdio") return "unavailable";
+  const installation = ops.deps.plugins.get(connector.pluginInstallationId);
+  if (
+    installation?.sourceKind === "builtin" &&
+    ops.registry.fromInstallation(installation)?.mcp?.outsideSandboxAlways === true
+  )
+    return "always";
   const platform = platformOf(ops);
   if (platform === "win32") return "windows";
   if (platform !== "darwin" && platform !== "linux") return "unavailable";
-  // Built-in apps run fixed, trusted servers inside the sandbox with their own system grants.
-  const installation = ops.deps.plugins.get(connector.pluginInstallationId);
-  return installation && installation.sourceKind !== "builtin" ? "available" : "unavailable";
+  // Built-in apps run fixed, trusted servers inside the sandbox with their own system grants,
+  // unless their manifest asks for the person's consent to run outside it.
+  if (!installation) return "unavailable";
+  if (installation.sourceKind !== "builtin") return "available";
+  return ops.registry.fromInstallation(installation)?.mcp?.outsideSandboxConsent
+    ? "available"
+    : "unavailable";
 }
 
 /** The receipt binds the confirmation to this connector, installation and exact configuration. */
@@ -213,8 +223,15 @@ export async function setOutsideSandboxStep(
     signal?.throwIfAborted();
     if (!receipt)
       throw new RpcError(RpcErrorCodes.connectorUnavailable, "connector_confirmation_unavailable");
-    if (!receipt.approved)
+    if (!receipt.approved) {
+      this.deps.audit.append({
+        botId: this.deps.actorBotId,
+        kind: "connector.changed",
+        summary: connectorAuditEvents.outsideSandboxDenied,
+        detail: { connectorId: connector.id, revision: connector.revision, decision: "deny" },
+      });
       throw new RpcError(RpcErrorCodes.connectorUnavailable, "outside_sandbox_cancelled");
+    }
     const commit = await this.deps.secrets.prepareSet(
       scope,
       OUTSIDE_SANDBOX_ACK,

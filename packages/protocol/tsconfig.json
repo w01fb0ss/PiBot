@@ -17,6 +17,9 @@
       "path": "../browser-contract"
     },
     {
+      "path": "../channels-contract"
+    },
+    {
       "path": "../computer-use-contract"
     },
     {

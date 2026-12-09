@@ -1,7 +1,21 @@
-import type { AttachmentInput } from "@pibot/protocol";
+import type { AttachmentInput, DraftTopicOptions } from "@pibot/protocol";
 import { waitRpc } from "../rpc/wait.ts";
 import { groupRequestError } from "./request-error.ts";
 import type { GroupSession } from "./session.ts";
+
+function compactDraftOptions(options?: DraftTopicOptions): DraftTopicOptions | undefined {
+  if (!options) return undefined;
+  const modelOverride = options.modelOverride;
+  const yolo = options.yolo === true ? true : undefined;
+  const windowsYoloAcknowledged =
+    yolo && options.windowsYoloAcknowledged === true ? true : undefined;
+  if (!modelOverride && !yolo) return undefined;
+  return {
+    ...(modelOverride ? { modelOverride } : {}),
+    ...(yolo ? { yolo } : {}),
+    ...(windowsYoloAcknowledged ? { windowsYoloAcknowledged } : {}),
+  };
+}
 /** `mentions`: Bots picked from the @ list, so the brain never resolves `@name` by name alone. */
 export async function send(
   this: GroupSession,
@@ -23,12 +37,14 @@ export async function send(
     const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(35_000)]);
     let conversationId = this.target.conversationId;
     if (this.target.draftId) {
+      const draftOptions = compactDraftOptions(this.target.draftOptions);
       const topic = await this.peer.call(
         "groups.topics.create",
         {
           groupId: this.target.groupId,
           requestId: this.target.draftId,
           selection: this.target.draftSelection,
+          ...(draftOptions ? { draftOptions } : {}),
         },
         { signal, timeoutMs: 30000 },
       );

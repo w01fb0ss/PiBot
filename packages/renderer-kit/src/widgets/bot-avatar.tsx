@@ -40,6 +40,15 @@ export function botAvatarLook(
     eyes: avatarEyes.find((v) => v === bot?.avatarEyes) ?? "marks",
   };
 }
+/**
+ * A group's colour is its coordinator Bot's, so its chat, panel and sidebar row read as that
+ * Bot's team; teal when the coordinator is unknown or has no colour of its own.
+ */
+// The colour the coordinator's avatar shows (violet when it has none), so the group reads as
+// theirs; teal only while the coordinator is unknown (not loaded yet, or removed).
+export function groupColor(coordinator?: { avatarColor?: string }) {
+  return coordinator ? botAvatarLook(coordinator).color : "teal";
+}
 export type BotAvatarSource = Pick<
   Bot,
   "name" | "avatarShape" | "avatarColor" | "avatarEyes" | "avatarImage"

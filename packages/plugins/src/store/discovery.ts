@@ -25,6 +25,53 @@ export class DiscoveryConsentRepo {
   }
 }
 
+const UNIMPORTABLE_KEY = "connections.discoverUnimportable";
+const MAX_UNIMPORTABLE = 200;
+
+/**
+ * Scanned items whose bring-over the import refused as unreadable (`invalid`), by opaque scan key
+ * and the digest of what was read. The next scan shows them as not importable instead of ticking
+ * them again; a changed file has a new digest and is offered once more. Hashes only, no content.
+ */
+export class DiscoveryUnimportableRepo {
+  constructor(private readonly db: DatabaseSync) {}
+
+  get(): Map<string, string> {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key=?").get(UNIMPORTABLE_KEY);
+    try {
+      const value: unknown = JSON.parse(String(row?.value ?? "{}"));
+      if (!value || typeof value !== "object" || Array.isArray(value)) return new Map();
+      return new Map(
+        Object.entries(value).filter(
+          (entry): entry is [string, string] => typeof entry[1] === "string",
+        ),
+      );
+    } catch {
+      // A damaged value only means every item is offered again, which is the old behaviour.
+      return new Map();
+    }
+  }
+
+  add(key: string, digest: string) {
+    const current = this.get();
+    current.delete(key);
+    current.set(key, digest);
+    this.write([...current].slice(-MAX_UNIMPORTABLE));
+  }
+
+  clear() {
+    this.db.prepare("DELETE FROM settings WHERE key=?").run(UNIMPORTABLE_KEY);
+  }
+
+  private write(entries: [string, string][]) {
+    this.db
+      .prepare(
+        "INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      )
+      .run(UNIMPORTABLE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  }
+}
+
 /** The other AI tool an installation was brought over from, if any. */
 export function installationOrigin(db: DatabaseSync, installationId: string) {
   const row = db

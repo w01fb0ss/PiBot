@@ -34,6 +34,19 @@ export interface FrameHostWindow {
   foreground: boolean;
   /** The frame window's title: the name the app itself shows. */
   title?: string;
+  /** The frame window is minimized (IsIconic). */
+  minimized: boolean;
+}
+
+/** One answer of the helper. */
+export interface FrameHostAnswer {
+  frames: FrameHostWindow[];
+  /**
+   * Top-level store-app windows (`pid:hwnd`) that Windows has cloaked because their frame is
+   * minimized. They are not on screen and cannot take input, so they never stand in for the app's
+   * window.
+   */
+  detached: Set<string>;
 }
 
 const QUERY_TIMEOUT_MS = 3000;
@@ -60,35 +73,68 @@ public static class PibotFrameHosts {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder name, int max);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder text, int max);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
   static string B64(string s) { return Convert.ToBase64String(Encoding.UTF8.GetBytes(s)); }
+  static string ClassOf(IntPtr h) { var c = new StringBuilder(256); GetClassName(h, c, 256); return c.ToString(); }
+  static string TitleOf(IntPtr h) { var t = new StringBuilder(512); GetWindowText(h, t, 512); return t.ToString(); }
+  static bool Cloaked(IntPtr h) { int v; return DwmGetWindowAttribute(h, 14, out v, 4) == 0 && v != 0; }
+  static uint PidOf(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p; }
+  static string Row(uint owner, IntPtr h, uint app, IntPtr fg, bool iconic, string title) {
+    return "F " + owner + " " + h.ToInt64() + " " + app + " " + (h == fg ? "1" : "0") + " " + (iconic ? "1" : "0") + " " + B64(title);
+  }
   public static string[] Frames(int[] hostPids) {
     var hosts = new HashSet<uint>();
     foreach (int p in hostPids) hosts.Add((uint)p);
     IntPtr fg = GetForegroundWindow();
     var found = new List<string>();
+    var paired = new HashSet<uint>();
+    var lone = new List<IntPtr>();
+    var detached = new List<IntPtr>();
     EnumWindows((h, l) => {
-      uint owner;
-      GetWindowThreadProcessId(h, out owner);
-      if (!hosts.Contains(owner)) return true;
-      long core = 0;
-      long other = 0;
+      uint owner = PidOf(h);
+      if (owner == 0) return true;
+      if (!hosts.Contains(owner)) {
+        // A minimized store app's content window leaves its frame and waits here, cloaked.
+        if (ClassOf(h) == "Windows.UI.Core.CoreWindow" && Cloaked(h)) detached.Add(h);
+        return true;
+      }
+      uint core = 0;
+      uint other = 0;
       EnumChildWindows(h, (c, l2) => {
-        uint child;
-        GetWindowThreadProcessId(c, out child);
+        uint child = PidOf(c);
         if (child == 0 || hosts.Contains(child)) return true;
         if (other == 0) other = child;
-        var cls = new StringBuilder(256);
-        GetClassName(c, cls, 256);
-        if (cls.ToString() == "Windows.UI.Core.CoreWindow") { core = child; return false; }
+        if (ClassOf(c) == "Windows.UI.Core.CoreWindow") { core = child; return false; }
         return true;
       }, IntPtr.Zero);
-      long app = core != 0 ? core : other;
-      if (app == 0) return true;
-      var title = new StringBuilder(512);
-      GetWindowText(h, title, 512);
-      found.Add(owner + " " + h.ToInt64() + " " + app + " " + (h == fg ? "1" : "0") + " " + B64(title.ToString()));
+      uint app = core != 0 ? core : other;
+      bool iconic = IsIconic(h);
+      if (app == 0) { if (iconic) lone.Add(h); return true; }
+      paired.Add(app);
+      found.Add(Row(owner, h, app, fg, iconic, TitleOf(h)));
       return true;
     }, IntPtr.Zero);
+    foreach (IntPtr d in detached) found.Add("D " + PidOf(d) + " " + d.ToInt64());
+    // A minimized frame has no child to name its app. The detached window carries the same title;
+    // a title shared by two minimized frames or two candidate processes stays unpaired.
+    var titles = new Dictionary<string, int>();
+    foreach (IntPtr h in lone) { string t = TitleOf(h); titles[t] = titles.ContainsKey(t) ? titles[t] + 1 : 1; }
+    foreach (IntPtr h in lone) {
+      string title = TitleOf(h);
+      if (title.Length == 0 || titles[title] != 1) continue;
+      uint match = 0;
+      bool ambiguous = false;
+      foreach (IntPtr d in detached) {
+        uint pid = PidOf(d);
+        if (pid == 0 || paired.Contains(pid) || TitleOf(d) != title) continue;
+        if (match != 0 && match != pid) ambiguous = true;
+        match = pid;
+      }
+      if (match == 0 || ambiguous) continue;
+      paired.Add(match);
+      found.Add(Row(PidOf(h), h, match, fg, true, title));
+    }
     return found.ToArray();
   }
 }
@@ -102,8 +148,9 @@ while ($true) {
     $hosts = @(Get-Process ApplicationFrameHost | ForEach-Object { [int]$_.Id })
     if ($hosts.Count -gt 0) {
       foreach ($row in [PibotFrameHosts]::Frames([int[]]$hosts)) {
+        if ($row.StartsWith('D ')) { [Console]::Out.WriteLine($row); continue }
         $parts = $row -split ' '
-        $proc = Get-Process -Id ([int]$parts[2]) -ErrorAction SilentlyContinue
+        $proc = Get-Process -Id ([int]$parts[3]) -ErrorAction SilentlyContinue
         $path = '-'
         if ($proc -and $proc.Path) { $path = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($proc.Path)) }
         [Console]::Out.WriteLine($row + ' ' + $path)
@@ -119,7 +166,7 @@ while ($true) {
 `;
 
 /** One answer: the pairings, or undefined when the helper could not answer. */
-export type FrameQuery = (signal?: AbortSignal) => Promise<FrameHostWindow[] | undefined>;
+export type FrameQuery = (signal?: AbortSignal) => Promise<FrameHostAnswer | undefined>;
 
 type Helper = ChildProcessByStdio<Writable, Readable, null>;
 
@@ -135,7 +182,7 @@ export function createResidentFrames(): { query: FrameQuery; stop(): void } {
   let readyWaiters: Array<(ok: boolean) => void> = [];
   let pending:
     | {
-        resolve: (answer: FrameHostWindow[] | undefined) => void;
+        resolve: (answer: FrameHostAnswer | undefined) => void;
         timer: ReturnType<typeof setTimeout>;
         signal?: AbortSignal;
         onAbort?: () => void;
@@ -152,7 +199,7 @@ export function createResidentFrames(): { query: FrameQuery; stop(): void } {
     for (const waiter of waiters) waiter(ok);
   };
 
-  const settle = (answer: FrameHostWindow[] | undefined) => {
+  const settle = (answer: FrameHostAnswer | undefined) => {
     const current = pending;
     if (!current) return;
     pending = undefined;
@@ -239,7 +286,7 @@ export function createResidentFrames(): { query: FrameQuery; stop(): void } {
       });
     });
 
-  const ask = async (signal?: AbortSignal): Promise<FrameHostWindow[] | undefined> => {
+  const ask = async (signal?: AbortSignal): Promise<FrameHostAnswer | undefined> => {
     if (signal?.aborted) return undefined;
     let started: Helper;
     try {
@@ -252,7 +299,7 @@ export function createResidentFrames(): { query: FrameQuery; stop(): void } {
     }
     if (!(await waitReady(started, signal))) return undefined;
     if (signal?.aborted) return undefined;
-    return new Promise<FrameHostWindow[] | undefined>((resolve) => {
+    return new Promise<FrameHostAnswer | undefined>((resolve) => {
       const timer = setTimeout(() => {
         // A helper that missed its deadline cannot be trusted for the next query either.
         if (child === started) stopChild();
@@ -288,10 +335,12 @@ export function createResidentFrames(): { query: FrameQuery; stop(): void } {
   };
 }
 
-// `hostPid hwnd appPid foreground titleB64 pathB64`; paths go base64 for the same reason as in
-// win-process-paths.ts (a redirected PowerShell on a code-page-936 system garbles UTF-8 text).
+// `F hostPid hwnd appPid foreground minimized titleB64 pathB64`; paths go base64 for the same
+// reason as in win-process-paths.ts (a redirected PowerShell on a code-page-936 system garbles
+// UTF-8 text). `D appPid hwnd` names a cloaked window left behind by a minimized frame.
 const LINE =
-  /^(\d{1,10}) (\d{1,19}) (\d{1,10}) ([01]) ([A-Za-z0-9+/]{0,4096}) ([A-Za-z0-9+/]+={0,2}|-)$/;
+  /^F (\d{1,10}) (\d{1,19}) (\d{1,10}) ([01]) ([01]) ([A-Za-z0-9+/]{0,4096}={0,2}) ([A-Za-z0-9+/]+={0,2}|-)$/;
+const DETACHED = /^D (\d{1,10}) (\d{1,19})$/;
 
 function decode(value: string | undefined): string | undefined {
   if (!value || value === "-") return undefined;
@@ -300,10 +349,17 @@ function decode(value: string | undefined): string | undefined {
   return !text || /[\p{Cc}]/u.test(text) ? undefined : text;
 }
 
-function parse(lines: readonly string[]): FrameHostWindow[] {
+function parse(lines: readonly string[]): FrameHostAnswer {
   const frames = new Map<string, FrameHostWindow>();
+  const detached = new Set<string>();
   for (const raw of lines) {
-    const match = LINE.exec(raw.trim());
+    const line = raw.trim();
+    const left = DETACHED.exec(line);
+    if (left) {
+      if (Number(left[1]) > 0) detached.add(`${Number(left[1])}:${left[2]}`);
+      continue;
+    }
+    const match = LINE.exec(line);
     if (!match) continue;
     const hostPid = Number(match[1]);
     const appPid = Number(match[3]);
@@ -317,11 +373,12 @@ function parse(lines: readonly string[]): FrameHostWindow[] {
       windowId,
       appPid,
       foreground: match[4] === "1",
-      title: decode(match[5]),
-      appPath: decode(match[6]),
+      minimized: match[5] === "1",
+      title: decode(match[6]),
+      appPath: decode(match[7]),
     });
   }
-  return [...frames.values()];
+  return { frames: [...frames.values()], detached };
 }
 
 /**
@@ -333,23 +390,27 @@ export function isFrameHostApp(app: { name: string; launchPath?: string | null }
   return /^applicationframehost(\.exe)?$/i.test(exe);
 }
 
+const NO_ANSWER: FrameHostAnswer = { frames: [], detached: new Set() };
+
 /** Frame-host pairings, refreshed at most every second. */
 export function createWindowsFrameHosts(probe = createResidentFrames()) {
-  let cached: { at: number; list: Promise<FrameHostWindow[]> } | undefined;
+  let cached: { at: number; answer: Promise<FrameHostAnswer> } | undefined;
+  const answer = (signal?: AbortSignal): Promise<FrameHostAnswer> => {
+    const now = Date.now();
+    if (cached && now - cached.at <= CACHE_MS) return cached.answer;
+    const entry = { at: now, answer: Promise.resolve(NO_ANSWER) };
+    // An unanswered query is served to this caller only: the next one asks again instead of
+    // believing a cached "no store app is running" that nobody answered.
+    entry.answer = probe.query(signal).then((result) => {
+      if (!result && cached === entry) cached = undefined;
+      return result ?? NO_ANSWER;
+    });
+    cached = entry;
+    return entry.answer;
+  };
   return {
-    frames(signal?: AbortSignal): Promise<FrameHostWindow[]> {
-      const now = Date.now();
-      if (cached && now - cached.at <= CACHE_MS) return cached.list;
-      const entry = { at: now, list: Promise.resolve<FrameHostWindow[]>([]) };
-      // An unanswered query is served to this caller only: the next one asks again instead of
-      // believing a cached "no store app is running" that nobody answered.
-      entry.list = probe.query(signal).then((list) => {
-        if (!list && cached === entry) cached = undefined;
-        return list ?? [];
-      });
-      cached = entry;
-      return entry.list;
-    },
+    answer,
+    frames: async (signal?: AbortSignal) => (await answer(signal)).frames,
     release: () => probe.stop(),
   };
 }

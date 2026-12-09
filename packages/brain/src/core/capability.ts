@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentRuntime, LocalToolCall } from "@pibot/agent";
 import type { Logger } from "@pibot/observability";
+import type { PolicyResult } from "@pibot/policy";
 import type {
   Approval,
   Bot,
@@ -10,6 +11,8 @@ import type {
   KernelMethodResults,
   MethodTable,
   Peer,
+  RoutineBlockedStep,
+  RoutineNonRememberableOp,
   RoutinePreauth,
   RoutinePreauthInput,
   Run,
@@ -134,6 +137,7 @@ export interface CapabilityContext {
       text: string,
       display: import("../conversations/chat/user-message-display.ts").UserMessageDisplay,
       confirmation?: import("../conversations/chat/chat-confirmation.ts").ChatConfirmation,
+      attachments?: import("@pibot/protocol-base").AttachmentInput[],
     ): Promise<KernelMethodResults["chat.send"]>;
     /**
      * The same as `groups.topics.create` with the current folders kept; refused while the
@@ -293,10 +297,33 @@ export interface UnattendedAuthorization {
     approval: Approval,
     isolated: boolean,
   ): void;
-  /** A trial run learns which operations its real gate allowed. */
+  /** A trial or first run learns which operations its real gate allowed. */
   allowed(context: ToolRunContext, prepared: PreparedTool, isolated: boolean): void;
   /** true = the parked decision allows exactly this operation, false = refuse, undefined = ask. */
   resumed(context: ToolRunContext, prepared: PreparedTool, isolated: boolean): boolean | undefined;
+  /** Public network domains pre-authorized specifically for this routine (never local/private). */
+  allowedDomains?(context: ToolRunContext): string[];
+  /** Per-routine auto-approve switch and Windows no-sandbox acknowledgement. */
+  autoApprove?(context: ToolRunContext): { enabled: boolean; windowsAcknowledged: boolean };
+  /** Audit one operation automatically allowed by the routine's auto-approve switch. */
+  auditAutoApprove?(
+    context: ToolRunContext,
+    call: Pick<LocalToolCall, "id" | "tool" | "input">,
+    result: PolicyResult,
+  ): void;
+  /** Single-use rerun allowance for a previously blocked step ("Allow and rerun this step"). */
+  rerunAllowance?(context: ToolRunContext, prepared: PreparedTool): boolean | undefined;
+  /** Record a step blocked by an unanswered / expired approval so remaining work can continue. */
+  recordBlockedStep?(
+    context: ToolRunContext,
+    step: Omit<RoutineBlockedStep, "id" | "status" | "rerunRoutineRunId" | "resolvedAt">,
+  ): void;
+  /** Record a non-rememberable operation observed during a routine's first run / trial. */
+  recordNonRememberable?(context: ToolRunContext, op: RoutineNonRememberableOp): void;
+  /** Pre-authorize specific computer apps on this routine and audit each grant. */
+  rememberComputer?(context: ToolRunContext, appIds: string[], approvalId: string): void;
+  /** Record per-app computer use allowed during a routine's first run / trial. */
+  allowedComputer?(context: ToolRunContext, appIds: string[]): void;
   audit(
     context: ToolRunContext,
     kind: "routine.preauth.allowed",
@@ -313,6 +340,9 @@ export interface UnattendedDefinition {
   botId: string;
   enabled: boolean;
   deletedAt?: string | null;
+  authorizationError?: "routine_preauth_reauthorization_required";
+  autoApprove?: boolean;
+  autoApproveWindowsAck?: boolean;
   workplace: UnattendedWorkplace;
   triggers: readonly UnattendedTrigger[];
   preauth: readonly RoutinePreauth[];

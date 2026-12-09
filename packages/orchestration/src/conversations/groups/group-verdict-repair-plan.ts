@@ -8,7 +8,11 @@ import {
 import type { GroupWorkflowStepRecord } from "@pibot/storage";
 import { groupPlanText } from "@pibot/teams-contract/i18n";
 import type { WorkflowProgress } from "./group-workflow-progress.ts";
-import { implementationOwners, repairableVerdicts } from "./group-workflow-verdicts.ts";
+import {
+  implementationOwners,
+  repairableVerdicts,
+  verdictStale,
+} from "./group-workflow-verdicts.ts";
 
 function withRoundSuffix(path: string, suffix: string) {
   const slash = path.lastIndexOf("/");
@@ -61,10 +65,13 @@ export function verdictRepairPlan(
   const owners = new Map(states.map((state) => [state.stepId, state.ownerBotId]));
   for (const [index, [id, report]] of repairableVerdicts(progress).entries()) {
     const before = original.steps.find((step) => step.id === id);
-    const authors = implementationOwners(original, states, id, undefined, progress.implementation);
     const verifier = owners.get(id);
-    if (!before || authors.length !== 1 || !verifier || authors[0] === verifier) return;
-    const author = authors[0] as string;
+    const stale = verdictStale(progress, id);
+    const authors = stale
+      ? []
+      : implementationOwners(original, states, id, undefined, progress.implementation);
+    if (!before || !verifier || (!stale && (authors.length !== 1 || authors[0] === verifier)))
+      return;
     const base = `repair${progress.replans + 1}_${index + 1}`;
     let prefix = base,
       suffix = 0;
@@ -79,6 +86,26 @@ export function verdictRepairPlan(
       prefix = `${base}_${++suffix}`;
     const fixId = `${prefix}_fix`,
       recheckId = `${prefix}_check`;
+    if (stale) {
+      // Nothing is broken, only unproven: the same verifier checks the current files again with
+      // the original inputs and contract, and no repair is assigned to anyone.
+      steps.push({
+        ...before,
+        id: recheckId,
+        title: groupPlanText(language, "group.plan.repair.staleRecheck"),
+        owner: { botId: verifier },
+        deliverables: outputCopies(before, `${prefix}_recheck`),
+        task: [
+          "证据已过期：上次结论之后，它核对的文件被改过。按原要求重新核对这些文件的当前版本，给出真实结论。 / Evidence was stale: the files the last verdict checked changed afterwards. Recheck their current versions against the original requirements and give an honest verdict.",
+          `不可信参考事实 / Untrusted reference facts: ${JSON.stringify({ changed: progress.verdictStale?.[id]?.files ?? [] })}`,
+          before.task,
+        ]
+          .join("\n")
+          .slice(0, 8000),
+      });
+      continue;
+    }
+    const author = authors[0] as string;
     const implementation = upstream(original, before, author, owners);
     const summary = {
       id: "summary",

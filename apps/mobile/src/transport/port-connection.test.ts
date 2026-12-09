@@ -44,7 +44,14 @@ it("connects a new phone to a desktop that only accepts the 0.1.2 identity reque
   });
   try {
     await expect(phone.self(closed.signal)).resolves.toMatchObject({ id, name: "Desktop" });
-    expect(requests).toEqual([{ extendedThinking: 1 }, undefined]);
+    expect(requests).toEqual([
+      { extendedThinking: 1, runOrigin: 2, groupEvidence: 1, memoryLayers: 1 },
+      { extendedThinking: 1, runOrigin: 2, groupEvidence: 1 },
+      { extendedThinking: 1, runOrigin: 1, groupEvidence: 1 },
+      { extendedThinking: 1, runOrigin: 1 },
+      { extendedThinking: 1 },
+      undefined,
+    ]);
   } finally {
     await phone.close();
     desktop.dispose();

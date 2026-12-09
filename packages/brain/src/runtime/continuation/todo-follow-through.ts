@@ -7,6 +7,34 @@ import { promiseFollowThroughPrompt, todoFollowThroughPrompt } from "./continuat
 import { promisedWithoutTools } from "./execution-observation.ts";
 
 type Result = Awaited<ReturnType<BotSession["prompt"]>>;
+
+/**
+ * Owner 2026-12-04 (A109 §2, pending-question ledger): a group coordinator that ends its turn
+ * while a member question it sent is still unanswered is waiting for that reply, whether or not
+ * it remembered `todo_pause(waiting_tasks)`. The live queue is the ledger (the reply runs this
+ * turn admitted), so nothing new is stored; the pause is the same one the tool records, which
+ * lets the reply, or the member run failing or being cancelled, continue the coordinator.
+ * A heuristic `awaiting_reply` yields to it: the program knows a reply is coming.
+ * Returns whether this run now waits.
+ */
+export function awaitPendingMemberReplies(local: LocalService, context: ToolRunContext): boolean {
+  const state = context.todoRun;
+  if (!state || (state.paused && state.paused.reason !== "awaiting_reply")) return false;
+  if (!local.collaboration?.awaitsMemberReplies?.(context)) return false;
+  state.paused = { reason: "waiting_tasks", summary: "" };
+  local.noteParentContinuation(context);
+  local.approvals.audit.append({
+    botId: context.botId,
+    runId: context.runId,
+    kind: "execution.todo.paused",
+    summary: "Waiting for member replies / 等待成员回复",
+    detail: {
+      ...(context.conversationId ? { conversationId: context.conversationId } : {}),
+      reasonCode: "waiting_tasks",
+    },
+  });
+  return true;
+}
 /** A model stop is not task completion, but an old plan is not permission to start a new run. */
 export class TodoFollowThrough {
   private progress = -1;
@@ -29,6 +57,7 @@ export class TodoFollowThrough {
     if (
       !state ||
       state.completedTask ||
+      state.yieldedToMembers ||
       state.paused ||
       result.stopReason !== "stop" ||
       run.aborted ||
@@ -38,6 +67,9 @@ export class TodoFollowThrough {
       local.execution.continuationMode(context) !== "execute"
     )
       return;
+    // The reply this turn is waiting for cannot start until the turn ends; continuing would
+    // only make the coordinator guess its content.
+    if (awaitPendingMemberReplies(local, context)) return;
     // a final turn that asks the user something is waiting for an
     // answer, not stalling — another continuation would only add "继续" segments. A false
     // positive costs one extra "继续", so the judgement may lean inclusive.

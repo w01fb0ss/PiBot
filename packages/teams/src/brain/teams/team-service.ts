@@ -29,12 +29,13 @@ import { parseTeamBytes, teamError, tightenTemplate } from "./team-import.ts";
 
 type Counts = { bots: number; groups: number; skills: number; files: number; scripts: number };
 
-/** Counts only: never names, personas, norms or skill content. */
+/** Counts and created labels: never personas, norms or skill content. */
 export function auditTeam(
   db: DatabaseSync,
   redactor: Redactor,
   input: {
     botId: string;
+    botName?: string;
     kind: "team.created" | "team.exported";
     reasonCode: string;
     target?: string;
@@ -52,6 +53,7 @@ export function auditTeam(
       actor: "user",
       reasonCode: input.reasonCode,
       ...(input.target ? { target: input.target.slice(0, 200) } : {}),
+      ...(input.botName ? { botName: input.botName.slice(0, 200) } : {}),
       botCount: input.counts.bots,
       groupCount: input.counts.groups,
       skillCount: input.counts.skills,

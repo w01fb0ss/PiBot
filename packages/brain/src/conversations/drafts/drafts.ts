@@ -3,10 +3,12 @@ import {
   ConnectorNetworkBlockedError,
   type DraftResolve,
   type DraftView,
+  type PhoneDraftReview,
   RpcError,
 } from "@pibot/protocol-base";
 import { type DraftPayload, DraftsRepo, transaction } from "@pibot/storage";
 import type { KernelRegisterRpc } from "../../core/business-rpc.ts";
+import { externalRequest } from "../../core/external-request.ts";
 import type { PreparedTool, ToolRunContext } from "../../core/local-types.ts";
 import { runPermissions } from "../../core/run-permissions.ts";
 import type { LocalService } from "../../local-service.ts";
@@ -144,6 +146,32 @@ export class DraftService {
       content: this.local.deps.redactor.redact(current.payload.content),
     };
   }
+  async phoneReview(id: string, signal: AbortSignal): Promise<PhoneDraftReview | undefined> {
+    const active = AbortSignal.any([
+      signal,
+      this.local.shutdown.signal,
+      AbortSignal.timeout(20_000),
+    ]);
+    await this.local.userSecrets.ready(active);
+    active.throwIfAborted();
+    const row = this.repo.get(id);
+    if (row?.view.status !== "pending" || Date.parse(row.view.expiresAt) <= Date.now())
+      return fail("draftUnavailable", "draft_unavailable");
+    const { target, contentDigest } = row.view.draft;
+    const { content } = row.payload;
+    const { redactor } = this.local.deps;
+    // A phone may confirm only when it can show the complete content and destination.
+    if (
+      /data:[^\s,]+;base64,|\[REDACTED\]/i.test(content + target) ||
+      /"(?:password|passphrase|secret|token|authorization|api[_-]?key|cookie)"\s*:/i.test(
+        content,
+      ) ||
+      redactor.redact(content) !== content ||
+      redactor.redact(target) !== target
+    )
+      return undefined;
+    return { kind: "draft", content, target, contentDigest };
+  }
   async status(id: string, conversationId: string, signal = this.local.shutdown.signal) {
     const active = AbortSignal.any([
       signal,
@@ -230,7 +258,8 @@ export class DraftService {
       if (name) payload.calendarPresentation.name = this.local.deps.redactor.redact(name);
     }
     // A Bot that confirms every send offers nothing to remember on its card.
-    const confirmEvery = confirmsEverySend(this.local, context.botId);
+    const confirmEvery =
+      externalRequest(this.local, context) || confirmsEverySend(this.local, context.botId);
     if (confirmEvery) draft.canRememberTarget = false;
     draft.canRememberTool =
       !confirmEvery &&
@@ -643,7 +672,13 @@ export function registerDraftRpc(handle: KernelRegisterRpc, service: DraftServic
     service.status(approvalId, conversationId, signal),
   );
   handle("drafts.list", async (params) => service.list(params));
-  handle("drafts.resolve", (params, { source, desktopMain, phone }) =>
-    service.resolve(params, "user", { desktopSend: !source && !desktopMain && !phone }),
-  );
+  handle("drafts.resolve", async (params, { source, desktopMain, phone, signal }) => {
+    if (phone && params.action === "send") {
+      const review = await service.phoneReview(params.approvalId, signal);
+      if (!review || review.contentDigest !== params.reviewedDigest)
+        throw new RpcError(-32602, "approval_changed");
+    }
+    signal.throwIfAborted();
+    return service.resolve(params, "user", { desktopSend: !source && !desktopMain && !phone });
+  });
 }

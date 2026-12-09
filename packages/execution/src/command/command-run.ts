@@ -24,6 +24,7 @@ import {
   listeningLoopbackPorts,
   namedLoopbackServices,
 } from "../sandbox/loopback-probe.ts";
+import { processInspectionItems } from "../sandbox/process-inspection.ts";
 import { classifySandboxBlock } from "../sandbox/sandbox-block.ts";
 import { verifyCommandAliases, verifyWorkspace } from "../sandbox/workspace.ts";
 import { verifyPreparedHostSsh } from "../ssh/ssh-config.ts";
@@ -38,15 +39,21 @@ import {
   dockerResources,
   invalidBoundary,
   openCommandLog,
+  stageClock,
   tempCommand,
 } from "./command-context.ts";
-import { commandFailure } from "./command-diagnostics.ts";
+import { commandFailure, snapshotReporter } from "./command-diagnostics.ts";
 import { removeHeredocLeftovers } from "./command-temp.ts";
 import { executeHostedCommand } from "./foreground-host.ts";
 import { runPromotableCommand } from "./foreground-promotion.ts";
 import { PERMISSION_OUTPUT_NOTICE, timeoutOutput } from "./output-notices.ts";
 import { consumeOutsideSandboxPermit, pinSystemFilters } from "./outside-sandbox.ts";
-import { cleanupRecord, executeProcess, type ProcessControl } from "./process.ts";
+import {
+  cleanupRecord,
+  executeProcess,
+  ProcessCleanupError,
+  type ProcessControl,
+} from "./process.ts";
 import { createRollingCommandLog } from "./rolling-command-log.ts";
 import { verifyScriptInterpreters } from "./script-interpreters.ts";
 import { verifyScriptPins } from "./script-pins.ts";
@@ -151,6 +158,8 @@ async function phaseConfig(e: Execution, roots: string[], phase?: Phase) {
       managedSkillPython: Boolean(input.skillEnv?.python),
       skillPythonPreparation: input.skillPythonPreparation,
       skillNodePreparation: input.skillNodePreparation?.envId,
+      skillToolInstall: input.skillToolInstall,
+      skillToolIds: input.skillToolIds,
     },
     {
       tempDir: resources.temp,
@@ -337,16 +346,26 @@ async function executePhase(
               signal,
             )
           : [];
+      // Their "nothing found" is not an answer, whatever the exit code; see process-inspection.ts.
+      const processes =
+        input.hostSsh || e.docker
+          ? []
+          : processInspectionItems(input.command, deps.options.platform);
       const sandboxBlock =
         result.exitCode !== null &&
         !signal.aborted &&
-        (denials || violations.length || credentials.length || namespaced.length)
+        (denials ||
+          violations.length ||
+          credentials.length ||
+          namespaced.length ||
+          processes.length)
           ? classifySandboxBlock({
               candidates: denials?.paths ?? [],
               signals: [...(denials?.signals ?? []), ...namespaced],
               violations,
               ...(listening ? { listening } : {}),
               credentials,
+              processes,
               homes: [deps.options.systemHome, r.commandHome ?? r.home],
               succeeded: result.exitCode === 0,
               command: input.command,
@@ -384,6 +403,8 @@ async function executePhase(
       denials: _unclassified,
       loginMissing: _login,
       violations: _violations,
+      cleanupUnverified,
+      cleanupRecord: unverifiedRecord,
       ...direct
     } = await executeProcess({
       shell: directDocker?.program ?? (r.env.SHELL as string),
@@ -395,6 +416,7 @@ async function executePhase(
       cwd: r.cwd,
       env: r.env,
       monitorEnv: commandMonitorEnvironment(r.env, input.secretEnv),
+      onSnapshotDiagnostic: snapshotReporter(deps.options, input.runId),
       platform: deps.options.platform,
       signal,
       log,
@@ -402,11 +424,35 @@ async function executePhase(
       onOutput: input.onOutput,
       onProcess: capture,
       onExit: input.onExit,
+      allowUnverifiedCleanup: deps.options.platform === "win32",
       beforeSpawn() {
         input.assertDockerAuthorized?.();
         input.assertAuthorized?.();
       },
     });
+    if (cleanupUnverified) {
+      const unverified = new ProcessCleanupError(
+        unverifiedRecord ?? (control ? { ...control.record(), spawnedAt: Date.now() } : undefined),
+        "unverified",
+      );
+      // Retain background drain tracking, temp-folder pinning, and diagnostic/audit logs while
+      // still returning the exited command's captured output and exit code to the Bot.
+      deps.failDrain(
+        unverified,
+        undefined,
+        cleanupRecord(unverified) ?? control?.record(),
+        input.runId,
+      );
+      commandFailure(
+        deps.options,
+        {
+          runId: input.runId,
+          stage: e.state.stage,
+          readonlyRoots: input.denyWriteRoots?.length ?? 0,
+        },
+        unverified,
+      );
+    }
     return pinnedFilters ? { ...direct, pinnedFilters } : direct;
   } catch (error) {
     if (error instanceof ExecError && error.reason === "cleanup_failed")
@@ -666,26 +712,43 @@ export function createCommandRunner(deps: CommandDependencies) {
       )
     ) {
       return runPromotableCommand(deps, input, async (signal, onProcess, onOutput, onExit) => {
-        const state: CommandStage = { stage: "workspace" };
-        await verifyWorkspace(input.rootIdentities, signal);
-        const isolation = await commandIsolation(deps, input, signal, state);
-        const resources = await commandResources(
-          deps,
-          input,
-          await deps.temps.forRun(input.runId),
-          signal,
-        );
-        return loggedCommand(
-          deps,
-          { ...input, onProcess, onOutput, onExit },
-          resources,
-          signal,
-          state,
-          isolation,
-        );
+        const clock = stageClock(deps.options, input.runId);
+        const state = clock.state;
+        try {
+          await verifyWorkspace(input.rootIdentities, signal);
+          const isolation = await commandIsolation(deps, input, signal, state);
+          const resources = await commandResources(
+            deps,
+            input,
+            await deps.temps.forRun(input.runId),
+            signal,
+          );
+          const result = await loggedCommand(
+            deps,
+            {
+              ...input,
+              onProcess,
+              onOutput,
+              onExit: () => {
+                clock.exited();
+                onExit();
+              },
+            },
+            resources,
+            signal,
+            state,
+            isolation,
+          );
+          clock.report("done");
+          return result;
+        } catch (error) {
+          clock.report("failed");
+          throw error;
+        }
       });
     }
-    const state: CommandStage = { stage: "workspace" };
+    const clock = stageClock(deps.options, input.runId);
+    const state = clock.state;
     const started = performance.now(),
       timeout = new AbortController();
     const timer = setTimeout(() => timeout.abort(), timeoutSec * 1000);
@@ -701,13 +764,20 @@ export function createCommandRunner(deps: CommandDependencies) {
       const r = await commandResources(deps, input, await deps.temps.forRun(input.runId), signal);
       const result = await loggedCommand(
         deps,
-        { ...input, onExit: clear },
+        {
+          ...input,
+          onExit: () => {
+            clear();
+            clock.exited();
+          },
+        },
         r,
         signal,
         state,
         isolation,
       );
       const timedOut = timeout.signal.aborted && result.exitCode === null;
+      clock.report("done");
       return {
         ...result,
         truncatedOutput:
@@ -719,6 +789,7 @@ export function createCommandRunner(deps: CommandDependencies) {
         durationMs: Math.round(performance.now() - started),
       };
     } catch (error) {
+      clock.report("failed");
       commandFailure(
         deps.options,
         {

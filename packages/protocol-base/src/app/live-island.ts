@@ -11,6 +11,8 @@ export const LIVE_ISLAND_KINDS = LiveIslandKindSchema.options;
 export const LiveIslandContentSchema = z.enum(["full", "avatars"]);
 export const DEFAULT_LIVE_ISLAND_OPACITY = 100;
 export const MIN_LIVE_ISLAND_OPACITY = 30;
+/** Computer-use safety floor: the control bar stays readable even when the island is dimmed. */
+export const MIN_COMPUTER_USE_ISLAND_OPACITY = 60;
 export const MAX_LIVE_ISLAND_OPACITY = 100;
 export const LiveIslandOpacitySchema = z
   .number()

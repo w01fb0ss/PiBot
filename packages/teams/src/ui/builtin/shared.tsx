@@ -10,6 +10,7 @@ import {
   avatarColors,
   avatarEyes,
   avatarShapes,
+  hostPlatform,
   useRpc,
   useSettings,
   type useT,
@@ -79,23 +80,36 @@ export function roleTone(role?: Pick<BuiltinRoleView, "avatar">): CSSProperties 
 export function permissionItems(
   role: Pick<BuiltinRoleView, "permissionOverrides">,
   t: ReturnType<typeof useT>,
+  platform = hostPlatform(),
 ): { line: string; tone: "ok" | "warn" | "danger" }[] {
+  const windows = platform === "win32";
   return CategorySchema.options.flatMap((category) => {
     const level = role.permissionOverrides[category];
-    return level
-      ? [
-          {
-            line: t("builtin.permissionLine", {
-              category: t(`permissions.category.${category}`),
-              level:
-                category === "run_command" && level === "always"
-                  ? t("builtin.permission.sandboxedCommand")
-                  : t(`permissions.level.${level}`),
-            }),
-            tone: level === "always" ? "ok" : level === "ask" ? "warn" : "danger",
-          } as const,
-        ]
-      : [];
+    if (!level) return [];
+    // Windows has no command isolation, so role commands ask before each run instead of auto-running.
+    const windowsCommand = windows && category === "run_command" && level === "always";
+    return [
+      {
+        line: t("builtin.permissionLine", {
+          category: t(`permissions.category.${category}`),
+          level:
+            category === "run_command" && level === "always"
+              ? t(
+                  windowsCommand
+                    ? "builtin.permission.windowsCommand"
+                    : "builtin.permission.sandboxedCommand",
+                )
+              : t(`permissions.level.${level}`),
+        }),
+        tone: windowsCommand
+          ? "warn"
+          : level === "always"
+            ? "ok"
+            : level === "ask"
+              ? "warn"
+              : "danger",
+      } as const,
+    ];
   });
 }
 
@@ -103,8 +117,9 @@ export function permissionItems(
 export function permissionLines(
   role: Pick<BuiltinRoleView, "permissionOverrides">,
   t: ReturnType<typeof useT>,
+  platform = hostPlatform(),
 ): string[] {
-  return permissionItems(role, t).map((item) => item.line);
+  return permissionItems(role, t, platform).map((item) => item.line);
 }
 
 // Profession icons are semantic names in the content; the app maps them to its own icon set.

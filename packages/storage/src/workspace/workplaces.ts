@@ -297,6 +297,36 @@ export class WorkplacesRepo {
     });
   }
 
+  /**
+   * Deletes records of one pool that nothing uses (same test as `remove`) and whose local folder
+   * `isGone` says no longer exists; returns how many. The caller checks the disk, this stays
+   * database-only. Only used when the pool is full, so a dead record never blocks a new folder.
+   */
+  reclaimGone(
+    botId: string,
+    association: "user" | "monitor" | "session",
+    isGone: (path: string) => boolean,
+  ): number {
+    return transaction(this.db, () => {
+      const rows = this.db
+        .prepare(
+          association === "session"
+            ? "SELECT id, path FROM working_folders WHERE bot_id=? AND association='session' AND location='local'"
+            : "SELECT id, path FROM working_folders WHERE bot_id=? AND association IN ('user','monitor') AND location='local'",
+        )
+        .all(botId) as { id: string; path: string }[];
+      const current = this.legacyCurrent(botId).currentId;
+      const remove = this.db.prepare("DELETE FROM working_folders WHERE bot_id = ? AND id = ?");
+      let removed = 0;
+      for (const row of rows) {
+        if (row.id === current || this.inUse(botId, row.id) || !isGone(row.path)) continue;
+        removed += Number(remove.run(botId, row.id).changes);
+      }
+      if (removed) this.bump(botId);
+      return removed;
+    });
+  }
+
   /** "Remove record": hides the row; the topics and routines using it keep working. */
   hide(botId: string, folderId: string): number {
     return transaction(this.db, () => {

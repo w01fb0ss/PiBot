@@ -1,5 +1,5 @@
 import type { ChatPeer } from "@pibot/client-core";
-import type { Attachment } from "@pibot/protocol";
+import type { Attachment, DraftTopicOptions } from "@pibot/protocol";
 import {
   createContext,
   type Dispatch,
@@ -15,8 +15,34 @@ import {
 
 const noAttachments: Attachment[] = [];
 
+function normalizeDraftOptions(
+  value: DraftTopicOptions | undefined,
+): DraftTopicOptions | undefined {
+  if (!value) return undefined;
+  const modelOverride = value.modelOverride;
+  const yolo = value.yolo === true ? true : undefined;
+  const windowsYoloAcknowledged = yolo && value.windowsYoloAcknowledged === true ? true : undefined;
+  if (!modelOverride && !yolo) return undefined;
+  return {
+    ...(modelOverride ? { modelOverride } : {}),
+    ...(yolo ? { yolo } : {}),
+    ...(windowsYoloAcknowledged ? { windowsYoloAcknowledged } : {}),
+  };
+}
+
+function sameDraftOptions(a: DraftTopicOptions | undefined, b: DraftTopicOptions | undefined) {
+  return (
+    a?.yolo === b?.yolo &&
+    a?.windowsYoloAcknowledged === b?.windowsYoloAcknowledged &&
+    a?.modelOverride?.provider === b?.modelOverride?.provider &&
+    a?.modelOverride?.id === b?.modelOverride?.id &&
+    a?.modelOverride?.thinkingLevel === b?.modelOverride?.thinkingLevel
+  );
+}
+
 export function createComposerDrafts() {
   const peers = new WeakMap<ChatPeer, Map<string, string>>();
+  const options = new WeakMap<ChatPeer, Map<string, DraftTopicOptions>>();
   const retries = new WeakMap<ChatPeer, Map<string, Attachment[]>>();
   const listeners = new Set<() => void>();
   return {
@@ -42,6 +68,24 @@ export function createComposerDrafts() {
         peers.set(peer, entries);
       }
       if (text) entries.set(key, text);
+      else entries.delete(key);
+      for (const notify of listeners) notify();
+    },
+    readOptions: (peer: ChatPeer, key: string) => options.get(peer)?.get(key),
+    writeOptions(
+      peer: ChatPeer,
+      key: string,
+      change: SetStateAction<DraftTopicOptions | undefined>,
+    ) {
+      let entries = options.get(peer);
+      const before = entries?.get(key);
+      const next = normalizeDraftOptions(typeof change === "function" ? change(before) : change);
+      if (sameDraftOptions(before, next)) return;
+      if (!entries) {
+        entries = new Map();
+        options.set(peer, entries);
+      }
+      if (next) entries.set(key, next);
       else entries.delete(key);
       for (const notify of listeners) notify();
     },
@@ -156,4 +200,25 @@ export function useComposerDraft(peer: ChatPeer, key: string, pendingText = "") 
     [drafts, peer, key],
   );
   return [text, setText] as const;
+}
+
+/** Per-draft topic options (model override and auto-approve) stored alongside unsent draft text. */
+export function useDraftTopicOptions(peer: ChatPeer, key: string | undefined) {
+  const drafts = useContext(Drafts);
+  if (!drafts) throw new Error("Composer draft provider unavailable");
+  const value = useSyncExternalStore(
+    drafts.subscribe,
+    () => (key ? drafts.readOptions(peer, key) : undefined),
+    () => undefined,
+  );
+  const setValue: Dispatch<SetStateAction<DraftTopicOptions | undefined>> = useCallback(
+    (change) => {
+      if (key) drafts.writeOptions(peer, key, change);
+    },
+    [drafts, peer, key],
+  );
+  const clear = useCallback(() => {
+    if (key) drafts.writeOptions(peer, key, undefined);
+  }, [drafts, peer, key]);
+  return [value, setValue, clear] as const;
 }

@@ -9,6 +9,7 @@ import {
 } from "@pibot/policy";
 import type { DraftMetadata } from "@pibot/protocol-base";
 import type { DraftPayload } from "@pibot/storage";
+import { externalRequest } from "../../core/external-request.ts";
 import type { ToolRunContext } from "../../core/local-types.ts";
 import { runPermissionSources, runPermissions } from "../../core/run-permissions.ts";
 import { runYolo } from "../../core/yolo.ts";
@@ -69,6 +70,7 @@ export function automaticDraftAllowed(
     true,
   );
   if (confirmation === "blocked") return false;
+  if (externalRequest(local, context)) return confirmedNow;
   // Before remembered tool consent, routine pre-approval, YOLO and target grants: none of them
   // answers for a Bot that confirms every send; only the person's answer to this call does.
   if (confirmsEverySend(local, context.botId)) return confirmedNow;
@@ -115,6 +117,7 @@ export async function evaluateDraft(
   const policy = await local.getPolicy(signal);
   const result = await policy.evaluate({
     botId: context.botId,
+    externalRequest: externalRequest(local, context),
     request: {
       category: "send_out",
       identity: draft.identity,

@@ -16,12 +16,12 @@ On this page:
 
 Each Bot's chats are split into **topics**. A topic has its own context and working folder.
 
-- **New topic**: click **+ New topic** at the top right. A new topic opens on a greeting page with suggestions in the interface language; click one to put it in the message box.
+- **New topic**: click **+ New topic** at the top right. A new topic opens on a greeting page with suggestions in the interface language; click one to put it in the message box. Before sending your first message, you can pick a model from the top bar and turn on Auto-approve mode from "…".
 - **Switch topics**: click the topic name under the Bot's name to open the topic list. You can search it and see Archived topics. Imported topics have a source label.
 
   ![Topic list](../images/en/topic-list.png)
 
-- **Archive**: "…" at the top right › **Archive** hides the topic and keeps its chats and attachments.
+- **Archive & delete**: "…" at the top right › **Archive** hides the topic and keeps its chats and attachments; from Archived you can restore a topic or delete it for good.
 
   ![The "…" menu](../images/en/topic-more.png)
 
@@ -51,7 +51,7 @@ Execute / Plan only shares a row with the working folder: in a new topic you can
 ## Sending, attachments and stopping
 
 - **Send**: Enter sends, Shift+Enter adds a line. ↑ / ↓ on the first or last line brings back earlier input.
-- **Attachments**: click "+" at the left of the message box › **Add attachment**.
+- **Attachments**: click "+" at the left of the message box › **Add attachment**. On macOS and Linux, Pi Bot can also read legacy Office files (`.doc`, `.xls`, `.ppt`); Windows asks you to resave them in the newer format first. Larger Chinese PDFs also convert reliably.
 - **While the Bot is busy**: click the arrow next to the send button and choose **Add to the current task** or **Handle after the current task**.
 
   ![Send options](../images/en/send-options.png)
@@ -61,7 +61,7 @@ Execute / Plan only shares a row with the working folder: in a new topic you can
 
 ### Image generation
 
-When an image Bot generates pictures, the ratio and size you ask for are passed to the image service; if the service doesn't follow them, Pi Bot crops the picture to your ratio from the center. Every generation is paid and asks you first.
+Image generation is built in. When an image Bot generates pictures, the ratio and size you ask for are passed to the image service; if the service doesn't follow them, Pi Bot crops the picture to your ratio from the center. Every generation is paid and asks you first.
 
 ### Video generation and playback
 
@@ -101,6 +101,8 @@ Every run ends with a **Work receipt** row showing commands, approvals, time and
 - **Approvals**: how many allowed and denied.
 - **Actions with side effects**: commands run, blocked steps.
 - **Cost and effort**: model, requests, cost ("Unknown" when the provider gives no pricing) and active time.
+
+- **Origin & device**: every run records where it started (desktop, phone, messaging app, Pi hand-off, routine, and so on) and which device executed it; external coding agents' reported usage (steps, commands, files changed, approvals — counts only) is listed here too.
 
 The receipt is built from this computer's records (audit, changes, approvals, budget, plan). It contains no message text or file contents.
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   type GroupPlan,
@@ -11,7 +11,7 @@ import {
 } from "../../../packages/protocol/src/index.ts";
 import { withToolDiscovery } from "../../../tools/fake-llm/tool-discovery.ts";
 import { toolLoadGroup } from "../product-tool-groups.ts";
-import { deliveryCorrectionScenario } from "./delivery-correction.ts";
+import { deliveryCorrectionScenario, fixtureArtifactCheck } from "./delivery-correction.ts";
 import { opcWeeklyReviewScenario } from "./opc-weekly-review.ts";
 import { verdictRepairScenario } from "./verdict-repair.ts";
 import type { Reply, Scenario } from "../../../tools/fake-llm/scenario.ts";
@@ -612,7 +612,14 @@ async function scenario(root: string, kind: Kind) {
             verificationOutputs.add(key);
             const reply = write();
             if (reply.toolCalls?.[0]) reply.toolCalls[0].arguments.content = "# 核对报告\nVerdict: PASS\n";
-            source.routes[route].splice(index, 0, ...withToolDiscovery([reply, done()], toolLoadGroup));
+            const artifact = dbRead(f, (db) =>
+              db.prepare("SELECT path FROM run_file_changes WHERE kind IN ('add','modify') AND path LIKE '%.md' ORDER BY rowid DESC LIMIT 1").get()?.path,
+            );
+            assert(typeof artifact === "string", "the verifier exercises an actual fixture artifact");
+            const check = { name: "run_command", arguments: { command: fixtureArtifactCheck(dirname(artifact), basename(artifact), "") } };
+            source.routes[route].splice(index, 0, ...withToolDiscovery([
+              { toolCalls: [check] }, reply, done(),
+            ], toolLoadGroup));
           }
         }
         const scripted = source.routes?.[route]?.[index];
@@ -633,7 +640,8 @@ async function scenario(root: string, kind: Kind) {
         }
         if (route === "coordinator" && text.includes(PENDING)) pendingPrompts++;
         const facts = text.lastIndexOf(REPLAN_FACTS);
-        if (text.includes('"stepId":"data","deliverableId":"output","path":"data.md"'))
+        // Inputs carry the upstream file's located path (inside the plan's output folder).
+        if (/"stepId":"data","deliverableId":"output","path":"[^"]*data\.md"/.test(text))
           dependencyPrompts++;
         if (
           route === "researcher" &&

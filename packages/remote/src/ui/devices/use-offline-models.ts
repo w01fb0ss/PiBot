@@ -1,4 +1,4 @@
-import type { MethodParams } from "@pibot/protocol";
+import { type MethodParams, RpcError, RpcErrorCodes } from "@pibot/protocol";
 import type { OfflineDeviceView } from "@pibot/remote-contract";
 import { isKeychainError, useRpc, useRpcEvent } from "@pibot/renderer-kit";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -12,40 +12,73 @@ export function useOfflineModels(deviceId: string) {
   const [saveFailed, setSaveFailed] = useState<false | "failed" | "keychain">(false);
   const lastWrite = useRef<MethodParams["remote.offline.set"] | undefined>(undefined);
   const lifetime = useRef<AbortController>(undefined);
-  const read = useRef<AbortController>(undefined);
-  const load = useCallback(async () => {
-    const owner = lifetime.current;
-    if (!peer || !owner || owner.signal.aborted) return;
-    read.current?.abort();
-    const controller = new AbortController();
-    read.current = controller;
-    try {
-      const next = await peer.call(
-        "remote.offline.get",
-        { deviceId },
-        {
-          signal: AbortSignal.any([controller.signal, owner.signal, AbortSignal.timeout(15_000)]),
-        },
-      );
-      if (read.current !== controller) return;
-      setView(next);
-      setFailed(false);
-    } catch (error) {
-      if (read.current === controller && !owner.signal.aborted)
-        setFailed(isKeychainError(error) ? "keychain" : "failed");
-    }
-  }, [peer, deviceId]);
+  const read = useRef<{ owner: AbortController; refresh: boolean }>(undefined);
+  const timedOut = useRef<AbortController>(undefined);
+  const load = useCallback(
+    async function load(): Promise<void> {
+      const owner = lifetime.current;
+      // Change events can arrive during a read; cancelling the local wait would not stop the brain's
+      // catalog work, so keep just one request in flight for this page lifetime.
+      if (!peer || !owner || owner.signal.aborted || read.current?.owner === owner) return;
+      const request = { owner, refresh: false };
+      read.current = request;
+      const timeout = AbortSignal.timeout(15_000);
+      let succeeded = false;
+      try {
+        const next = await peer.call(
+          "remote.offline.get",
+          { deviceId },
+          {
+            signal: AbortSignal.any([owner.signal, timeout]),
+          },
+        );
+        if (owner.signal.aborted) return;
+        timedOut.current = undefined;
+        setView(next);
+        setFailed(false);
+        succeeded = true;
+      } catch (error) {
+        if (!owner.signal.aborted) {
+          if (
+            timeout.aborted ||
+            (error instanceof RpcError && error.code === RpcErrorCodes.timeout)
+          )
+            timedOut.current = owner;
+          setFailed(isKeychainError(error) ? "keychain" : "failed");
+        }
+      } finally {
+        if (read.current === request) {
+          read.current = undefined;
+          // Preserve changes that arrived during a successful read without overlapping requests.
+          if (succeeded && request.refresh) void load();
+        }
+      }
+    },
+    [peer, deviceId],
+  );
   useEffect(() => {
     const owner = new AbortController();
     lifetime.current = owner;
     lastWrite.current = undefined;
+    timedOut.current = undefined;
     setView(undefined);
     void load();
     return () => owner.abort();
   }, [load]);
   // A Bot's model or a provider key changed: what the phone can use may have changed with it.
-  useRpcEvent("bots.changed", () => void load());
-  useRpcEvent("providers.changed", () => void load());
+  // After a timeout, only an explicit retry (or opening another page) should restart the read:
+  // late change events from the timed-out work must not keep the brain busy indefinitely.
+  const refresh = () => {
+    const owner = lifetime.current;
+    if (timedOut.current === owner) return;
+    if (read.current && read.current.owner === owner) {
+      read.current.refresh = true;
+      return;
+    }
+    void load();
+  };
+  useRpcEvent("bots.changed", refresh);
+  useRpcEvent("providers.changed", refresh);
   // One write at a time; the answer is the new view, so nothing is guessed on the page.
   const write = async (params: MethodParams["remote.offline.set"]) => {
     const owner = lifetime.current;

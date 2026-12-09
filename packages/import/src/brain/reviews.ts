@@ -1,11 +1,17 @@
 // Own the short-lived user approvals bound to one source and import identity.
 import { randomUUID } from "node:crypto";
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import { posix, win32 } from "node:path";
 import type { CapabilityContext } from "@pibot/brain/kit";
-import type { ImportMemoryReview, ImportPlan, ImportPreview } from "@pibot/import-contract";
+import {
+  type ImportMemoryReview,
+  type ImportPlan,
+  type ImportPreview,
+  importProjectTarget,
+} from "@pibot/import-contract";
 import type { ImportParams } from "@pibot/import-contract/full";
 import { RpcError, RpcErrorCodes } from "@pibot/protocol-base";
+import { MemoryProjectsRepo } from "@pibot/storage";
 import type { ImportStore } from "../store/index.ts";
 import type { ImportInput } from "./adapter.ts";
 import { type DistillationPlan, type DistillationScope, quoteImport } from "./distillation.ts";
@@ -24,7 +30,7 @@ import {
   reviewPlan,
 } from "./memory-review.ts";
 import type { ProjectImport, ProjectInfo, ProjectReview, ProjectReviewOutcome } from "./project.ts";
-import type { DistillationSource } from "./records.ts";
+import { type DistillationSource, redactImportText } from "./records.ts";
 import { failureReason, type ProjectPlan } from "./run.ts";
 
 const PREVIEW_MS = 90_000;
@@ -178,9 +184,54 @@ export class ImportReviews {
         redactor: this.ctx.redactor,
       }),
     );
-    const targets = await this.targets(selection, caller);
+    const { suggested, ...targets } = await this.targets(selection, caller);
+    const anyBot = bots[0];
+    if (anyBot) await this.projectMemories(review, dto, suggested, anyBot, caller);
     this.requireSelection(importId).plan = review;
     return { ...dto, ...targets };
+  }
+
+  /**
+   * Checks each project's suggested folder (the one the dialog starts with) against the memory
+   * that folder already has, so its group shows duplicates, conflicts and room like a Bot's. A
+   * folder with no project memory yet has nothing to compare and full room.
+   */
+  private async projectMemories(
+    review: ReviewedPlan,
+    dto: Awaited<ReturnType<typeof reviewPlan>>["dto"],
+    suggested: ReadonlyMap<string, string>,
+    anyBot: string,
+    signal: AbortSignal,
+  ) {
+    const repo = new MemoryProjectsRepo(this.ctx.local.deps.db);
+    const space = [...(dto.space ?? [])];
+    for (const [key, path] of suggested) {
+      const canonical = await realpath(path).catch(() => undefined);
+      signal.throwIfAborted();
+      const project = canonical ? repo.byPath(canonical) : undefined;
+      if (!project) continue;
+      const target = importProjectTarget(key);
+      const inspect = this.store.memories.inspection(anyBot, "project", project.id);
+      for (const item of dto.memories) {
+        const planned = review.memories.get(item.id);
+        if (!planned) continue;
+        const reviewed = inspect(planned.candidate);
+        if (reviewed.item.outcome === "add") continue;
+        if (reviewed.item.existingText)
+          reviewed.item.existingText = redactImportText(
+            this.ctx.redactor,
+            reviewed.item.existingText,
+          );
+        planned.known.set(target, reviewed);
+        item.known.push({
+          target,
+          outcome: reviewed.item.outcome === "conflict" ? "conflict" : "duplicate",
+          ...(reviewed.item.existingText ? { existingText: reviewed.item.existingText } : {}),
+        });
+      }
+      space.push({ target, ...this.store.memories.space(anyBot, "project", project.id) });
+    }
+    if (space.length) dto.space = space;
   }
 
   /** Work folders to offer and, per project, its ~/Documents folder, source folder and match. */
@@ -198,6 +249,8 @@ export class ImportReviews {
     signal.throwIfAborted();
     const folders = registered.filter((_, index) => present[index]);
     const projects: ImportPlan["projects"] = [];
+    /** The folder each project starts in, in the same order of preference as the dialog. */
+    const suggested = new Map<string, string>();
     for (const info of selection.projects.values()) {
       signal.throwIfAborted();
       const newPath = api.join(documentsFolder(deps), info.newName);
@@ -217,10 +270,13 @@ export class ImportReviews {
         ))
           ? info.source
           : undefined;
+      const newExists = await directory(newPath);
+      const start = match?.path ?? source ?? (info.source ? undefined : newPath);
+      if (start && (start !== newPath || newExists)) suggested.set(info.key, start);
       projects.push({
         key: info.key,
         newDisplay: displayPath(deps, newPath),
-        newExists: await directory(newPath),
+        newExists,
         ...(source ? { source: displayPath(deps, source) } : {}),
         ...(info.source && !source ? { sourceMissing: true as const } : {}),
         ...(match ? { match: match.id } : {}),
@@ -234,6 +290,7 @@ export class ImportReviews {
         display: displayPath(deps, path),
       })),
       projects,
+      suggested,
     };
   }
 

@@ -1,18 +1,29 @@
 import { type KernelMethodParams, RpcError } from "@pibot/protocol-base";
-import { ConversationsRepo, TopicsRepo, transaction } from "@pibot/storage";
+import {
+  ConversationsRepo,
+  deleteArchivedTopic,
+  TopicCleanupRepo,
+  TopicsRepo,
+  transaction,
+} from "@pibot/storage";
 import type { LocalService } from "../../local-service.ts";
 import type { ChatService } from "./chat.ts";
 
-/** Archiving changes visibility, never task lifetime or retention of the conversation. */
+/** Archiving changes visibility; deleting removes an already-archived DM topic and its files. */
 export class TopicArchiveService {
   constructor(
     private readonly local: LocalService,
     private readonly chat: ChatService,
     private readonly signal: AbortSignal,
     private readonly activeBot: (botId: string) => unknown,
+    private readonly sweepTopic: (topicId: string) => Promise<void> = async () => {},
   ) {}
 
-  private topic(botId: string, topicId: string) {
+  private topic(
+    botId: string,
+    topicId: string,
+    routineError: "topic_archive_routine" | "topic_delete_routine" = "topic_archive_routine",
+  ) {
     this.signal.throwIfAborted();
     this.activeBot(botId);
     const repo = new ConversationsRepo(this.local.deps.db);
@@ -20,7 +31,7 @@ export class TopicArchiveService {
     if (topic?.kind !== "dm" || topic.botId !== botId || repo.isInternal(topicId))
       throw new RpcError(-32602, "topic_unavailable");
     if (topic.routineId && this.routineLive(topic.routineId))
-      throw new RpcError(-32602, "topic_archive_routine");
+      throw new RpcError(-32602, routineError);
     return topic;
   }
 
@@ -33,12 +44,15 @@ export class TopicArchiveService {
     return !!routine && !routine.deletedAt;
   }
 
-  private assertIdle(topicId: string) {
+  private assertIdle(
+    topicId: string,
+    code: "topic_archive_busy" | "topic_delete_busy" = "topic_archive_busy",
+  ) {
     if (
       new TopicsRepo(this.local.deps.db).busy(topicId) ||
       this.local.background.repo.conversationBusy(topicId)
     )
-      throw new RpcError(-32011, "topic_archive_busy");
+      throw new RpcError(-32011, code);
   }
 
   async archive({ botId, topicId }: KernelMethodParams["topics.archive"]) {
@@ -71,11 +85,58 @@ export class TopicArchiveService {
     return topic;
   }
 
-  private audit(botId: string, conversationId: string, kind: "topic.archived" | "topic.restored") {
+  async delete({ botId, topicId }: KernelMethodParams["topics.delete"]) {
+    const initial = this.topic(botId, topicId, "topic_delete_routine");
+    if (!initial.archivedAt) throw new RpcError(-32602, "topic_delete_not_archived");
+    this.assertIdle(topicId, "topic_delete_busy");
+    // Share the admission barrier so a concurrent send, restore or workplace change cannot race.
+    await this.chat.changeTopicWorkplace(botId, topicId, async () => {
+      transaction(this.local.deps.db, () => {
+        const current = this.topic(botId, topicId, "topic_delete_routine");
+        if (!current.archivedAt) throw new RpcError(-32602, "topic_delete_not_archived");
+        this.assertIdle(topicId, "topic_delete_busy");
+        let manifest: ReturnType<typeof deleteArchivedTopic>;
+        try {
+          manifest = deleteArchivedTopic(this.local.deps.db, botId, topicId);
+        } catch (error) {
+          if (
+            error instanceof TypeError &&
+            (error.message === "topic_delete_busy" ||
+              error.message === "Cancel pending approvals before deletion")
+          )
+            throw new RpcError(-32011, "topic_delete_busy");
+          throw error;
+        }
+        if (
+          manifest.sessionFiles.length > 0 ||
+          manifest.attachments.length > 0 ||
+          manifest.attachmentPaths.length > 0
+        ) {
+          new TopicCleanupRepo(this.local.deps.db).enqueue(botId, topicId, manifest);
+        }
+        this.audit(botId, topicId, "topic.deleted");
+      });
+    });
+    this.changed(botId);
+    this.local.deps.peer.emit("inbox.changed", {});
+    await this.sweepTopic(topicId);
+    return { ok: true as const };
+  }
+
+  private audit(
+    botId: string,
+    conversationId: string,
+    kind: "topic.archived" | "topic.restored" | "topic.deleted",
+  ) {
     this.local.approvals.audit.append({
       botId,
       kind,
-      summary: kind === "topic.archived" ? "Topic archived" : "Topic restored",
+      summary:
+        kind === "topic.archived"
+          ? "Topic archived"
+          : kind === "topic.restored"
+            ? "Topic restored"
+            : "Topic deleted",
       detail: { conversationId, actor: "user" },
     });
   }

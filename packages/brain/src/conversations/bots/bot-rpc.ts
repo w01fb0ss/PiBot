@@ -22,6 +22,10 @@ export function registerBotRpc(
   handle("topics.list", async (params) => bots.topics(params));
   handle("topics.archive", (params) => bots.topicArchive.archive(params));
   handle("topics.restore", (params) => bots.topicArchive.restore(params));
+  handle("topics.delete", async (params, { signal }) => {
+    await waitForSessionRecovery(signal);
+    return bots.topicArchive.delete(params);
+  });
   handle("topics.rename", (params) => bots.renameTopic(params));
   handle("topics.create", ({ botId }) => bots.newTopic(botId));
   handle("topics.switch", ({ botId, topicId }) => bots.switchTopic(botId, topicId));

@@ -2,6 +2,7 @@ import type { TranslationKey, TranslationVars } from "@pibot/i18n";
 import { useAction, useNavigation, useRpc, useRpcEvent, useSettings } from "@pibot/renderer-kit";
 import type {
   SkillCompatibilityEntry,
+  SkillImportDetails,
   SkillLinkOrigin,
   SkillManagedRuntime,
   SkillRuntimeStatus,
@@ -17,6 +18,7 @@ import {
   skillError,
 } from "./presentation.ts";
 import { SkillFileList } from "./SkillFileList.tsx";
+import { SkillProgramSetup } from "./SkillProgramSetup.tsx";
 import { SkillSecretBindings } from "./SkillSecretBindings.tsx";
 import { SkillUpdateDialog } from "./SkillUpdateDialog.tsx";
 import styles from "./skills.module.css";
@@ -92,6 +94,61 @@ function compatibilityText(t: T, entry: SkillCompatibilityEntry) {
   if (entry.code === "allowed_tools" && entry.params.tools?.length)
     return t("skills.compatibility.allowed_tools.values", vars);
   return t(`skills.compatibility.${entry.code}` as TranslationKey, vars);
+}
+
+function CliDependency({
+  program,
+  botId,
+  skillName,
+  onResolved,
+}: {
+  botId: string;
+  skillName: string;
+  program: NonNullable<SkillImportDetails["cliPrograms"]>[number];
+  onResolved(): void;
+}) {
+  const { t } = useSettings();
+  const navigation = useNavigation();
+  // The card below already says the program is here once it installs or turns up; the
+  // "not found" line above it must not wait for the details to be read again.
+  // Tied to the read it answered, so a fresh read that says otherwise is shown as it is.
+  const read = `${program.status}\n${program.managed?.version ?? ""}`;
+  const [resolvedRead, setResolvedRead] = useState<string>();
+  const resolved = resolvedRead === read;
+  return (
+    <div>
+      {!program.managed && !resolved && !(program.status === "missing" && program.offer) && (
+        <p className={styles.note}>
+          {t(`skills.preview.cli.${program.status}`, { name: program.name })}
+        </p>
+      )}
+      {(program.status !== "found" || program.managed) && (
+        <SkillProgramSetup
+          botId={botId}
+          skillName={skillName}
+          program={program}
+          onResolved={() => {
+            setResolvedRead(read);
+            onResolved();
+          }}
+        />
+      )}
+      {program.configFolder && (
+        <>
+          <p className={styles.note}>
+            {t("skills.preview.cli.configFolder", { path: program.configFolder })}
+          </p>
+          <Button
+            variant="secondary"
+            className={styles.mini}
+            onClick={() => navigation.openBotPermissions(botId)}
+          >
+            {t("skills.preview.cli.openPermissions")}
+          </Button>
+        </>
+      )}
+    </div>
+  );
 }
 
 function reasonText(t: T, reason: string | null) {
@@ -776,6 +833,36 @@ export function SkillDetailExtras({
             >
               {t("skills.runtime.retry")}
             </Button>
+          </div>
+        </section>
+      )}
+
+      {!!resourceRead.data?.cliPrograms?.length && !resourceRead.error && (
+        <section className={styles.card}>
+          <div className={styles.cardHead}>{t("skills.preview.cli.title")}</div>
+          <div className={styles.cardBody}>
+            {resourceRead.data.cliPrograms.map((program) => (
+              <CliDependency
+                key={program.name}
+                program={program}
+                botId={botId}
+                skillName={name}
+                onResolved={resourceRead.load}
+              />
+            ))}
+            {resourceRead.data.cliPrograms.every(
+              (program) => program.status === "found" || !!program.managed,
+            ) && (
+              <Button
+                variant="secondary"
+                className={styles.mini}
+                loading={resourceRead.loading}
+                disabled={resourceRead.loading}
+                onClick={resourceRead.load}
+              >
+                {t("skills.preview.cli.refresh")}
+              </Button>
+            )}
           </div>
         </section>
       )}

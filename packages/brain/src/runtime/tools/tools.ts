@@ -3,6 +3,7 @@ import { type LocalToolCall, type LocalToolDefinition, localToolIdentity } from 
 import { PatchFormatError, parsePatch } from "@pibot/execution";
 import type { PolicyRequest } from "@pibot/policy";
 import {
+  AskUserToolSchema,
   type CapabilityToolRegistry,
   CHAT_SEARCH_TARGET,
   GroupPlanToolDeclarationSchema,
@@ -20,6 +21,7 @@ import {
   MemoryNoteSchema,
   MemorySchema,
   MemoryScopeSchema,
+  MemoryTypeSchema,
   normalizeComputerInput,
   normalizeTodoPauseInput,
   optionalPageOffset,
@@ -35,7 +37,6 @@ import {
   TodoPauseSchema,
   TodoPauseToolDeclarationSchema,
   TodoUpdateSchema,
-  UserQuestionSchema,
 } from "@pibot/protocol-base";
 import { z } from "zod";
 import { computerPolicyRequest } from "../computer/computer-grants-policy.ts";
@@ -157,6 +158,9 @@ const schemas = {
     scope: MemoryScopeSchema.optional(),
     text: MemorySchema.shape.text,
     category: MemoryCategorySchema,
+    memoryType: MemoryTypeSchema.nullable().optional(),
+    sessionOnly: z.boolean().optional(),
+    conditionNote: MemoryNoteSchema.nullable().optional(),
     why: MemoryNoteSchema.optional(),
     how: MemoryNoteSchema.optional(),
   }),
@@ -166,6 +170,8 @@ const schemas = {
       id: IdSchema,
       text: MemorySchema.shape.text.optional(),
       category: MemoryCategorySchema.optional(),
+      memoryType: MemoryTypeSchema.nullable().optional(),
+      conditionNote: MemoryNoteSchema.nullable().optional(),
       why: MemoryNoteSchema.nullable().optional(),
       how: MemoryNoteSchema.nullable().optional(),
     })
@@ -183,13 +189,13 @@ const schemas = {
     scope: MemoryScopeSchema.optional(),
     limit: z.number().int().min(1).max(20).optional(),
   }),
-  memory_read: z.strictObject({ scope: MemoryScopeSchema.optional(), id: IdSchema }),
+  memory_get: z.strictObject({ scope: MemoryScopeSchema.optional(), id: IdSchema }),
   list_dir: z.strictObject({ path, depth: z.number().int().min(1).max(3).optional() }),
   personal_todo: PersonalTodoToolSchema,
   todo_list: z.strictObject({}),
   todo_update: TodoUpdateSchema,
   todo_pause: TodoPauseSchema,
-  ask_user: UserQuestionSchema,
+  ask_user: AskUserToolSchema,
   find_files: z.strictObject({
     pattern: z.string().trim().min(1).max(500),
     path: path.optional(),
@@ -321,7 +327,7 @@ export const delegatedKernelToolNames = [
   "memory_update",
   "memory_remove",
   "memory_search",
-  "memory_read",
+  "memory_get",
 ] as const satisfies readonly KernelToolName[];
 export type DelegatedKernelToolName = (typeof delegatedKernelToolNames)[number];
 const delegatedKernelTools = new Set<string>(delegatedKernelToolNames);
@@ -354,9 +360,9 @@ const descriptions = {
   todo_update:
     "Only for work with three or more distinct steps or that must continue across runs; a one- or two-step request (write one file, answer, run one command) needs no plan, just do it. Pass expectedVersion from the runtime state’s plan data (or todo_list); reread on conflict, never overwrite. Keep existing step IDs; new IDs are distinct short strings or UUIDs. Complete only from observed results. No cross-topic writes or mode/permission changes.",
   ask_user:
-    "Ask the user for a genuinely blocking new decision with a visible choice card. Provide prompt, 2–4 distinct options (stable id, label, effects description), recommendedId. Free-text answers supported. No TODO plan required; ask one blocking decision at a time. After success wait for the answer, never guess or execute dependent work. Do not re-ask authorized choices; this grants no operation permission. Not available to internal children or routines; report blockers to the parent instead.",
+    "Ask the user for a genuinely blocking new decision with a visible choice card. Provide prompt, 2–4 distinct options (stable id, label, effects description), recommendedId. Free-text answers supported. No TODO plan required; ask one blocking decision at a time. After success wait for the answer, never guess or execute dependent work. Do not re-ask authorized choices; this grants no operation permission. In a group set groupDecision to scope, security, permission, or irreversible. Keep sequencing, retries, and format choices within the group. Actual approvals always use the requested tool's own policy card. Not available to internal children or routines; report blockers to the parent instead.",
   todo_pause:
-    'Pause follow-through with only reason and a short summary. reason must be blocked/review/checkpoint/waiting_tasks/awaiting_reply (you asked the user an open question and wait for the reply); do not include question or use needs_user. Call once, then end the reply. Example: {reason:"checkpoint",summary:"Requested work delivered; remaining work retained."}. Use ask_user for a genuinely new user decision; never invent a question to pause, re-ask authorized choices or use questions for permission approval. Children/routines report blockers to parents. waiting_tasks requires active independent children: yield until drain; never compete for their folder lock. blocked/review/checkpoint stop; ordinary waiting or multi-package work is not review. Cancels neither tools nor children. Plan updates enable bounded follow-through for this run; reading an old plan does not.',
+    'Pause follow-through with only reason and a short summary. reason must be blocked/review/checkpoint/waiting_tasks/awaiting_reply (you asked the user an open question and wait for the reply); do not include question or use needs_user. Call once, then end the reply. Example: {reason:"checkpoint",summary:"Requested work delivered; remaining work retained."}. Use ask_user for a genuinely new user decision; never invent a question to pause, re-ask authorized choices or use questions for permission approval. Children/routines report blockers to parents. waiting_tasks requires active independent children, a queued ask_bot reply or active assigned member work: yield until they finish; never compete for their folder lock. Do not use blocked when a member already owns a choice card; yield with waiting_tasks instead. blocked/review/checkpoint stop; ordinary waiting or multi-package work is not review. Cancels neither tools nor children. Plan updates enable bounded follow-through for this run; reading an old plan does not.',
   image_result:
     "Inspect/resend/save an existing generated image by delivered sourceRunId; no generation/paid call. Use instead of image Bot assignments for delivery/status/forward/save; new generation (including batch or compare) uses assign_task/ask_bot. Group sources must be published here; DM sources must be yours. Save retries keep destination and require current write permission. Resend shares the managed attachment locally only.",
   read_messages:
@@ -374,9 +380,9 @@ const descriptions = {
   reveal_in_folder:
     "Show a file selected in its folder, or open a folder in Finder/Explorer/Files, instead of computer use. Use only for a user request to open/show a file or folder, never unsolicited deliveries. Only narrow explicit commands can proceed under read-file policy directly; other wording requires the user's one-time confirmation. Unavailable in routines, member subtasks and automatic continuations. Path must exist inside this run's readable folders; never opens or runs the file.",
   group_plan:
-    "Coordinator submits {plan:{name,estimatedCostUsd,requiresConfirmation?,steps}} before multi-member group work; work one person can finish alone may be done directly. Each step: id,title,owner:{botId}|{role},task,method?,dependsOn,inputs:[{stepId,deliverableId}],deliverables:[{id,path,kind,sections?}],acceptance:[{id,check,deliverable?,text?}],maxFixRounds; an image member's step also takes images:{ratio?,size?,prompts?} and delivers one picture file per prompt. Write each task as 2–5 short Markdown bullet points ('- ...'), one concrete action each. Deliverable paths are relative to the step artifact folder (e.g. report.md); do not prepend the workplace or output root. Up to 20 steps; outputs require automatic exists/sections/citations checks. method names the owner's method; the program adds its deliverables and acceptance. Accepted plans and user-requested rewrites allow two rewrites. Format errors have a separate six-attempt limit; feedback reports remaining attempts. At either limit wait for the user's program card. Extending permits planning only; solo execution requires the explicit solo choice. Set requiresConfirmation:true whenever the user asks to review/confirm first or you promise to wait. These and complex plans wait for the user's Start/Modify card. Only the program dispatches admitted plans; never bypass with assign_task. Estimates never grant budget or permissions.",
+    "Coordinator submits {plan:{name,estimatedCostUsd,requiresConfirmation?,steps}} before multi-member group work; work one person can finish alone may be done directly. Each step: id,title,owner:{botId}|{role},task,method?,dependsOn,inputs:[{stepId,deliverableId}],deliverables:[{id,path,kind,sections?}],acceptance:[{id,check,deliverable?,text?}],maxFixRounds; an image member's step also takes images:{ratio?,size?,prompts?} and delivers one picture file per prompt. Write each task as 2–5 short Markdown bullet points ('- ...'), one concrete action each. Deliverable paths are relative to the step artifact folder (e.g. report.md); do not prepend the workplace or output root. Up to 20 steps; outputs require automatic exists/sections/citations checks. method names the owner's method; the program adds its deliverables and acceptance. Accepted plans and user-requested rewrites allow two rewrites. Format errors have a separate six-attempt limit; feedback reports remaining attempts. At either limit wait for the user's program card. Extending permits planning only; solo execution requires the explicit solo choice. Set requiresConfirmation:true whenever the user asks to review/confirm first or you promise to wait. These and complex plans wait for the user's Start/Modify card. Only the program dispatches admitted plans; never bypass with assign_task. Estimates never grant budget or permissions. For computer-use screenshot evidence, do not require a PNG file: the screenshot tool records an observation, not a workplace file. Require a short Markdown description with check=exists and text starting with \"Screenshot evidence:\" (or \"截图凭证：\"). The member writes the description; the program also requires a recorded screenshot from delivery_evidence. Use one such screenshot criterion per capture step. A screenshot criterion requires an actual screenshot from that step, not a command or a claimed capture. Only request a screenshot file if the chosen method can really export one.",
   assign_task:
-    "Coordinator assigns NEW member work. Default serial: group root/write locks, dependents after prerequisite delivery. parallel: independent concurrent code writes in isolated Git worktrees only; non-Git serial. Review/drain before explicit finish_task(integrate=true) under current approvals; completion is not merge authorization. Duplicate normalized open title: remind via ask_bot. Multi-mentions: answer your part, do not reassign. Attachments use source IDs. Queued: yield, never poll. Keep IDs/tool names internal. Structured hand-off (optional, serial): workflow runs the member's contract skill (inputs default to yours); expectedOutput.files relative to this period's workflow folder (e.g. data.md), or to the primary folder outside a workflow; doneWhen.acceptance = that skill's acceptance ids, doneWhen.condition = what you judge at sign-off. On completion the program checks files/acceptance, sends an unmet result back once, then stops for the user; you get paths and check results. Hand-offs do not spend automatic rounds." +
+    "Coordinator assigns NEW member work. For lightweight work, give ready inputs and optional expectedOutput; doneWhen.checks accepts deliverables and criteria for program-measurable artifact checks. Report those facts and leave minor format differences to the coordinator. Use a strict plan for independent verdicts. Default serial: group root/write locks, dependents after prerequisite delivery. parallel: independent concurrent code writes in isolated Git worktrees only; non-Git serial. Review/drain before explicit finish_task(integrate=true) under current approvals; completion is not merge authorization. Duplicate normalized open title: remind via ask_bot. Multi-mentions: answer your part, do not reassign. Attachments use source IDs. Queued: yield, never poll. Keep IDs/tool names internal. Structured hand-off (optional, serial): workflow runs the member's contract skill (inputs default to yours); expectedOutput.files relative to this period's workflow folder (e.g. data.md), or to the primary folder outside a workflow; doneWhen.acceptance = that skill's acceptance ids, doneWhen.condition = what you judge at sign-off. On completion the program checks files/acceptance, sends an unmet result back once, then stops for the user; you get paths and check results. Hand-offs do not spend automatic rounds." +
     IMAGE_GENERATION_GUIDANCE,
   ask_bot:
     "Ask/remind a member in their task thread; normal reply completes it. taskId disambiguates open tasks. Do not repeat while they answer. Queued: yield, never poll. No extra permissions; keep IDs/tool names internal." +
@@ -393,7 +399,7 @@ const descriptions = {
     // The dev Bot read files with cat/sed via run_command, 2.3 s each against 0.8 s for
     // read_file. Claude Code and Codex steer the model the same way.
     "On Windows, use PowerShell 5.1 syntax. Chain with `;` or use separate calls, and check `$LASTEXITCODE` before dependent commands. `&&` and `||` are syntax errors.\nenv may map safe variable names to full browser secret handles, e.g. {TOKEN: «secret:h…»}; no plaintext env. Local foreground only; every use asks with source and command destination, never remember/YOLO/routine. No handle substitution in command text or files. Secret-consuming output is re-masked before logs/model; scanner failure returns secret_output_withheld. To read, list or search files use read_file / list_dir / find_files / search_text, not cat/sed/head/ls/grep/find: they are faster (no sandbox start) and can be called in parallel. Run via Pi Bot policy/isolation (default 120s, max 600s; eligible local foreground commands move the SAME process to background at timeout, preserving output and continuing on completion; when the 3/Bot limit is full, or for runner/ACP, Docker and managed Git, timeout stops the command with partial output). Servers/watchers: background=true, never &/nohup; returns ID/log/ports for background_command, max 3/Bot. Not in routines; background timeoutSec ignored. Background total lifetime starts at command launch (default 2 hours, configurable in Settings); promotion never resets it. Bind 127.0.0.1 only; other binds or 3 failed listener checks stop the server (listener_check_failed). Foreground cannot listen. The command proxy blocks local/private targets, including DNS answers, even with all-network access; only explicit network-list entries allow them, and a local-network host the command names literally (curl http://192.168.1.1, nc 10.0.0.5 80) asks the user once per host and task, then stays reachable for the run. Routes, ARP, Wi-Fi state and ping do not work in the sandbox: use local_network. Own servers use browser_open http://localhost:<port>/.\nDocker: docker=true requests high privilege only after user enables Local Docker/selects runtime; never grants it. Foreground only, no routines. One literal command; no shell operators/expansion or --host/--context/--config. macOS: selected Unix socket; Linux/Windows: dedicated non-shell unisolated channel. Linux/macOS always ask; Windows follows command permission/YOLO after enablement. Host mounts/network accessible: no host credentials, sudo/chmod, remote TCP, sandbox bypass or automatic volume deletion. Containers may outlive grants; runtime app open is not daemon readiness.\nGit: use a literal git init in the primary work folder, optionally after cd or before further commands joined by &&. Pi Bot supplies a default commit identity when the repo has none. Use git add and git commit directly. Runtime failure does not prove OS ACL/global-permission failure; do not memorize that diagnosis.\nWrites outside the workplace: the user confirms each such call (allow once only) and only the paths shown become writable for that call. cwd selects the execution directory and may point to a read-only reference folder; it does not request write permission. For read-only queries omit writePaths or use []; never send relative placeholders such as ignore. Nonempty writePaths (max 8) must contain explicit absolute paths for the target platform: POSIX /path, Windows drive-absolute C:\\path or complete UNC \\\\server\\share; not C:foo or a single-rooted backslash path. These are actual write declarations, never cwd or a way to ignore restrictions. Keep any real write targets. writePaths declares writes the command line does not show, e.g. npm cache clean, go clean -modcache, pnpm store prune, brew cleanup: list the cache folders. Root, the home folder itself, system folders, Pi Bot data and credential stores are always refused. outsideSandbox=true: only right after this same command (same cwd) was blocked by the sandbox in this run and the result offered it; the user confirms each run, which has no file or network isolation. Never use it to skip writePaths or a controlled recipe.\nWindows always runs the command in Windows PowerShell 5.1, never PowerShell 7: `&&` and `||` are syntax errors (use `;` or separate commands, and check `$LASTEXITCODE` instead), and `>` still writes UTF-16 (use `| Out-File -Encoding utf8` for a UTF-8 file). File cmdlets default to UTF-8, and the exit code is the command's own." +
-    '\nRun tests and validation commands directly, with the directory in cwd. Let the command return its own exit code. Inspect the captured output afterward instead of appending echo or piping the check through tail.\nOn Windows, use list_dir, read_file, find_files or search_text first. If a file read or listing needs PowerShell, use one read-only cmdlet with a literal path (e.g. Get-ChildItem "<path>"). Avoid variables, arrays and loops.',
+    "\nRun tests and validation commands directly, with the directory in cwd. Let the command return its own exit code. Inspect the captured output afterward instead of appending echo or piping the check through tail.\nOn Windows, use list_dir, read_file, find_files or search_text first. Read-only PowerShell, including variables, pipelines and ForEach-Object, runs normally; writes and deletes may ask first.",
   background_command:
     "When no independent work remains, end the turn and tell the user the task is running and you will continue on completion. Do not output/wait-loop for long tasks; wait is only for short waits (max 60s). Manage only your background commands: list returns status/ports; wait with id waits for new output, command end or seconds (default 30; 1–60, or up to 600 with until: end), then returns recent untrusted output and Ended. Use wait for progress, never repeatedly call output. To wait for a command to finish (for example a check moved to the background), call wait once with until: end and seconds up to 600 instead of repeating short waits; until: output (default) also returns on new output and is capped at 60s. output with id reads the current tail immediately; stop with id stops its process tree. Waiting is cancellable and makes no model requests. No approval is needed.",
   write_stdin:
@@ -409,9 +415,9 @@ const descriptions = {
   memory_remove:
     "Remove one note by ID from scope user/bot/group; without scope, resolve its ID within this run’s visible scopes. In ask mode this creates an indefinite proposal.",
   memory_search:
-    "Search saved memory notes by keyword across this run’s visible scopes (user, this Bot, this group, this project); returns id, scope, category and a short snippet. The query is literal text, not a search expression. Use it when the note you need is not in the injected memory catalog.",
-  memory_read:
-    "Read one saved note in full by ID from this run’s visible scopes, including its why/how fields. Catalog previews and search snippets are summaries, not the full note. Before answering with specific numbers, names or steps from memory, use this tool with the matching id to verify the original; do not infer or fill in missing details from previews. Use an id shown in the memory catalog or returned by memory_search.",
+    "Search saved memory notes by keyword in this run’s visible larger notebooks; returns id, scope, category and a short snippet. The query is literal text, not a search expression. Use it to find a saved note omitted from the current context.",
+  memory_get:
+    "Read one saved note in full by ID from this run’s visible larger notebooks, including its why/how fields. Use an id in the current memory context or returned by memory_search. Verify exact details in the original note before relying on a search snippet.",
   list_dir:
     "List a directory (up to 500 entries, depth 1–3). Relative paths use the current workplace.",
   read_file:
@@ -606,6 +612,7 @@ export function toolInputFailure(
   // output-token limit mid-call. Size the recovery chunk from the actual model budget instead of
   // teaching every model the same arbitrary 80-line file split.
   if (
+    tool !== "todo_pause" &&
     input !== null &&
     typeof input === "object" &&
     !Array.isArray(input) &&
@@ -730,7 +737,7 @@ export function policyRequest(
     input.tool === "todo_pause" ||
     input.tool === "ask_user"
   )
-    return { category: "planning" };
+    return { category: "planning", ...(input.tool === "personal_todo" ? { ownerOnly: true } : {}) };
   // Logging in is judged on the current page, scoped to the saved site (local-prepare).
   if (input.tool === "browser_login") {
     if (!browserUrl || !loginSite) throw new Error("Browser login page required");
@@ -827,7 +834,7 @@ export function policyRequest(
     };
   // Reading the Bot's own notes reaches nothing new, so it is allowed like its background
   // commands rather than asking the user.
-  if (input.tool === "memory_search" || input.tool === "memory_read")
+  if (input.tool === "memory_search" || input.tool === "memory_get")
     return { category: "memory_read" };
   if (input.tool === "web_search")
     throw new Error("Search policy requires the configured endpoint");
@@ -872,6 +879,7 @@ export function toolSummary(
   call: LocalToolCall,
   redactor: { redact(text: string): string },
   registry: CapabilityToolRegistry,
+  resolveAppName?: (appId: string) => string | undefined,
 ): string {
   const failure = toolInputFailure(call.tool, call.input, registry);
   if (failure) return failure.code === "unknown_tool" ? "unknown_tool" : call.tool;
@@ -879,12 +887,16 @@ export function toolSummary(
   if (call.tool === "browser_request" || call.tool === "browser_secret") return call.tool;
   if (call.tool === "write_stdin")
     return `write_stdin: ${call.input.id} (${Buffer.byteLength(call.input.text as string)} bytes${call.input.eof ? ", EOF" : ""})`;
+  const appTarget =
+    typeof call.input.app === "string"
+      ? (resolveAppName?.(call.input.app) ?? call.input.app)
+      : call.input.app;
   const target =
     call.tool === "find_files"
       ? call.input.pattern
       : call.tool === "search_text" || call.tool === "web_search"
         ? call.input.query
-        : (call.input.path ?? call.input.command ?? call.input.url ?? call.input.app);
+        : (call.input.path ?? call.input.command ?? call.input.url ?? appTarget);
   return redactor
     .redact(`${call.tool}${typeof target === "string" ? `: ${target}` : ""}`)
     .slice(0, 1000);
@@ -912,6 +924,8 @@ export function blockedReason(reason: string, category?: PolicyRequest["category
   if (Object.hasOwn(knowledgeReasons, reason)) return `${reason}: ${knowledgeReasons[reason]}`;
   if (reason === "settings_security_unattended")
     return "无人值守运行不能修改安全设置 / Unattended runs cannot change security settings.";
+  if (reason === "external_request_owner_only")
+    return "只有主人才能执行此操作。请让主人在 Pi Bot 中操作。 / Only the owner can take this action. Ask the owner to do it in Pi Bot.";
   if (reason === "pi_manager_main_only")
     return "只有默认 Pi 在和用户的私聊里能用这个工具 / Only the default Pi can use this tool, in its own chat with the person";
   if (

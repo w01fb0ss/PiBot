@@ -133,7 +133,14 @@ export function ConversationImportDialog({ open, close }: { open: boolean; close
       projects: draft.projects,
       memories: draft.memories
         .filter((memory) => draft.memoryOn(memory))
-        .map((memory) => ({ id: memory.id, target: draft.memoryTarget(memory) })),
+        .map((memory) => {
+          const layer = draft.memoryLayer(memory);
+          return {
+            id: memory.id,
+            target: draft.memoryTarget(memory),
+            ...(layer === "resident" || layer === "reference" ? { layer } : {}),
+          };
+        }),
       persona:
         draft.persona.on && draft.persona.review
           ? { reviewId: draft.persona.review.reviewId, botId: draft.persona.botId }

@@ -60,6 +60,28 @@ export class ImportedSkillCopiesRepo {
         .get(id)?.n ?? 0,
     );
   }
+  /** Every recorded copy of this installation's skills, deleted copies included. */
+  copies(id: string) {
+    return this.db
+      .prepare(`SELECT skill_path,target_kind,target_id,bot_id,skill_id FROM plugin_skill_copies
+      WHERE installation_id=?`)
+      .all(id)
+      .map((row) => ({
+        path: String(row.skill_path),
+        groupId: row.target_kind === "group" ? String(row.target_id) : undefined,
+        botId: String(row.bot_id),
+        skillId: String(row.skill_id),
+      }));
+  }
+  /** The still-installed package a skill copy was made from, if any. */
+  installationOfSkill(skillId: string): string | undefined {
+    const row = this.db
+      .prepare(`SELECT c.installation_id FROM plugin_skill_copies c
+      JOIN plugin_installations p ON p.id=c.installation_id
+      WHERE c.skill_id=? AND p.status='installed' ORDER BY c.created_at DESC LIMIT 1`)
+      .get(skillId);
+    return row ? String(row.installation_id) : undefined;
+  }
   /** Number of this installation's skills whose target already held an older copy. */
   updateCount(id: string) {
     return Number(
@@ -76,12 +98,21 @@ export class ImportedSkillCopiesRepo {
       AND target_kind||':'||target_id||':'||bot_id>? ORDER BY cursor LIMIT 50`)
       .all(id, after) as unknown as (SkillCopyTarget & { cursor: string })[];
   }
-  has(key: SkillCopyKey) {
-    return !!this.db
+  /** Points a recorded copy at a fresh skill, after the one it named was deleted. */
+  rerecord(key: SkillCopyKey, digest: string, skillId: string) {
+    this.db
+      .prepare(`UPDATE plugin_skill_copies SET content_hash=?,skill_id=?,created_at=?,available_hash=NULL
+      WHERE installation_id=? AND skill_path=? AND target_kind=? AND target_id=? AND bot_id=?`)
+      .run(digest, skillId, new Date().toISOString(), ...key);
+  }
+  /** The skill a recorded copy became (the earlier copy's id when that one was reused). */
+  skillIdOf(key: SkillCopyKey): string | undefined {
+    const row = this.db
       .prepare(
-        `SELECT 1 FROM plugin_skill_copies WHERE installation_id=? AND skill_path=? AND target_kind=? AND target_id=? AND bot_id=?`,
+        `SELECT skill_id FROM plugin_skill_copies WHERE installation_id=? AND skill_path=? AND target_kind=? AND target_id=? AND bot_id=?`,
       )
       .get(...key);
+    return row ? String(row.skill_id) : undefined;
   }
   record(key: SkillCopyKey, digest: string, skillId: string, availableHash: string | null = null) {
     this.db

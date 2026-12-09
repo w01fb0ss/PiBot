@@ -99,6 +99,9 @@ export function toComputerError(
   const axMapped = ax ? AX_ERRORS[ax] : undefined;
   if (axMapped) return as(axMapped[0], axMapped[1]);
   if (STALE.test(c)) return as("stale_element", c);
+  // Cua refuses a coordinate action before sending it when its snapshot of the window has no
+  // picture; to the model that is an expired screenshot, not a driver failure.
+  if (/^(?:screenshot|zoom)_context_missing$/.test(c)) return as("stale_screenshot", c);
   if (BACKGROUND_REFUSED.test(c) || c === "select_menu_would_raise_window")
     return as("needs_foreground", "background_unsupported");
   if (PERMISSION.test(c)) return as("permission_missing", c);

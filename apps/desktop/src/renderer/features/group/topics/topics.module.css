@@ -90,5 +90,5 @@
   transition: background-color 150ms ease;
 }
 .item[aria-current="true"] {
-  background: color-mix(in srgb, var(--avatar-teal) 12%, transparent);
+  background: color-mix(in srgb, var(--chat-c, var(--avatar-teal)) 12%, transparent);
 }

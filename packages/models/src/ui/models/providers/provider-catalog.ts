@@ -135,3 +135,28 @@ export function groupedProviderCatalog(providers: Provider[]): Provider[] {
   }
   return [...entries, ...families.values()].sort((a, b) => a.name.localeCompare(b.name, "en"));
 }
+
+/**
+ * Resolves the explicit model to test for a provider: prefers the global default model (matching
+ * `ProviderModels`), falls back to the main Bot's model, and ignores ids missing from the catalog.
+ */
+export function resolveTestModelId({
+  providerId,
+  models,
+  defaultModel,
+  mainBot,
+}: {
+  providerId?: string;
+  models: readonly Pick<ModelInfo, "provider" | "id">[];
+  defaultModel?: { provider: string; id: string } | null;
+  mainBot?: { modelProvider?: string | null; modelId?: string | null } | null;
+}): string | undefined {
+  if (!providerId) return undefined;
+  const hasModel = (id: string | undefined): id is string =>
+    Boolean(id && models.some((model) => model.provider === providerId && model.id === id));
+  const globalDefault = defaultModel?.provider === providerId ? defaultModel.id : undefined;
+  if (hasModel(globalDefault)) return globalDefault;
+  const mainBotModel =
+    mainBot?.modelProvider === providerId ? (mainBot.modelId ?? undefined) : undefined;
+  return hasModel(mainBotModel) ? mainBotModel : undefined;
+}

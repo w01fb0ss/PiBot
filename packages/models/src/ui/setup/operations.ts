@@ -31,9 +31,10 @@ export async function writeCredential<T>(write: () => Promise<T>): Promise<T> {
       "code" in error &&
       error.code === RpcErrorCodes.secretsUnavailable
     ) {
+      if (error.message === "secure_storage_timeout")
+        throw new SetupError("models.secretStoreTimeout");
       const temporary = [
         "secure_storage_session_pending",
-        "secure_storage_timeout",
         "secure_storage_busy",
         "secure_storage_closed",
       ].includes(error.message);

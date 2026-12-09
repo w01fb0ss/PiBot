@@ -4,6 +4,7 @@ import {
   auditGroup,
   auditResult,
   auditSummary,
+  channelAuditOperator,
   isSystemAudit,
   isUserAudit,
   routineRunName,
@@ -27,6 +28,8 @@ export interface RecordView {
   what: string;
   who: string;
   look?: AvatarLook;
+  /** Without a Bot face: who acted instead (a person here or in a messaging app, the app). */
+  face?: "user" | "message" | "settings";
   /** The category badge (desktop row badge). */
   badge: string;
   outcome: { text: string; tone: Tone };
@@ -75,18 +78,23 @@ export function presentRecord(row: RecordRow, c: PresentContext): RecordView {
   switch (row.type) {
     case "audit": {
       const system = isSystemAudit(row.entry);
-      const user = isUserAudit(row.entry);
+      const channelName = channelAuditOperator(row.entry.detail);
+      const user = !!channelName || isUserAudit(row.entry);
       const who = system
         ? c.shared("audit.actor.system")
         : user
-          ? c.shared("audit.actor.user")
+          ? (channelName ?? c.shared("audit.actor.user"))
           : (name ?? c.shared("audit.actor.bot"));
       const group = auditGroup(row.entry);
       const result = auditResult(row.entry, c.shared);
       view = {
-        what: auditSummary(row.entry, c.shared, { botName: who }),
+        // The Bot the record belongs to, even when the row shows the person or the app.
+        what: auditSummary(row.entry, c.shared, {
+          botName: name ?? (system || user ? undefined : who),
+        }),
         who,
         look: system || user ? undefined : look,
+        ...(system || user ? { face: system ? "settings" : channelName ? "message" : "user" } : {}),
         badge: c.shared(
           group === "identity" ? "audit.kind.oauth.changed" : `activity.kind.${group}`,
         ),
@@ -176,7 +184,7 @@ export function recordFacts(
   const lines: { label: string; value: string | undefined }[] = [];
   switch (row.type) {
     case "audit":
-      return auditFactRows(row.entry, c.shared, view.who);
+      return auditFactRows(row.entry, c.shared, c.bots.get(row.botId)?.name ?? view.who);
     case "routine": {
       const run = row.run;
       lines.push(

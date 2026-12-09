@@ -440,6 +440,16 @@ export class BackgroundService {
               .hosts(context.runId)
               .map((host) => (host.includes(":") ? `[${host}]` : host))
           : [];
+      const local = prepared.boundary?.location?.target === "local";
+      const skillToolIds = local
+        ? await this.local.skills
+            ?.toolIds?.(context.botId, runPermissionScope(this.local, context), input.signal)
+            .catch(() => {
+              // The job still starts with the ordinary PATH; a missing program explains itself.
+              input.signal.throwIfAborted();
+              return undefined;
+            })
+        : undefined;
       const job = await this.local.target.startBackground({
         ...input.file,
         command: input.command,
@@ -456,6 +466,7 @@ export class BackgroundService {
                 runPermissionScope(this.local, context),
               )
             : undefined,
+        ...(skillToolIds?.length ? { skillToolIds } : {}),
         jobId: id,
         runId: context.runId,
         toolCallId: prepared.call.id,

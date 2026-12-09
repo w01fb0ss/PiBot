@@ -3,20 +3,20 @@ import {
   type ReceiptTone,
   receiptChips,
   receiptSections,
+  runOriginLine,
 } from "@pibot/client-core";
-import { GroupExecutionReceiptSchema, type Message, Methods } from "@pibot/protocol";
+import { GroupExecutionReceiptSchema, type Message } from "@pibot/protocol";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useRuntime, useSharedText, useText } from "../../../runtime/context.tsx";
-import { useCachedValue } from "../../../runtime/use-cached-value.ts";
+import { useSharedText, useText } from "../../../runtime/context.tsx";
 import { monoFont, useColors } from "../../../theme/use-theme.ts";
 import { Button, ListCard } from "../../../ui/controls.tsx";
 import { Icon } from "../../../ui/icons.tsx";
 import { useRecords } from "../../records/records-context.tsx";
-import type { Caller } from "../controls/scope.ts";
 
 import { RelaxationDetails } from "./RelaxationDetails.tsx";
+import { useRunReceipt } from "./run-receipt-data.ts";
 
 const SHOWN_UNVERIFIED = 3;
 /** Plan completion messages have no model run and therefore no runs.receipt lookup. */
@@ -43,10 +43,6 @@ export function GroupExecutionMessageFact({ message }: { message: Message }) {
       )}
     </View>
   ) : null;
-}
-const ReceiptSchema = Methods["runs.receipt"].result;
-export function readRunReceipt(c: Caller, runId: string, signal?: AbortSignal) {
-  return c.call("runs.receipt", { runId }, signal, 30_000);
 }
 /** A reply whose run has ended: the only replies that carry a receipt. */
 export function settledRun(message: Message): message is Message & { runId: string } {
@@ -94,18 +90,15 @@ export function RunReceiptCard({
   messageId?: string;
   embedded?: boolean;
 }) {
-  const runtime = useRuntime(),
-    colors = useColors(),
+  const colors = useColors(),
     tone = useToneColor(),
     t = useSharedText();
   const [open, setOpen] = useState(false);
-  const receipt = useCachedValue(`receipt:${runId}`, ReceiptSchema, (signal) =>
-    readRunReceipt(runtime, runId, signal),
-  );
-  const data = receipt.value;
+  const data = useRunReceipt(runId);
   if (!data || data.outcome === "running" || (messageId && data.messageId !== messageId))
     return null;
   const chips = receiptChips(data, t);
+  const origin = runOriginLine(data, t);
   const body = (
     <View style={{ paddingTop: 8, paddingHorizontal: 14, paddingBottom: 10, gap: 6 }}>
       <Pressable
@@ -130,6 +123,7 @@ export function RunReceiptCard({
           {t(open ? "receipt.hide" : "receipt.details")}
         </Text>
       </Pressable>
+      {origin && <Text style={{ fontSize: 12.5, color: colors.text2 }}>{origin}</Text>}
       {data.groupExecution?.kind === "plan" && !!data.groupExecution.relaxations?.length && (
         <RelaxationDetails items={data.groupExecution.relaxations} />
       )}

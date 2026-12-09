@@ -27,6 +27,10 @@ export interface ProfileWriteRootDiagnostic {
 }
 
 export interface CommandDiagnostic {
+  /** Overrides the host's generic command.failed label for process-monitor diagnostics. */
+  event?: "process.snapshot_failed" | "process.snapshot_recovered";
+  transport?: "helper" | "oneshot";
+  elapsedMs?: number;
   /** Fixed recognized probe text only; never raw command output. */
   diagnostic?: string;
   probeStage?: IsolationProbeStage;
@@ -38,8 +42,22 @@ export interface CommandDiagnostic {
   profileWriteRootKind?: ProfileWriteRootDiagnostic["kind"];
   reason?: ExecError["reason"];
 }
+/**
+ * Where one foreground command's time went, per stage, with no command data. `afterExitMs` is
+ * the time from the command's own exit to the result (process-tree cleanup, output finalization).
+ */
+export interface CommandTiming {
+  runId: string;
+  outcome: "done" | "failed";
+  totalMs: number;
+  stages: Partial<Record<CommandDiagnostic["stage"], number>>;
+  afterExitMs?: number;
+}
 export interface ExecOptions {
   onDiagnostic?(event: CommandDiagnostic): void;
+  onTiming?(event: CommandTiming): void;
+  /** A foreground command entered a stage (or exited); a loop-stall report then names it. */
+  onStage?(stage: CommandDiagnostic["stage"] | "exited"): void;
   /** Report background cleanup health so callers can log and explain it. */
   onBackgroundDrain?(event: import("../command/background/types.ts").BackgroundDrainEvent): void;
   aliasFileSystem?: AliasFileSystem;
@@ -132,6 +150,21 @@ export interface RunCommandOptions {
   };
   /** Trusted npm setup of the exact skill environment directory. */
   skillNodePreparation?: { envId: string; windowsConfirmed?: true };
+  /**
+   * Trusted install of one confirmed command-line program into its own folder under
+   * `<dataDir>/tools`; never accepted from model or runner inputs.
+   */
+  skillToolInstall?: {
+    toolId: string;
+    manager: "npm" | "uv";
+    uvVersion?: string;
+    windowsConfirmed?: true;
+  };
+  /**
+   * Programs Pi Bot installed for skills this Bot uses, resolved by brain from its skill
+   * assignment; their launcher folders go first on PATH and are readable, never writable.
+   */
+  skillToolIds?: readonly string[];
   /** Compatibility alias; when supplied it must resolve to botHome. */
   homeDir?: string;
   runId: string;
@@ -191,9 +224,11 @@ export interface BackgroundStartOptions
     | "windowsReadOnly"
     | "skillPythonPreparation"
     | "skillNodePreparation"
+    | "skillToolInstall"
   > {
   skillPythonPreparation?: never;
   skillNodePreparation?: never;
+  skillToolInstall?: never;
   gitOutput?: never;
   gitHook?: never;
   hostSsh?: never;

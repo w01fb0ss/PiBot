@@ -7,7 +7,7 @@ type PreparedTest = { runtime: ModelRuntime; model: Model<Api>; modelCount: numb
 
 /**
  * Mac acceptance 2026-11-20: a slow model answering "Hi" in more than 10 s was reported as a
- * network failure. One attempt now gets 25 s; providers.test allows for up to three (404 fallback).
+ * network failure. One attempt now gets 25 s; providers.test allows for up to three (model-rejection fallback).
  */
 const TEST_DEADLINE_MS = 25_000;
 

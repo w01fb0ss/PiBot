@@ -7,11 +7,12 @@ export type RemoteContext = Parameters<BrainCapability["register"]>[0];
 export function remoteResources(ctx: RemoteContext) {
   const audit = new AuditRepo(ctx.db, ctx.redactor);
   const bots = new BotsRepo(ctx.db);
+  const devices = new RemoteDevicesRepo(ctx.db);
   const settings = new RemoteSettingsRepo(ctx.db);
   const stun = createStunChoice(ctx.logger);
   return {
     ctx,
-    devices: new RemoteDevicesRepo(ctx.db),
+    devices,
     settings,
     /** The STUN address to use now, or undefined when hole punching is off. */
     stunUrl: () => stun.url(settings.get().direct, settings.stunAuto() === true),
@@ -27,6 +28,13 @@ export function remoteResources(ctx: RemoteContext) {
     ) {
       // A settings write is filed under the Bot it changed, so the Bot's activity list shows it.
       const target = facts?.botId && bots.get(facts.botId) ? facts.botId : undefined;
+      const device = deviceId ? devices.get(deviceId) : undefined;
+      const origin =
+        actor === "phone"
+          ? ("phone" as const)
+          : actor === "automatic" && device?.kind === "runner"
+            ? ("runner" as const)
+            : undefined;
       audit.append({
         botId: target ?? bots.getMain()?.id ?? "",
         kind: actor === "phone" ? "remote.request" : "remote.changed",
@@ -36,7 +44,10 @@ export function remoteResources(ctx: RemoteContext) {
             : "Remote device action / 远程设备操作",
         detail: {
           actor,
+          ...(origin ? { origin } : {}),
           ...(deviceId ? { deviceId } : {}),
+          ...(origin && deviceId ? { originDeviceId: deviceId } : {}),
+          ...(origin && device?.name ? { originLabel: device.name } : {}),
           target: method,
           reasonCode: outcome,
           ...(facts?.fields.length ? { fields: facts.fields } : {}),

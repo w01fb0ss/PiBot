@@ -1,6 +1,9 @@
 export const PERMISSION_OUTPUT_NOTICE =
   "部分目录无权限读取，其余结果完整 / Some directories could not be read due to permissions; the remaining results are complete.\n";
 
+export const CLEANUP_UNVERIFIED_NOTICE =
+  "注意：命令已退出，但进程监控中断，未能确认子进程均已清理 / Note: the command exited, but process monitoring was lost so cleanup of child processes could not be confirmed.";
+
 /** Classify every stderr line before head/tail truncation, without retaining an unbounded line. */
 export class PermissionErrors {
   private pending = "";

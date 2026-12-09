@@ -28,11 +28,13 @@ export async function verifyTargetPackage(
   await verifyPackageFuses(packagedElectron(directory, platform), mode);
   const resources = join(directory, "resources");
   const archive = join(resources, "app.asar");
-  assert.equal(
-    JSON.parse(extractFile(archive, "package.json").toString()).pibotBuildMode,
-    mode,
-    "Wrong package mode",
-  );
+  const pkgMeta = JSON.parse(extractFile(archive, "package.json").toString()) as {
+    pibotBuildMode?: unknown;
+    desktopName?: unknown;
+  };
+  assert.equal(pkgMeta.pibotBuildMode, mode, "Wrong package mode");
+  if (platform === "linux")
+    assert.equal(pkgMeta.desktopName, "pi-bot.desktop", "Missing Linux desktopName");
   const files = new Set(
     listPackage(archive, { isPack: false }).map((file) => file.replaceAll("\\", "/")),
   );
@@ -44,10 +46,12 @@ export async function verifyTargetPackage(
   for (const name of [
     "out/main/index.js",
     "out/main/brain.js",
+    "out/main/win-app-list-worker.js",
     "out/main/sandbox-host.js",
     "out/main/violation-log.js",
     "out/main/plugin-calendar-server.js",
     "out/main/plugin-contacts-server.js",
+    "out/main/plugin-douyin-server.js",
     // The `pibot` MCP relay external agents start.
     "out/main/pibot-mcp-bridge.js",
     "out/preload/index.cjs",

@@ -505,7 +505,13 @@ const packageName = (spec: string) => {
 const adapterImports = new Map<string, ReadonlySet<string>>([
   [
     "@pibot/brain-app:index.ts",
-    new Set(["@pibot/protocol", "@pibot/remote", "@pibot/routines", "@pibot/teams"]),
+    new Set([
+      "@pibot/channels",
+      "@pibot/protocol",
+      "@pibot/remote",
+      "@pibot/routines",
+      "@pibot/teams",
+    ]),
   ],
   ["@pibot/browser:brain", new Set(["@pibot/brain"])],
   ["@pibot/browser:host", new Set(["@pibot/i18n"])],

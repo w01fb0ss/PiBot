@@ -8,6 +8,7 @@ import { Button, Separator } from "../../../ui/controls.tsx";
 import { botLook } from "../../conversations/model.ts";
 import { RemoveButton } from "../bot/ResourcePages.tsx";
 import { Group, Note, SettingsPage } from "../fields.tsx";
+import { MobileMemoryGraph } from "../MobileMemoryGraph.tsx";
 import type { GroupSettingsState } from "../use-group-settings.ts";
 
 type Props = { state: GroupSettingsState };
@@ -96,6 +97,7 @@ export function GroupMemoryPage({ state }: Props) {
   const memory = state.data?.memory;
   return (
     <SettingsPage title={t("groupMemory")} state={state}>
+      {state.group && <MobileMemoryGraph scope="group" ownerId={state.group.id} />}
       {state.data && (
         <Group>
           {!memory ? (

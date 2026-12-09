@@ -242,6 +242,7 @@ export const DeliveryEvidenceSchema = z.discriminatedUnion("kind", [
     durationMs: z.number().nonnegative().nullable(),
     finishedAt: z.iso.datetime().nullable(),
     logAvailable: z.boolean(),
+    command: z.string().max(1000).optional(),
   }),
   z.strictObject({
     ...evidenceBase,
@@ -298,7 +299,7 @@ export const DeliveryEvidenceMethods = {
     }),
   },
   "deliveryEvidence.get": {
-    params: z.strictObject({ ...scope, id: IdSchema }),
+    params: z.strictObject({ ...scope, id: IdSchema, includeCommand: z.literal(true).optional() }),
     result: DeliveryEvidenceSchema,
   },
 } as const;

@@ -40,6 +40,7 @@ import { DispatchReceiptCards, handedOut } from "./messages/DispatchReceiptCard.
 import { GroupPlanMessageCard } from "./messages/GroupPlanMessageCard.tsx";
 import { checkedHealth, HealthReportCards } from "./messages/HealthReportCard.tsx";
 import { MessageItem } from "./messages/MessageItem.tsx";
+import { proposedRoutine, RoutineProposalCards } from "./messages/RoutineProposalCards.tsx";
 import { RunChangesCard, wroteFiles } from "./messages/RunChangesCard.tsx";
 import {
   GroupExecutionMessageFact,
@@ -179,6 +180,7 @@ const ThreadRow = memo(
           activity && activity.phase !== "waiting_model" ? activity.tool : undefined,
         ) && <DispatchReceiptCards messageId={message.id} />}
         {checkedHealth(message) && <HealthReportCards messageId={message.id} />}
+        {proposedRoutine(message) && <RoutineProposalCards message={message} />}
         {changes && settled && turnWrote ? (
           <RunChangesCard
             runId={message.runId}

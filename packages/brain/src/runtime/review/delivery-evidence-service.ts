@@ -171,6 +171,17 @@ export class DeliveryEvidenceService {
       createdAt: new Date().toISOString(),
       codeHash: null,
     };
+    if (
+      context.groupId &&
+      !args.toolRecordIds?.length &&
+      !args.computerStepIds?.length &&
+      !args.reviewIds?.length &&
+      !args.unverified?.length
+    ) {
+      return {
+        text: JSON.stringify({ items: this.repo.observed(context.runId, base) }),
+      };
+    }
     const entries: { evidence: DeliveryEvidence; sourceId: string }[] = [];
     for (const id of args.toolRecordIds ?? []) {
       signal.throwIfAborted();
@@ -280,7 +291,7 @@ export class DeliveryEvidenceService {
       }),
     };
   }
-  async get(scope: Scope, id: string, signal: AbortSignal) {
+  async get(scope: Scope, id: string, signal: AbortSignal, includeCommand?: true) {
     this.scope(scope);
     signal.throwIfAborted();
     const value = this.repo.get(id);
@@ -294,7 +305,17 @@ export class DeliveryEvidenceService {
       };
     if (value.kind === "command") {
       const tool = this.local.tools.get(value.toolRecordId);
-      return { ...value, logAvailable: await this.exists(tool?.logPath ?? undefined) };
+      const command =
+        includeCommand && tool?.tool === "run_command" && tool.summary.startsWith("run_command: ")
+          ? this.local.deps.redactor
+              .redact(tool.summary.slice("run_command: ".length))
+              .slice(0, 1000)
+          : undefined;
+      return {
+        ...value,
+        logAvailable: await this.exists(tool?.logPath ?? undefined),
+        ...(command ? { command } : {}),
+      };
     }
     if (value.kind === "review" && this.reviews)
       return { ...value, review: await this.reviews.get(scope, value.review.id, signal) };

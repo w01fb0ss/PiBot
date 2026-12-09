@@ -188,6 +188,32 @@ export const connectorMethodCases = {
     badParams: { installationId: id },
     badResult: {},
   },
+  "plugins.packageSkills": {
+    params: { installationIds: [id] },
+    result: {
+      items: [
+        {
+          installationId: id,
+          skill: { path: "skills/pdf/SKILL.md", name: "pdf", description: "" },
+        },
+        { installationId: id, skill: null },
+      ],
+    },
+    badParams: { installationIds: [] },
+    badResult: { items: [{ installationId: id }] },
+  },
+  "plugins.assignSkill": {
+    params: { installationId: id, path: "skills/pdf/SKILL.md", botId: id },
+    result: { skillId: id },
+    badParams: { installationId: id, path: "", botId: id },
+    badResult: {},
+  },
+  "plugins.skillPackage": {
+    params: { skillId: id },
+    result: { installationId: null },
+    badParams: {},
+    badResult: {},
+  },
   "plugins.import": {
     params: { previewId: id, enable: false, expectedDigest: "a".repeat(64), useSavedKeys: true },
     result: { installation, connectors: [connector] },
@@ -346,6 +372,35 @@ export const connectorMethodCases = {
     result: { connector, operationId: null },
     badParams: change,
     badResult: { connector },
+  },
+  "connectors.signIn.status": {
+    params: { id },
+    result: { state: "signed_out" as const, runtimeInstalled: true },
+    badParams: {},
+    badResult: { state: "unknown" },
+  },
+  "connectors.signIn.start": {
+    params: { id, force: false },
+    result: {
+      state: "pending_qr" as const,
+      qrDataUrl: "data:image/png;base64,AAAA",
+      pollIntervalSec: 2,
+      runtimeInstalled: true,
+    },
+    badParams: {},
+    badResult: { state: "pending_qr", qrDataUrl: "https://example.com/qr.png" },
+  },
+  "connectors.signIn.poll": {
+    params: { id },
+    result: { state: "signed_in" as const, accountDisplayName: "Demo", runtimeInstalled: true },
+    badParams: {},
+    badResult: { state: "done" },
+  },
+  "connectors.signIn.signOut": {
+    params: { id, removeRuntime: true },
+    result: { state: "not_installed" as const, runtimeInstalled: false },
+    badParams: {},
+    badResult: { state: "removed" },
   },
   "connections.discover": {
     params: {},

@@ -24,6 +24,7 @@ export type RequestError =
   | "attachment_invalid"
   | "scanned_pdf_unsupported"
   | "attachment_conversion"
+  | "attachment_context_full"
   | "mention_unresolved"
   | "quote_unavailable"
   | "topic_busy";

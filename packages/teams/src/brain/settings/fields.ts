@@ -59,7 +59,7 @@ export const ordinaryFields = {
       fallback: 100,
     },
     // Schedule idle Dream maintenance.
-    memoryDreamEnabled: { source: "app", label: "memorySettings.dream.automatic", fallback: false },
+    memoryDreamEnabled: { source: "app", label: "memorySettings.dream.automatic", fallback: true },
     // Run Dream only with a local model.
     // Limit the cost of one Dream run.
     memoryDreamCostUsd: { source: "app", label: "memorySettings.dream.budget", fallback: 0.05 },

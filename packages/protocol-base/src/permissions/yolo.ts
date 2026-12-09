@@ -1,8 +1,25 @@
 // Share YOLO requests, results, and events between the brain and its clients.
 import { z } from "zod";
 import { IdSchema } from "../core/ids.ts";
+import { ModelOverrideSchema } from "../providers/providers.ts";
+import { FolderSelectionSchema } from "../workspace/workplaces.ts";
 import { RiskSchema } from "./approvals.ts";
 import { IsolationSchema } from "./settings.ts";
+
+/**
+ * Options selected on a new-topic draft before the first message creates the conversation.
+ * Applied atomically when the conversation row is created so turn 1 runs with them from the start.
+ */
+export const DraftTopicOptionsSchema = z
+  .strictObject({
+    modelOverride: ModelOverrideSchema.optional(),
+    yolo: z.boolean().optional(),
+    windowsYoloAcknowledged: z.literal(true).optional(),
+  })
+  .refine((value) => !value.windowsYoloAcknowledged || value.yolo === true, {
+    message: "windowsYoloAcknowledged requires yolo",
+  });
+export type DraftTopicOptions = z.infer<typeof DraftTopicOptionsSchema>;
 
 /**
  * YOLO: a switch on one conversation (a DM topic, or a group conversation together with its
@@ -27,6 +44,18 @@ export const YoloStepSchema = z.strictObject({ risk: RiskSchema });
 const conversationId = z.strictObject({ conversationId: IdSchema });
 export const YoloMethods = {
   "conversations.yolo.get": { params: conversationId, result: ConversationYoloSchema },
+  "conversations.yolo.draftScope": {
+    params: z
+      .strictObject({
+        draftId: IdSchema,
+        botId: IdSchema.optional(),
+        groupId: IdSchema.optional(),
+        workplace: FolderSelectionSchema.optional(),
+        location: IdSchema.optional(),
+      })
+      .refine((value) => !!value.botId !== !!value.groupId, "Invalid draft YOLO target"),
+    result: ConversationYoloSchema,
+  },
   // This desktop-only confirmation can persist the device-wide Windows consent.
   "conversations.yolo.enableOnWindows": {
     params: conversationId.extend({ acknowledged: z.literal(true).optional() }),

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { IdSchema } from "../core/ids.ts";
+import { OriginChannelSchema, RunOriginSchema } from "./run-origin.ts";
 
 export const RunStopCauseSchema = z.strictObject({
   code: z.enum([
@@ -24,6 +25,14 @@ export const RunStopCauseSchema = z.strictObject({
     "workspace_changed",
     "bot_retired",
     "workflow_stopped",
+    "background_source_changed",
+    "task_source_changed",
+    "group_run_unavailable",
+    "group_plan_waits_for_user",
+    "group_cycle_stale",
+    "group_paused",
+    "member_request_source_stopped",
+    "queue_admission_failed",
   ]),
 });
 export type RunStopCause = z.infer<typeof RunStopCauseSchema>;
@@ -50,6 +59,12 @@ export const RunSchema = z.strictObject({
   createdAt: z.iso.datetime(),
   startedAt: z.iso.datetime().nullable(),
   finishedAt: z.iso.datetime().nullable(),
+  origin: RunOriginSchema.optional(),
+  originChannel: OriginChannelSchema.optional(),
+  originDeviceId: IdSchema.optional(),
+  originLabel: z.string().min(1).max(200).optional(),
+  originBotId: IdSchema.optional(),
+  originRoutineId: IdSchema.optional(),
 });
 export type Run = z.infer<typeof RunSchema>;
 export const GroupCycleSchema = z.strictObject({

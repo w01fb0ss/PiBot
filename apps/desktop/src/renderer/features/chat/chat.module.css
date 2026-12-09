@@ -36,8 +36,8 @@
   display: flex;
   flex-direction: column;
   overflow-wrap: anywhere;
-  /* The conversation's colour washes the top of the chat; a group main has no --chat-c on
-     itself, so it falls back to the group teal. */
+  /* The conversation's colour (a DM's Bot, a group's coordinator) washes the top of the chat;
+     without --chat-c it falls back to the group teal. */
   background-image: linear-gradient(
     180deg,
     color-mix(in srgb, var(--chat-c, var(--avatar-teal)) 15%, transparent),
@@ -184,12 +184,19 @@
   min-width: 0;
   height: 20px;
 }
-/* Reserve readable topic text before truncating the folder; the menu chevron is not a title. */
+/*
+ * The topic title is the longest and least needed item (the topic list names it too), so it gives
+ * way first; the folder and model keep their width up to a cap and do not shrink at all above
+ * 900 px (flex-shrink is proportional, so any shrink factor still cut them by a pixel and showed an
+ * ellipsis while the title had room). At 1280 px in English with YOLO on, an equal share cut them
+ * to "Bot's own fol…" / "Default mo…". The caps keep title + folder + model inside the narrowest
+ * header above 900 px.
+ */
 .headerTopic {
   display: flex;
-  flex: 0 1 auto;
-  /* A short topic keeps its own width; only a long one reserves 8em before the folder shrinks. */
-  min-width: calc-size(max-content, min(size, 8em + 22px));
+  flex: 0 100 auto;
+  /* A short topic keeps its own width; a long one keeps at least 5em once the others need room. */
+  min-width: calc-size(max-content, min(size, 5em + 22px));
 }
 .modelOverride {
   position: relative;
@@ -199,9 +206,9 @@
   -webkit-app-region: no-drag;
 }
 .headerSubline .modelOverride {
+  flex: none;
   margin-inline-start: 0;
-  /* Keep the chevron visible when the model name truncates. */
-  min-width: calc(var(--subtitle-trigger-chevron-size) + 11px);
+  max-width: 12em;
 }
 .modelOverrideError {
   display: block;
@@ -224,12 +231,11 @@
 }
 .headerFolder {
   display: flex;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
+  flex: none;
+  max-width: min(14em, 100%);
 }
 .headerTopic ~ .headerFolder {
-  max-width: calc(100% - 8em - 44px);
+  max-width: min(14em, calc(100% - 5em - 44px));
 }
 .headerFolder > .subtitleText {
   min-width: 0;
@@ -278,10 +284,30 @@
   transform: translateY(-1px);
   background: var(--card);
 }
+/* With the YOLO badge in the header, "New topic" gives its words to the folder and model sooner. */
+@container chat-header (max-width: 1120px) {
+  .header:has([data-yolo-badge]) .newTopicLabel {
+    display: none;
+  }
+  .header:has([data-yolo-badge]) .newTopic {
+    width: 34px;
+    padding: 0;
+    justify-content: center;
+  }
+}
 /* The header's content width includes sidebar and window-control space, on every platform. */
 @container chat-header (max-width: 900px) {
   .headerLead {
     min-width: calc(8 * 12.5px + 70px);
+  }
+  /* Too narrow to reserve words for each item: all of them truncate, chevrons stay visible. */
+  .headerTopic {
+    min-width: calc-size(max-content, min(size, 3em + 22px));
+  }
+  .headerFolder,
+  .headerSubline .modelOverride {
+    flex: 0 1 auto;
+    min-width: calc(var(--subtitle-trigger-chevron-size) + 30px);
   }
   .newTopicLabel {
     display: none;

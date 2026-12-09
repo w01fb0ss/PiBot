@@ -5,7 +5,7 @@ export const officeZh = {
   "office.convertHelp.title": "无法转换这份文件",
   "office.convertHelp.libreoffice_missing": "这次转换需要 LibreOffice。安装后请让 Bot 再试一次。",
   "office.convertHelp.libreoffice_platform_unsupported":
-    "Pi Bot 无法在这台电脑上提供这项转换所需的系统保护。请用原来的办公软件另存或导出文件。",
+    "这台电脑上还不能直接转换这种文件。请在 Word、Excel 或 PowerPoint 里把它另存为新格式（如 .docx）或 PDF，再发给 Bot。",
   "office.convertHelp.libreoffice_isolation_unavailable":
     "这次转换所需的系统保护没能启动。请到「设置 › 权限」检查，再让 Bot 重试。",
   "office.convertHelp.libreoffice_cleanup_unconfirmed":
@@ -95,7 +95,7 @@ export const officeEn: Record<keyof typeof officeZh, string> = {
   "office.convertHelp.libreoffice_missing":
     "This conversion needs LibreOffice. Install it, then ask your Bot to try again.",
   "office.convertHelp.libreoffice_platform_unsupported":
-    "Pi Bot can’t provide the system protection needed for this conversion on this computer. Use your original office app to save or export the file in the format you need.",
+    "This computer can’t convert this file yet. Open it in Word, Excel or PowerPoint, save it in a newer format (such as .docx) or as PDF, then send it to your Bot again.",
   "office.convertHelp.libreoffice_isolation_unavailable":
     "The system protection needed for this conversion couldn’t start. Check Settings → Permissions, then ask your Bot to try again.",
   "office.convertHelp.libreoffice_cleanup_unconfirmed":

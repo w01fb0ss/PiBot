@@ -1,3 +1,4 @@
+import { importProjectTarget, importTargetProject } from "@pibot/protocol";
 import { useRpc, useT, useWorkspace } from "@pibot/renderer-kit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -13,6 +14,9 @@ import {
   type PlanMemory,
   type Preview,
   type ProjectChoice,
+  type ProjectDestination,
+  placeMemories,
+  projectFolderName,
   type Quote,
   type Review,
   reviewOptions,
@@ -20,6 +24,7 @@ import {
   sameFolder,
   selectionPreviewOptions,
   startError,
+  targetSpace,
 } from "./import-state.ts";
 
 type Action = "list" | "preview" | "plan" | "persona" | "project" | "quote" | "pick";
@@ -81,6 +86,7 @@ export function useImportDraft() {
   const [conversations, setConversations] = useState(true);
   const [projects, setProjects] = useState<Record<string, ProjectChoice>>({});
   const [memoryChoices, setMemoryChoices] = useState<Record<string, MemoryChoice>>({});
+  const [noRoom, setNoRoom] = useState<string>();
   const [persona, setPersona] = useState<{
     on: boolean;
     botId: string;
@@ -126,6 +132,7 @@ export function useImportDraft() {
     setPlan(undefined);
     setProjects({});
     setMemoryChoices({});
+    setNoRoom(undefined);
     setPersona({ on: false, botId: "", open: false });
     setQuoteResult(undefined);
     setConsent(undefined);
@@ -321,13 +328,32 @@ export function useImportDraft() {
     }).catch(() => undefined);
   }, [peer, preview, plan, pendingKey, pendingFolder, busy, run, updateProject]);
 
-  /** Preferences go to 关于你, ways of working to the Bot that does that project. */
-  const defaultTarget = (memory: PlanMemory): Destination =>
-    memory.kind === "preference"
-      ? "user"
-      : ((memory.project && projects[memory.project]?.botId) ?? botId);
-  const memoryTarget = (memory: PlanMemory) =>
-    memoryChoices[memory.id]?.target ?? defaultTarget(memory);
+  // Projects imported now with a work folder; each can hold project memory for that folder.
+  const projectTargets: ProjectDestination[] = [];
+  for (const { key } of preview?.projects ?? []) {
+    const choice = projects[key];
+    const name = choice?.on && plan ? projectFolderName(choice.folder, plan, key) : undefined;
+    if (name) projectTargets.push({ target: importProjectTarget(key), key, name });
+  }
+  const projectAvailable = (target: Destination) =>
+    projectTargets.some((project) => project.target === target);
+  /**
+   * Preferences go to 关于你; ways of working from a project imported with a folder go to that
+   * folder's project memory, otherwise to the Bot that does that project.
+   */
+  const defaultTarget = (memory: PlanMemory): Destination => {
+    if (memory.kind === "preference") return "user";
+    if (memory.project && projectAvailable(importProjectTarget(memory.project)))
+      return importProjectTarget(memory.project);
+    return (memory.project && projects[memory.project]?.botId) || botId;
+  };
+  // A project chosen earlier that is no longer imported with a folder falls back to the default.
+  const memoryTarget = (memory: PlanMemory) => {
+    const chosen = memoryChoices[memory.id]?.target;
+    return chosen && (importTargetProject(chosen) === undefined || projectAvailable(chosen))
+      ? chosen
+      : defaultTarget(memory);
+  };
   const memoryOn = (memory: PlanMemory) => {
     const target = memoryTarget(memory);
     if (known(memory, target)?.outcome === "duplicate") return false;
@@ -424,6 +450,18 @@ export function useImportDraft() {
   }
 
   const memories = plan?.memories ?? [];
+  const placementFor = (choices: Record<string, MemoryChoice>) =>
+    placeMemories(
+      plan,
+      memories
+        .filter((memory) => memoryOn(memory))
+        .map((memory) => ({
+          memory,
+          target: memoryTarget(memory),
+          layer: choices[memory.id]?.layer,
+        })),
+    );
+  const placed = placementFor(memoryChoices);
   return {
     preview,
     plan,
@@ -438,9 +476,17 @@ export function useImportDraft() {
     botId,
     conversations,
     projects,
+    projectTargets,
     memories,
     memoryTarget,
     memoryOn,
+    /** Where an included memory will be saved: resident, reference, or skipped when both are full. */
+    memoryLayer: (memory: PlanMemory) => placed.placement.get(memory.id),
+    /** Asked for resident (by the rules or by the person) but no resident room is left. */
+    memoryOverflow: (memory: PlanMemory) => placed.overflow.has(memory.id),
+    /** Room left in a destination (both layers) after the memories this review places there. */
+    spaceLeft: (target: Destination) => placed.left.get(target) ?? targetSpace(plan, target),
+    noRoom,
     persona,
     quote,
     distillationOn: !!quote && consent === quote.quoteId,
@@ -508,7 +554,33 @@ export function useImportDraft() {
       );
     },
     setMemory(id: string, change: MemoryChoice) {
+      setNoRoom(undefined);
       setMemoryChoices((current) => ({ ...current, [id]: { ...current[id], ...change } }));
+    },
+    /**
+     * Moves a whole destination group in one update. Placement, overflow and duplicate checks
+     * are derived from the choices on render, so they follow exactly as for a single row.
+     */
+    moveMemories(ids: readonly string[], target: Destination) {
+      setNoRoom(undefined);
+      setMemoryChoices((current) => {
+        const next = { ...current };
+        for (const id of ids) next[id] = { ...current[id], target };
+        return next;
+      });
+    },
+    /**
+     * Switches one memory between layers. A switch to resident that would not fit is refused
+     * here, with the reason shown on the row, instead of failing when the import writes.
+     */
+    setMemoryLayer(memory: PlanMemory, layer: "resident" | "reference") {
+      const next = { ...memoryChoices, [memory.id]: { ...memoryChoices[memory.id], layer } };
+      if (layer === "resident" && placementFor(next).placement.get(memory.id) !== "resident") {
+        setNoRoom(memory.id);
+        return;
+      }
+      setNoRoom(undefined);
+      setMemoryChoices(next);
     },
     setPersona(change: { on?: boolean; botId?: string; open?: boolean }) {
       if (change.botId && change.botId !== persona.botId) {

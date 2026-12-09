@@ -66,6 +66,9 @@ export function connectionAvailability(
     result.name = builtin.name;
     result.trustedName = builtin.name;
   }
+  const server = deps.connectors.configuration(connector.id);
+  const effective = server ? deps.registry.effectiveServer(installation, server) : undefined;
+  if (effective?.auth.kind === "plugin") result.signIn = true;
   if (installation?.status !== "installed" || connector.status === "needs_setup") return result;
   if (connector.status === "needs_auth") result.reason = "needs_auth";
   else if (connector.status === "error") result.reason = "error";

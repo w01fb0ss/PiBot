@@ -7,6 +7,7 @@ import { type } from "../../../theme/scale.ts";
 import { useColors } from "../../../theme/use-theme.ts";
 import { Button, ListCard } from "../../../ui/controls.tsx";
 import { Sheet, SheetLabel, SheetText, SheetTitle } from "../../../ui/sheet.tsx";
+import { plainText } from "../../conversations/model.ts";
 
 export function GroupPlanMessageCard({ message }: { message: Message }) {
   const t = useText(),
@@ -45,11 +46,17 @@ export function GroupPlanMessageCard({ message }: { message: Message }) {
         <Sheet visible onClose={() => setOpen(false)}>
           <SheetTitle text={plan.name} />
           <SheetText text={state} />
+          {parsed.data.delivery?.folder && (
+            <SheetText
+              text={shared("group.plan.outputFolder", { folder: parsed.data.delivery.folder })}
+            />
+          )}
           {/* History can contain more than one plan; show the steps from this message. */}
           {plan.steps.map((step) => (
             <View key={step.id}>
               <SheetLabel text={localizedPlanStepTitle(step.title, language)} />
-              <SheetText text={visibleTaskText(step.task)} />
+              {/* Planner tasks are Markdown; this sheet shows them as plain text. */}
+              <SheetText text={plainText(visibleTaskText(step.task))} />
             </View>
           ))}
           <Button title={t("close")} onPress={() => setOpen(false)} />

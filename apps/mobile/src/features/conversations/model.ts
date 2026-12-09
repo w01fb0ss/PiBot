@@ -99,17 +99,39 @@ export function groupRow(group: Group, bots: Map<string, Bot>): Conversation {
  * by older builds are already one line, so this runs again when a row is drawn.
  */
 export function plainPreview(text: string) {
+  return plainInline(
+    text
+      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, "")
+      .replace(/^\s*(?:```|~~~).*$/gm, ""),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+/**
+ * Several lines of plain text, for places that show a Bot's text without the Markdown renderer
+ * (the group step sheet showed `**…**`, `#` and list marks). Line breaks stay; bullets become
+ * "•" so a list still reads as one; headings, quotes, rules and code fences lose their marks.
+ */
+export function plainText(text: string) {
+  return plainInline(
+    text
+      .replace(/^\s*(?:```|~~~).*(?:\n|$)/gm, "")
+      .replace(/^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/gm, "")
+      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?)/gm, "")
+      .replace(/^(\s*)[-*+]\s+(?:\[[ xX]\]\s+)?/gm, "$1• "),
+  )
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+function plainInline(text: string) {
   return text
-    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, "")
-    .replace(/^\s*(?:```|~~~).*$/gm, "")
     .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")
     .replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, "$1")
     .replace(/(^|\W)__(?=\S)([^\n]*?\S)__(?!\w)/g, "$1$2")
     .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1$2")
     .replace(/~~(?=\S)([^\n]*?\S)~~/g, "$1")
-    .replace(/`+([^`\n]+)`+/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/`+([^`\n]+)`+/g, "$1");
 }
 export function preview(message: Message): Preview {
   return {

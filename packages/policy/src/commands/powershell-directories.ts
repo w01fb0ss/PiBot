@@ -1,4 +1,5 @@
 import { win32 } from "node:path";
+import { powershellEnvAssignment } from "./powershell-env-assignment.ts";
 import { powershellSegments } from "./powershell-segments.ts";
 import { windowsLiteralPath } from "./windows-approval-shape.ts";
 
@@ -14,7 +15,8 @@ type Piece = ReturnType<typeof powershellSegments>["pieces"][number];
 const pipeOnly =
   /^(?:select-object|select|sort-object|sort|measure-object|measure|group-object|group|compare-object|format-(?:table|list|wide|custom|hex)|ft|fl|fw|out-string|out-null|out-host|write-host|select-string|test-path|get-item|get-content|gc|cat|type|get-childitem|ls|dir|pwd|get-location|write-output|echo)$/i;
 
-const mutator =
+/** Cmdlets that write; their target operands are read below. */
+export const powershellWriter =
   /^(?:touch|mkdir|md|new-item|ni|set-item|si|set-content|sc|add-content|ac|out-file|tee-object|export-csv|clear-content|clc|clear-item|cli|remove-item|ri|rm|del|erase|new-itemproperty|set-itemproperty|sp|remove-itemproperty|rp|clear-itemproperty|clp|rename-itemproperty|rnp|copy-itemproperty|cpp|move-itemproperty|mp|copy-item|cp|copy|move-item|mv|move|rename-item|ren)$/i;
 
 const directoryChange = /^(?:cd|chdir|sl|set-location|pushd|push-location|popd|pop-location)$/i;
@@ -36,10 +38,22 @@ const dataHead = (token: string) => /^'(?:[^']|'')*'$/.test(token) || /^"[^"$`]*
  */
 const argumentRuns = /[()@$[\]`{]/;
 
-const literal = (raw: string | undefined) => {
+const literal = (raw: string | undefined, staticPwd?: string) => {
   if (!raw) return undefined;
   if (/^'(?:[^']|'')*'$/.test(raw)) return raw.slice(1, -1).replaceAll("''", "'");
   if (/^"[^"$`]*"$/.test(raw)) return raw.slice(1, -1);
+  if (staticPwd && /^[a-z]:[\\/]/i.test(staticPwd) && !/[$%`*?{}]/.test(staticPwd)) {
+    const base = staticPwd.replace(/[\\/]+$/, "");
+    const quoted = /^"([^"`]*)"$/.exec(raw);
+    if (quoted?.[1] !== undefined && /(?:\$\{pwd\}|\$pwd)(?=[\\/]|$)/i.test(quoted[1])) {
+      const expanded = quoted[1].replace(/(?:\$\{pwd\}|\$pwd)(?=[\\/]|$)/gi, base);
+      return expanded.includes("$") ? undefined : expanded;
+    }
+    if (!/['"]/.test(raw) && /^(?:\$\{pwd\}|\$pwd)(?=[\\/]|$)/i.test(raw)) {
+      const expanded = raw.replace(/^(?:\$\{pwd\}|\$pwd)(?=[\\/]|$)/i, base);
+      return /[\s'"$`*?(){}@%]/.test(expanded) ? undefined : expanded;
+    }
+  }
   return /[\s'"$`*?(){}@%]/.test(raw) ? undefined : raw;
 };
 
@@ -136,6 +150,9 @@ function readonly(piece: Piece, program: string | undefined) {
   const raw = piece.tokens;
   if (runsCode(raw)) return false;
   if (pipeOnly.test(program ?? "") && !argumentRuns.test(raw.slice(1).join(" "))) return true;
+  // `cd app; $env:JAVA_HOME="D:\jdk"; .\gradlew.bat test` is how builds pick a toolchain; a
+  // literal environment assignment cannot move the location or write anything.
+  if (!piece.afterPipeOrCall && powershellEnvAssignment(raw)) return true;
   // Only a lone literal can be data; `'a' + (Set-Content …)` is an expression.
   return raw.length === 1 && !piece.afterPipeOrCall && dataHead(raw[0] ?? "");
 }
@@ -150,7 +167,7 @@ function exempt(piece: Piece) {
   const raw = piece.tokens;
   if (!raw.length) return true;
   const program = literal(raw[0])?.toLowerCase();
-  if (directoryChange.test(program ?? "") || mutator.test(program ?? "")) return true;
+  if (directoryChange.test(program ?? "") || powershellWriter.test(program ?? "")) return true;
   if (raw.some((value) => /^(?:\d|\*)?>>?/.test(value))) return true;
   return readonly(piece, program);
 }
@@ -160,6 +177,7 @@ export async function powershellDirectoryWrites(
   command: string,
   cwd: string,
   verifyDirectory: (path: string) => Promise<boolean>,
+  options: { staticPwd?: boolean } = {},
 ) {
   const writes = new Set<string>();
   let directories: string[] = [cwd];
@@ -203,7 +221,7 @@ export async function powershellDirectoryWrites(
       unknown = true;
     }
     const redirect = raw.findIndex((value) => /^(?:\d|\*)?>>?/.test(value));
-    if (!mutator.test(program ?? "") && redirect < 0) {
+    if (!powershellWriter.test(program ?? "") && redirect < 0) {
       if (changed) {
         // Even at a verified directory, an expression can change the location before writing.
         const opaqueCode =
@@ -220,7 +238,7 @@ export async function powershellDirectoryWrites(
     });
     for (const operand of operands) {
       if (redirect >= 0 && /^\$null$/i.test(operand)) continue;
-      const value = literal(operand);
+      const value = literal(operand, !changed && options.staticPwd ? cwd : undefined);
       // A provider target (`HKCU:`, `Env:`, `Function:` …) is outside every folder model, so it is
       // an unknown location even without a directory switch.
       if (value && providerPath.test(value)) {

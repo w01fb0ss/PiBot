@@ -14,6 +14,7 @@ import { offlineEn, offlineZh } from "./sections/offline.ts";
 import { phoneDataEn, phoneDataZh } from "./sections/phone-data.ts";
 import { recordsEn, recordsZh } from "./sections/records.ts";
 import { redesignEn, redesignZh } from "./sections/redesign.ts";
+import { routineProposalsEn, routineProposalsZh } from "./sections/routine-proposals.ts";
 import { settingsEn, settingsZh } from "./sections/settings.ts";
 import { tasksEn, tasksZh } from "./sections/tasks.ts";
 import { todosEn, todosZh } from "./sections/todos.ts";
@@ -22,7 +23,8 @@ const permissionText = {
   en: {
     localNetwork: "Connect directly to your paired computer on the same Wi-Fi",
     camera: "Scan your computer's pairing code and take photos to send to your Bots",
-    unlock: "Unlock to confirm a sensitive action",
+    unlock:
+      "Confirm with Face ID before allowing a risky action, such as approving a dangerous step or loosening a Bot's permissions",
     photosAdd: "Save images from your conversations to Photos",
     // iOS uses the same permission text for the photo picker and for Bot reads.
     photos:
@@ -31,7 +33,7 @@ const permissionText = {
   zh: {
     localNetwork: "与同一 Wi-Fi 下已配对的电脑直接连接",
     camera: "扫描电脑上的配对码，拍照发给 Bot",
-    unlock: "解锁以确认敏感操作",
+    unlock: "放行有风险的操作前用面容 ID 确认，例如批准危险步骤或放宽 Bot 的权限",
     photosAdd: "把对话里的图片存到相册",
     photos: "选照片发给 Bot；在你打开开关后，让已配对电脑上的 Bot 查看你允许的照片",
   },
@@ -69,6 +71,7 @@ export const zh = {
   ...groupPlanZh,
   ...tasksZh,
   ...approvalsZh,
+  ...routineProposalsZh,
   ...devicesZh,
   ...endpointsZh,
   ...filesZh,
@@ -89,6 +92,7 @@ export const en: Record<MobileKey, string> = {
   ...groupPlanEn,
   ...tasksEn,
   ...approvalsEn,
+  ...routineProposalsEn,
   ...devicesEn,
   ...endpointsEn,
   ...filesEn,

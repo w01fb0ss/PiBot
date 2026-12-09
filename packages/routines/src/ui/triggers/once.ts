@@ -1,4 +1,3 @@
-import { routineTime } from "../format-time.ts";
 export function onceLocalTime(at: string, timezone: string) {
   if (!at) return "";
   const values = Object.fromEntries(
@@ -20,9 +19,7 @@ export function onceLocalTime(at: string, timezone: string) {
   );
   return `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}:${values.second}.${values.fractionalSecond}`;
 }
-export function onceText(at: string, timezone: string, language: string) {
-  return `${at ? routineTime(at, language, timezone) : "…"} · ${timezone}`;
-}
+export { onceText } from "@pibot/client-core";
 export function offsetText(minutes: number) {
   const value = Math.abs(minutes);
   return `UTC${minutes < 0 ? "−" : "+"}${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;

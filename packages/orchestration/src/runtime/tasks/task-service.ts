@@ -329,6 +329,11 @@ export class TaskService extends TaskAuthorityService {
       parentRunId: task.parentRunId,
       automatic: true,
       kind: "chat",
+      origin: {
+        origin: "bot",
+        originBotId: task.botId,
+        ...(bot.name ? { originLabel: bot.name } : {}),
+      },
       executionTaskId: task.id,
       budgetRootRunId: task.rootRunId,
       ...(internal.authority.modelTier ? { modelTier: internal.authority.modelTier } : {}),

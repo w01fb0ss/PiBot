@@ -58,6 +58,7 @@ export function useThread(
               before,
               limit: 200,
               includeBackgroundStatus: true,
+              includeQueueStop: true,
             }),
           signal,
         );

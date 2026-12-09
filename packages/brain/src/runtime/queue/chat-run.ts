@@ -42,6 +42,7 @@ import {
 import { ChatReplies } from "../../conversations/chat/chat-replies.ts";
 import { initialImportedHistory } from "../../conversations/chat/imported-history.ts";
 import { abortable } from "../../core/abort.ts";
+import { channelUntrustedContext } from "../../core/external-request.ts";
 import type { ToolRunContext } from "../../core/local-types.ts";
 import { botSystemPrompt } from "../../core/personas/bot.ts";
 import { workplacePrompt } from "../../core/personas/workplace.ts";
@@ -72,9 +73,14 @@ import { deliveryOnlyInReply } from "../continuation/delivery-reply.ts";
 import { promisedWithoutTools } from "../continuation/execution-observation.ts";
 import { attachNamedOutputs } from "../continuation/named-outputs.ts";
 import { textToolCallCorrection, textToolCallMarker } from "../continuation/text-tool-call.ts";
-import { TodoFollowThrough } from "../continuation/todo-follow-through.ts";
+import {
+  awaitPendingMemberReplies,
+  TodoFollowThrough,
+} from "../continuation/todo-follow-through.ts";
 import { failAgentRun } from "../external-agents/unavailable-run.ts";
+import { detectDeliveredFileEdits } from "../memory/delivered-file-edits.ts";
 import { memoryProjectPath } from "../memory/project.ts";
+import { restrictRunMemory } from "../memory/run-privacy.ts";
 import { DispatchRunModel, dispatchStartupFailure } from "../models/dispatch-run-model.ts";
 import { runModelOverride, validateModelOverride, withModelOverride } from "../models/run-model.ts";
 import { runProjectNotes } from "../notes/project-notes.ts";
@@ -105,6 +111,7 @@ import { runStateFacts } from "./run-state-facts.ts";
 import { recordSessionTail } from "./session-tail.ts";
 
 export interface ChatRun {
+  externalRequest?: boolean;
   projectBackground?: boolean;
   backgroundResults?: string;
   worktreeReview?: import("../workspaces/types.ts").WorktreeReceipt;
@@ -259,6 +266,7 @@ export async function generateRun(
   // An external agent thinks with its own account and model; the capability runs the turn.
   // A review of its code by another Bot is that Bot's thinking in Pi Bot's own runtime.
   if (storedBot.kind === "agent" && !reviewer) {
+    if (run.externalRequest) return failAgentRun(deps, run, "agent_external_request");
     if (deps.local?.externalAgentProvider)
       return deps.local.externalAgentProvider.run(deps, run, text, storedBot, images);
     return failAgentRun(deps, run, "agent_unavailable");
@@ -285,15 +293,16 @@ export async function generateRun(
     );
   }
   const conversationId = run.conversationId;
+  const runs = new RunsRepo(deps.db);
+  const authorizedPerson = restrictRunMemory(runs, run.runId, run.resume?.fromRunId);
   // Group plan dispatch carries a group task id, not the internal execution-task authority.
-  const taskSession = !!(run.executionTaskId || (run.groupId && run.taskId));
+  const taskSession = !!(authorizedPerson || run.executionTaskId || (run.groupId && run.taskId));
   const route = {
     botId: run.botId,
     conversationId,
     ...(run.groupId ? { groupId: run.groupId } : {}),
     ...(run.threadId ? { threadId: run.threadId } : {}),
   };
-  const runs = new RunsRepo(deps.db);
   const conversations = new ConversationsRepo(deps.db);
   let activityPhase = "";
   let activityAt = 0;
@@ -380,10 +389,14 @@ export async function generateRun(
   let delivery: DeliveryRun | undefined;
   let resourceGroupId: string | undefined;
   const toolContext: ToolRunContext = {
+    externalRequest: run.externalRequest,
     currentReplyText: () => replies.runContent,
     memoryQuery,
+    authorizedPerson,
     untrustedContent: {
       seen:
+        !!run.externalRequest ||
+        channelUntrustedContext(deps.db, run.runId) ||
         !!run.backgroundResults ||
         images.length > 0 ||
         (!!run.workflow &&
@@ -442,15 +455,25 @@ export async function generateRun(
   let workplace: string | undefined;
   // Ids of memory notes injected into this run's prompts, listed on its receipt.
   const usedMemoryIds = new Set<string>();
-  const recall = chatMemoryRecall(deps.local?.memory, run.runId, run.signal, () =>
-    deps.logger.warn(
-      JSON.stringify({
-        module: "memory",
-        event: "recall_measurement_failed",
-        runId: run.runId,
-        botId: run.botId,
-      }),
-    ),
+  let runSucceeded = false;
+  const recall = chatMemoryRecall(
+    run.externalRequest || authorizedPerson ? undefined : deps.local?.memory,
+    run.runId,
+    run.signal,
+    () =>
+      deps.logger.warn(
+        JSON.stringify({
+          module: "memory",
+          event: "recall_measurement_failed",
+          runId: run.runId,
+          botId: run.botId,
+        }),
+      ),
+    {
+      botId: run.botId,
+      groupId: run.groupId,
+      projectPath: () => memoryProjectPath(toolContext),
+    },
   );
   const backgroundRequests = new Set<string>();
   let loggedCatalog: string | undefined;
@@ -491,7 +514,7 @@ export async function generateRun(
         })
       : Promise.resolve(undefined);
   try {
-    if (run.projectBackground && deps.local) {
+    if (!authorizedPerson && run.projectBackground && deps.local) {
       run.signal.throwIfAborted();
       const current = runs.get(run.runId);
       const background = current && deps.local.background.continuation.project(current);
@@ -561,7 +584,7 @@ export async function generateRun(
           run.signal,
         );
     }
-    deps.local?.memory.active(bot.id);
+    if (!run.externalRequest) deps.local?.memory.active(bot.id);
     if (deps.local) {
       runPermissions(deps.local, toolContext);
       resourceGroupId = runPermissionScope(deps.local, toolContext);
@@ -574,7 +597,7 @@ export async function generateRun(
       if (!deps.local?.collaboration) throw new RpcError(-32602, "Group context unavailable");
       const before = groupAuthorization(deps.local, toolContext);
       const collaboration = deps.local.collaboration;
-      if (!run.worktreeReview)
+      if (!authorizedPerson && !run.worktreeReview)
         groupSnapshot = await withWorkplaceErrors(() =>
           collaboration.prepare(toolContext, run.signal),
         );
@@ -596,6 +619,35 @@ export async function generateRun(
       )
         throw new RpcError(-32601, "runner_workflow_unsupported");
       local.setRunWorkplace(toolContext, place);
+      if (
+        !run.externalRequest &&
+        !authorizedPerson &&
+        !run.routine &&
+        !run.executionTaskId &&
+        (!place.boundary.location || place.boundary.location.target === "local") &&
+        local.memory?.captureExecutionEvent
+      ) {
+        try {
+          await detectDeliveredFileEdits({
+            db: deps.db,
+            dataDir: deps.dataDir,
+            platform: local.deps.platform,
+            redactor: deps.redactor,
+            memory: local.memory,
+            run: {
+              runId: run.runId,
+              botId: run.botId,
+              conversationId,
+              ...(run.groupId ? { groupId: run.groupId } : {}),
+            },
+            allowedRoots: place.boundary.roots.map((root) => root.canonicalPath),
+            seenEdits: local.deliveredEditObserved,
+            signal: AbortSignal.any([run.signal, AbortSignal.timeout(2_000)]),
+          });
+        } catch {
+          // Best-effort observation of prior delivered file edits must never block or fail a chat run.
+        }
+      }
       if (local.deps.platform === "win32" && place.boundary.location?.target === "local") {
         const folders = place.displayFolders ?? place.value.folders;
         displayPath = (path) => windowsDisplayPath(path, folders);
@@ -605,6 +657,16 @@ export async function generateRun(
         displayPath(place.boundary.primaryPath),
         displayPath(place.cwd),
         place.boundary.writeRoots.map(displayPath),
+        // Without these a Bot asked about "my Documents" searched its own folder and then asked
+        // the person to paste the path (Mac acceptance 12-04).
+        place.boundary.location?.target === "local"
+          ? {
+              home: displayPath(local.deps.userHome),
+              desktop: displayPath(join(local.deps.userHome, "Desktop")),
+              documents: displayPath(join(local.deps.userHome, "Documents")),
+              downloads: displayPath(join(local.deps.userHome, "Downloads")),
+            }
+          : undefined,
       );
       if (run.workflow) {
         workflowPlace = await resolveWorkflowFolder(
@@ -758,7 +820,7 @@ export async function generateRun(
       homeDir: join(deps.dataDir, "bots", bot.id, "home"),
       sessionDir,
       sessionFile:
-        run.routine?.sessionFile ??
+        (authorizedPerson ? undefined : run.routine?.sessionFile) ??
         (taskSession
           ? join(sessionDir, `${conversationId}-${run.runId}.jsonl`)
           : (new BotSessionsRepo(deps.db).get(bot.id, conversationId) ??
@@ -972,11 +1034,13 @@ export async function generateRun(
             context: {
               prepare: async (signal: AbortSignal, model) => {
                 signal.throwIfAborted();
+                if (authorizedPerson) return { memory: "", execution: executionPrompt() };
                 await local.userSecrets.ready(signal);
                 runPermissions(local, toolContext);
-                projectNotes = tools
-                  ? await runProjectNotes(local, tools, toolContext, signal)
-                  : undefined;
+                projectNotes =
+                  tools && !run.externalRequest
+                    ? await runProjectNotes(local, tools, toolContext, signal)
+                    : undefined;
                 signal.throwIfAborted();
                 const actual = conversations.get(conversationId);
                 if (run.groupId) {
@@ -998,7 +1062,9 @@ export async function generateRun(
                     ...(run.backgroundResults ? { backgroundResults: run.backgroundResults } : {}),
                     execution: executionPrompt(),
                     connectionStatus: connectionStatus(),
-                    availableSecrets: local.userSecrets.prompt(bot.id),
+                    availableSecrets: run.externalRequest
+                      ? undefined
+                      : local.userSecrets.prompt(bot.id),
                     ...(workplace ? { workplace } : {}),
                     ...(projectNotes ? { projectNotes } : {}),
                     ...(run.resume ? { runResume: run.resume.note } : {}),
@@ -1021,29 +1087,39 @@ export async function generateRun(
                     )
                   : undefined;
                 if (routineReference) noteUntrustedContent(toolContext);
+                const memoryReq = {
+                  groupOnly: run.externalRequest,
+                  query: memoryQuery,
+                  authorizedPerson,
+                  runId: run.runId,
+                  runSignal: run.signal,
+                  signal,
+                  project: memoryProjectPath(toolContext),
+                  onUsed: rememberUsed,
+                };
+                const memoryParts = resourceGroupId
+                  ? ((await local.groupMemory.recallParts?.(resourceGroupId, bot.id, memoryReq)) ??
+                    local.groupMemory.promptParts?.(resourceGroupId, bot.id, memoryReq) ?? {
+                      base: local.groupMemory.prompt(resourceGroupId, bot.id, memoryReq),
+                      recalled: "",
+                    })
+                  : run.externalRequest
+                    ? { base: "", recalled: "" }
+                    : ((await local.memory.recallParts?.(bot.id, memoryReq)) ??
+                      local.memory.promptParts?.(bot.id, memoryReq) ?? {
+                        base: local.memory.prompt(bot.id, memoryReq),
+                        recalled: "",
+                      });
                 return {
                   ...(routineReference ? { routineTopicReference: routineReference } : {}),
                   ...(run.backgroundResults ? { backgroundResults: run.backgroundResults } : {}),
-                  memory: resourceGroupId
-                    ? local.groupMemory.prompt(resourceGroupId, bot.id, {
-                        query: memoryQuery,
-                        runId: run.runId,
-                        runSignal: run.signal,
-                        signal,
-                        project: memoryProjectPath(toolContext),
-                        onUsed: rememberUsed,
-                      })
-                    : local.memory.prompt(bot.id, {
-                        query: memoryQuery,
-                        runId: run.runId,
-                        runSignal: run.signal,
-                        signal,
-                        project: memoryProjectPath(toolContext),
-                        onUsed: rememberUsed,
-                      }),
+                  memory: memoryParts.base,
+                  ...(memoryParts.recalled ? { memoryRecall: memoryParts.recalled } : {}),
                   execution: executionPrompt(),
                   connectionStatus: connectionStatus(),
-                  availableSecrets: local.userSecrets.prompt(bot.id),
+                  availableSecrets: run.externalRequest
+                    ? undefined
+                    : local.userSecrets.prompt(bot.id),
                   ...(workplace ? { workplace } : {}),
                   ...(projectNotes ? { projectNotes } : {}),
                   ...(run.routine?.resumeFacts ? { routineResume: run.routine.resumeFacts } : {}),
@@ -1055,6 +1131,8 @@ export async function generateRun(
               ...(run.groupId
                 ? {
                     refresh: async (signal, model) => {
+                      signal.throwIfAborted();
+                      if (authorizedPerson) return { memory: "", execution: executionPrompt() };
                       if (groupAuthorization(local, toolContext) !== toolContext.groupAuthorization)
                         throw new RpcError(-32602, "Group identity changed");
                       const current = await local.collaboration?.refresh(
@@ -1087,6 +1165,7 @@ export async function generateRun(
                 : {
                     refresh: async (signal: AbortSignal) => {
                       signal.throwIfAborted();
+                      if (authorizedPerson) return { memory: "", execution: executionPrompt() };
                       if (routineReferenceId) {
                         const actual = conversations.get(conversationId);
                         if (
@@ -1097,28 +1176,42 @@ export async function generateRun(
                         )
                           throw new RpcError(-32602, "Conversation identity changed");
                       }
+                      const memoryReq = {
+                        groupOnly: run.externalRequest,
+                        query: memoryQuery,
+                        authorizedPerson,
+                        runId: run.runId,
+                        runSignal: run.signal,
+                        signal,
+                        project: memoryProjectPath(toolContext),
+                        onUsed: rememberUsed,
+                      };
+                      const memoryParts = resourceGroupId
+                        ? ((await local.groupMemory.recallParts?.(
+                            resourceGroupId,
+                            bot.id,
+                            memoryReq,
+                          )) ??
+                          local.groupMemory.promptParts?.(resourceGroupId, bot.id, memoryReq) ?? {
+                            base: local.groupMemory.prompt(resourceGroupId, bot.id, memoryReq),
+                            recalled: "",
+                          })
+                        : run.externalRequest
+                          ? { base: "", recalled: "" }
+                          : ((await local.memory.recallParts?.(bot.id, memoryReq)) ??
+                            local.memory.promptParts?.(bot.id, memoryReq) ?? {
+                              base: local.memory.prompt(bot.id, memoryReq),
+                              recalled: "",
+                            });
                       return {
                         ...(routineReference ? { routineTopicReference: routineReference } : {}),
-                        memory: resourceGroupId
-                          ? local.groupMemory.prompt(resourceGroupId, bot.id, {
-                              query: memoryQuery,
-                              runId: run.runId,
-                              runSignal: run.signal,
-                              signal,
-                              project: memoryProjectPath(toolContext),
-                              onUsed: rememberUsed,
-                            })
-                          : local.memory.prompt(bot.id, {
-                              query: memoryQuery,
-                              runId: run.runId,
-                              runSignal: run.signal,
-                              signal,
-                              project: memoryProjectPath(toolContext),
-                              onUsed: rememberUsed,
-                            }),
+                        memory: memoryParts.base,
+                        ...(memoryParts.recalled ? { memoryRecall: memoryParts.recalled } : {}),
                         execution: executionPrompt(),
                         connectionStatus: connectionStatus(),
-                        availableSecrets: local.userSecrets.prompt(bot.id),
+                        availableSecrets: run.externalRequest
+                          ? undefined
+                          : local.userSecrets.prompt(bot.id),
                         ...(workplace ? { workplace } : {}),
                         ...(projectNotes &&
                         runPermissions(local, toolContext).levels.read_file !== "never"
@@ -1541,6 +1634,10 @@ export async function generateRun(
             }
           : {}),
       };
+      // A turn that ends cleanly with member replies still owed waits for them (A109 ledger);
+      // follow-through may not have run (no plan, plan mode), so the end of the turn decides.
+      if (result.stopReason === "stop" && !run.aborted && !run.signal.aborted)
+        awaitPendingMemberReplies(deps.local, toolContext);
       // Final state of this run, including pauses raised by tool boundaries (browser takeover).
       deps.local.noteParentContinuation(toolContext);
       if (toolContext.todoRun?.paused) replies.pause(toolContext.todoRun.paused);
@@ -1574,7 +1671,7 @@ export async function generateRun(
     const zeroToolPromise =
       result.stopReason === "stop" &&
       promisedWithoutTools(result.finalText ?? replies.content, modelToolCalls);
-    if (zeroToolPromise && !toolContext.todoRun?.paused)
+    if (zeroToolPromise && !toolContext.todoRun?.paused && !toolContext.todoRun?.yieldedToMembers)
       replies.pause({
         reason: "blocked",
         summary: "",
@@ -1601,7 +1698,12 @@ export async function generateRun(
     // The original schema has no stop_reason column; preserve it with the usage JSON.
     const truncated = result.stopReason === "length";
     const memory =
-      !truncated && !run.executionTaskId && !run.routine && !run.threadId
+      !authorizedPerson &&
+      !truncated &&
+      !run.externalRequest &&
+      !run.executionTaskId &&
+      !run.routine &&
+      !run.threadId
         ? deps.local?.memoryExtraction
         : undefined;
     let updates: Message[] = [];
@@ -1614,7 +1716,7 @@ export async function generateRun(
           payload: { code: "promised_without_tools", toolCalls: 0 },
         });
       const groupExecution =
-        result.stopReason === "stop"
+        !authorizedPerson && result.stopReason === "stop"
           ? deps.local?.collaboration?.groupExecution?.(toolContext)
           : undefined;
       updates = replies.finish(
@@ -1646,6 +1748,7 @@ export async function generateRun(
         truncated ? "output_limit" : undefined,
         result.stopReason === "stop" || result.stopReason === "toolUse",
       );
+      runSucceeded = !truncated;
       runs.finish(
         run.runId,
         truncated ? "error" : "done",
@@ -1857,7 +1960,7 @@ export async function generateRun(
       `Chat ${run.runId} ${code}${status ? ` status=${status}` : ""}${budgetReason ? ` budget=${budgetReason}` : ""} model=${bot.modelProvider ?? "?"}/${bot.modelId ?? "?"}`,
     );
   } finally {
-    recall.finish();
+    recall.finish({ succeeded: runSucceeded });
     deps.local?.background.continuation.releaseProjection(run.runId);
     clearInterval(timer);
     replies.interruptAdditions();

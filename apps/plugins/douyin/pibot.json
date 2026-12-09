@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "douyin",
+  "order": 60,
+  "card": {
+    "name": {
+      "zh": "抖音",
+      "en": "Douyin"
+    },
+    "category": "local",
+    "platforms": ["darwin", "win32"],
+    "unsupportedReason": "douyin_linux_pending",
+    "unsupportedReasonByTarget": {
+      "linux-arm64": "douyin_device_sdk_unsupported"
+    },
+    "description": {
+      "zh": "用抖音官方程序读取你的作品、作品文本和收藏",
+      "en": "Read your Douyin videos, their text and your favourites with Douyin's official program"
+    },
+    "outsideSandboxNotice": {
+      "zh": "抖音官方程序在沙箱里无法登录，所以会在沙箱外以你的身份运行：它能访问你的账号能访问的文件和网络。Pi Bot 会固定版本、每次运行前校验，并记录每次运行。",
+      "en": "Douyin's official program cannot sign in inside the sandbox, so it runs outside the sandbox as you: it can access the files and network your account can access. Pi Bot pins the version, verifies it before every run, and records every run."
+    },
+    "modes": [
+      {
+        "id": "official",
+        "auth": "plugin",
+        "signIn": {
+          "kind": "qr",
+          "usageNotesUrl": "https://lf3-cdn-tos.draftstatic.com/obj/ies-hotsoon-draft/microapp/86028a46-aa98-44d8-96eb-7b6add11cbe9.html",
+          "supportsRemoveRuntime": true
+        },
+        "capability": {
+          "zh": "使用抖音开放平台的官方命令行程序（字节跳动出品，闭源），在连接详情里扫码登录后读取你的作品、作品文本和收藏。现在的官方版本不能发布、评论或私信。",
+          "en": "Uses the Douyin Open Platform's official command-line program (by ByteDance, closed source). After you scan the QR code in connection details, it reads your videos, their text and your favourites. The current official version cannot publish, comment or send messages."
+        },
+        "help": {
+          "zh": "点「连接」后，Pi Bot 会从抖音官方地址下载固定的 1.0.12 版，核对内置校验值后放在 Pi Bot 自己的文件夹里并设为只读，每次运行前再核对。请求直接发给抖音（open.douyin.com、api.amemv.com），登录信息存在系统钥匙串（Windows：系统加密存储），Pi Bot 拿不到；登录时程序会向字节跳动发送设备信息，Pi Bot 关掉了它的事件上报，但官方说明指标可能仍会发送。你可以随时在连接详情里退出登录或删除程序。",
+          "en": "After you click Connect, Pi Bot downloads the pinned version 1.0.12 from Douyin's official address, verifies its built-in checksum, keeps it read-only in Pi Bot's own folder and checks it again before every run. Requests go straight to Douyin (open.douyin.com, api.amemv.com); sign-in stays in the system Keychain (Windows: encrypted system storage), where Pi Bot cannot read it. Signing in sends device information to ByteDance; Pi Bot turns off event reporting, though Douyin notes metrics may still be sent. You can sign out or delete the program at any time in connection details."
+        },
+        "documentationUrl": "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md"
+      }
+    ]
+  },
+  "mcp": {
+    "presets": {
+      "official": {
+        "id": "douyin",
+        "transport": "stdio",
+        "fixedService": "douyin",
+        "env": {},
+        "auth": {
+          "kind": "plugin"
+        },
+        "networkDomains": ["lf-aihub.douyinpic.com", "open.douyin.com", "api.amemv.com"]
+      }
+    },
+    "readOnlyTools": [
+      "douyin_status",
+      "douyin_login",
+      "douyin_videos",
+      "douyin_video_text",
+      "douyin_favorites"
+    ],
+    "disabledTools": [],
+    "draftBindings": [],
+    "trusted": {
+      "stdio": {
+        "outsideSandbox": "always",
+        "openTimeoutMs": 30000,
+        "callTimeoutMs": 60000
+      }
+    },
+    "toolDescriptions": {
+      "douyin_status": {
+        "zh": "查看抖音连接：程序是否就绪、是否已登录",
+        "en": "Check the Douyin connection: whether the program is ready and an account is signed in"
+      },
+      "douyin_login": {
+        "zh": "检查抖音登录状态；未登录时引导前往连接页的抖音详情扫码登录",
+        "en": "Check Douyin sign-in state; if not signed in, guides the person to sign in on the Connections page"
+      },
+      "douyin_videos": {
+        "zh": "列出你自己的抖音作品",
+        "en": "List your own Douyin videos"
+      },
+      "douyin_video_text": {
+        "zh": "读取一条作品的文本",
+        "en": "Read the text of one of your videos"
+      },
+      "douyin_favorites": {
+        "zh": "列出你收藏的作品",
+        "en": "List the videos you saved to Favourites"
+      },
+      "douyin_disconnect": {
+        "zh": "退出抖音登录并删除 Pi Bot 下载的程序",
+        "en": "Sign out of Douyin and delete the program Pi Bot downloaded"
+      }
+    }
+  }
+}

@@ -90,5 +90,5 @@ export function skillsPrompt(
   if (!listed && !fenced) return "";
   const rule = skillsPromptPrompts.skillsPrompt.rule[language];
   const scripts = skillsPromptPrompts.skillsPrompt.scripts[language];
-  return `${listed}${fenced}\n${rule}\n${scripts}\n${RUNTIME[language]}\n${DOCUMENTS[language]}\n${COMPATIBILITY[language]}`;
+  return `${listed}${fenced}\n${rule}\n${scripts}\n${RUNTIME[language]}\n${DOCUMENTS[language]}\n${COMPATIBILITY[language]}\n${skillsPromptPrompts.MISSING_CLI[language]}`;
 }

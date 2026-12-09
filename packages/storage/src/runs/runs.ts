@@ -13,12 +13,27 @@ import { markEmptyCancelledWake } from "./empty-wake.ts";
 import { RunEventsRepo } from "./run-events.ts";
 import { KEPT_QUEUED } from "./run-recovery.ts";
 
-const columns = `id,bot_id AS botId,conversation_id AS conversationId,group_id AS groupId,kind,status,message_id AS messageId,user_message_id AS userMessageId,task_id AS taskId,cycle_id AS cycleId,automatic,parent_run_id AS parentRunId,after_run_id AS afterRunId,ancestry,trigger_key AS triggerKey,session_file AS sessionFile,stop_reason AS stopReason,error_code AS errorCode,created_at AS createdAt,started_at AS startedAt,finished_at AS finishedAt`;
+const columns = `id,bot_id AS botId,conversation_id AS conversationId,group_id AS groupId,kind,status,message_id AS messageId,user_message_id AS userMessageId,task_id AS taskId,cycle_id AS cycleId,automatic,parent_run_id AS parentRunId,after_run_id AS afterRunId,ancestry,trigger_key AS triggerKey,session_file AS sessionFile,stop_reason AS stopReason,error_code AS errorCode,created_at AS createdAt,started_at AS startedAt,finished_at AS finishedAt,CASE WHEN origin_channel IS NOT NULL THEN 'channel' ELSE origin END AS origin,origin_channel AS originChannel,origin_device_id AS originDeviceId,origin_label AS originLabel,origin_bot_id AS originBotId,origin_routine_id AS originRoutineId`;
 function parse(row: Record<string, unknown>): Run {
+  const {
+    origin,
+    originChannel,
+    originDeviceId,
+    originLabel,
+    originBotId,
+    originRoutineId,
+    ...rest
+  } = row;
   return RunSchema.parse({
-    ...row,
+    ...rest,
     automatic: row.automatic === 1,
     ancestry: JSON.parse(String(row.ancestry)),
+    ...(origin != null ? { origin } : {}),
+    ...(originChannel != null ? { originChannel } : {}),
+    ...(originDeviceId != null ? { originDeviceId } : {}),
+    ...(originLabel != null ? { originLabel } : {}),
+    ...(originBotId != null ? { originBotId } : {}),
+    ...(originRoutineId != null ? { originRoutineId } : {}),
   });
 }
 /**
@@ -87,6 +102,12 @@ export class RunsRepo {
   get(id: string): Run | undefined {
     const row = this.db.prepare(`SELECT ${columns} FROM runs WHERE id=?`).get(id);
     return row ? parse(row) : undefined;
+  }
+  externalRequest(id: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM runs WHERE id=? AND external_request=1").get(id);
+  }
+  markExternalRequest(id: string) {
+    this.db.prepare("UPDATE runs SET external_request=1 WHERE id=?").run(id);
   }
   runsLocally(id: string): boolean {
     return !!this.db.prepare("SELECT 1 FROM runs WHERE id=? AND runner_device_id IS NULL").get(id);
@@ -169,6 +190,17 @@ export class RunsRepo {
       .get(id, id);
     return row ? parse(row) : undefined;
   }
+  /** Latest run of a member on a group task, preferring any live run ahead of settled runs. */
+  latestForTask(taskId: string, groupId: string, botId: string): Run | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT ${columns} FROM runs WHERE task_id=? AND group_id=? AND bot_id=?
+         ORDER BY (status='running') DESC,(status='queued') DESC,(status='waiting') DESC,(status='stopping') DESC,
+         created_at DESC,rowid DESC LIMIT 1`,
+      )
+      .get(taskId, groupId, botId);
+    return row ? parse(row) : undefined;
+  }
   /** Every run admitted for one group task (its turns, wakes and continuations), bounded. */
   taskRunIds(taskId: string, limit = 50): string[] {
     return this.db
@@ -209,7 +241,7 @@ export class RunsRepo {
     transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO runs(id,bot_id,conversation_id,group_id,kind,status,message_id,user_message_id,task_id,cycle_id,automatic,parent_run_id,after_run_id,ancestry,trigger_key,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT INTO runs(id,bot_id,conversation_id,group_id,kind,status,message_id,user_message_id,task_id,cycle_id,automatic,parent_run_id,after_run_id,ancestry,trigger_key,created_at,origin,origin_device_id,origin_label,origin_bot_id,origin_routine_id,origin_channel) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           v.id,
@@ -228,6 +260,12 @@ export class RunsRepo {
           JSON.stringify(v.ancestry),
           v.triggerKey,
           v.createdAt,
+          v.origin === "channel" ? "webhook" : (v.origin ?? null),
+          v.origin === "channel" ? null : (v.originDeviceId ?? null),
+          v.originLabel ?? null,
+          v.origin === "channel" ? null : (v.originBotId ?? null),
+          v.origin === "channel" ? null : (v.originRoutineId ?? null),
+          v.origin === "channel" ? (v.originChannel ?? "unknown") : null,
         );
       new RunEventsRepo(this.db).append({
         runId: v.id,
@@ -408,14 +446,15 @@ export class RunsRepo {
    * Startup: settles what an earlier process left. A started run is `aborted` with stop reason
    * `interrupted`: it may have had side effects before its last checkpoint, so it is
    * never replayed, only resumed when the user asks (`runs.resume`). A queued run never started;
-   * the private-chat workflow runs `KEPT_QUEUED` names stay queued for the brain to publish
-   * again, every other one ends as before (`restart`). Returns the interrupted runs.
+   * a queued private-chat workflow or a group event with a durable launch can be republished
+   * under its original run ID. Other queued runs end with `restart`. Returns interrupted runs.
    */
   recover(): { id: string; botId: string; conversationId: string }[] {
     return transaction(this.db, () => {
       const now = new Date().toISOString();
       const started = "status IN ('running','waiting') AND kind<>'routine'";
-      const queued = `status='queued' AND kind<>'routine' AND NOT EXISTS (SELECT 1 FROM run_recovery x
+      const queued = `status='queued' AND kind<>'routine'
+        AND NOT EXISTS (SELECT 1 FROM group_events e WHERE e.run_id=runs.id AND e.launch_json IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM run_recovery x
         JOIN runs r ON r.id=x.run_id WHERE x.run_id=runs.id AND ${KEPT_QUEUED})`;
       const interrupted = this.db
         .prepare(

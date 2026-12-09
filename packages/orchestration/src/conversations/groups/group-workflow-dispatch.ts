@@ -35,6 +35,7 @@ import { changedCodeFiles } from "./group-verification-facts.ts";
 import { stepHandoff, stepInstructions } from "./group-workflow-brief.ts";
 import { reviewPrompt, reviewRequirements, summaryStep } from "./group-workflow-delivery-review.ts";
 import { stepExecution } from "./group-workflow-execution.ts";
+import { heldSteps } from "./group-workflow-hold.ts";
 import { progressOf } from "./group-workflow-progress.ts";
 import type { StoredWorkflow, WorkflowEngine } from "./group-workflow-snapshot.ts";
 
@@ -352,12 +353,6 @@ export class GroupWorkflowDispatcher {
       workflow,
       definition,
     );
-    const requiredContext = dependencies.map(({ summary: _summary, ...dependency }) => dependency);
-    if (JSON.stringify(requiredContext).length > DEPENDENCY_REFERENCES_CHARS)
-      return this.engine.block(record, definition, state, "dependency_context_too_large");
-    const contextText = JSON.stringify({ dependencies, inputs });
-    if (contextText.length > STEP_CONTEXT_CHARS)
-      return this.engine.block(record, definition, state, "dependency_context_too_large");
     const upstreamChecks = definition.dependsOn.length
       ? this.recordedChecks(record, definition.dependsOn, steps)
       : [];
@@ -413,6 +408,41 @@ export class GroupWorkflowDispatcher {
     const ownFolder = workspaceSteps(record, workflow, states).has(definition.id)
       ? workspaceFolder(workflow, definition)
       : undefined;
+    const stepFolder = ownFolder ?? workflow.folder;
+    const displayFolder =
+      service.deps.local.deps.platform === "win32" && place.boundary.location?.target === "local"
+        ? windowsDisplayPath(stepFolder, place.displayFolders ?? place.value.folders)
+        : stepFolder;
+    // Output files are seeded into the same hidden folder in isolated workspaces. Use
+    // the member's view of that folder, not the primary checkout's absolute path.
+    const outputPath = (file: string) =>
+      access.paths.isAbsolute(file) ? file : access.paths.join(displayFolder, file);
+    const locatedDependencies = dependencies.map((dependency) => {
+      const declared = new Set(
+        workflow.contract.steps
+          ?.find((step) => step.id === dependency.id)
+          ?.deliverables.map((file) => file.path),
+      );
+      return {
+        ...dependency,
+        // Observed project changes are already relative to their workspace, not the output folder.
+        artifacts: dependency.artifacts.map((file) =>
+          declared.has(file) ? outputPath(file) : file,
+        ),
+      };
+    });
+    const locatedInputs = inputs.map((input) => ({ ...input, path: outputPath(input.path) }));
+    const requiredContext = locatedDependencies.map(
+      ({ summary: _summary, ...dependency }) => dependency,
+    );
+    if (JSON.stringify(requiredContext).length > DEPENDENCY_REFERENCES_CHARS)
+      return this.engine.block(record, definition, state, "dependency_context_too_large");
+    const contextText = JSON.stringify({
+      dependencies: locatedDependencies,
+      inputs: locatedInputs,
+    });
+    if (contextText.length > STEP_CONTEXT_CHARS)
+      return this.engine.block(record, definition, state, "dependency_context_too_large");
     // A pause or interrupted retry can retain its worktree. Ordinary repair retries start fresh.
     const marker = ledger.resumed?.[definition.id];
     const continued =
@@ -481,11 +511,6 @@ export class GroupWorkflowDispatcher {
       : isSummary
         ? reviewRequirements(service, workflow, record, definition.id)
         : undefined;
-    const stepFolder = ownFolder ?? workflow.folder;
-    const displayFolder =
-      service.deps.local.deps.platform === "win32" && place.boundary.location?.target === "local"
-        ? windowsDisplayPath(stepFolder, place.displayFolders ?? place.value.folders)
-        : stepFolder;
     const brief = (text?: string) =>
       stepInstructions(
         { ...workflow, folder: displayFolder },
@@ -531,7 +556,12 @@ export class GroupWorkflowDispatcher {
         }
       }
       const latest = repo.steps(record.id).find((item) => item.stepId === state.stepId);
-      if (workflow.source.kind === "dynamic" && progressOf(active).hold) return undefined;
+      // Only the held steps and their downstream wait for the plan's choice card.
+      if (
+        workflow.source.kind === "dynamic" &&
+        heldSteps(workflow.contract.steps, progressOf(active).hold).has(definition.id)
+      )
+        return undefined;
       if (latest?.status !== "ready" || !service.interactive || service.pausedFor(record.groupId))
         return undefined;
       if (interruption === "wake") {
@@ -608,6 +638,7 @@ export class GroupWorkflowDispatcher {
         content: taskInstructions,
         status: "done",
       });
+      const coordinatorName = new BotsRepo(service.deps.db).get(group.coordinatorBotId)?.name;
       const input: QueueInput = {
         bot,
         conversationId: created.threadConversationId,
@@ -618,6 +649,11 @@ export class GroupWorkflowDispatcher {
         cycleId: record.cycleId,
         automatic: true,
         kind: "group_task",
+        origin: {
+          origin: "bot",
+          originBotId: group.coordinatorBotId,
+          ...(coordinatorName ? { originLabel: coordinatorName } : {}),
+        },
         ancestry: [group.coordinatorBotId],
         triggerKey: stepTrigger(service, record.id, definition.id, latest),
         ...(repo.get(record.id)?.budgetRootRunId
@@ -795,7 +831,7 @@ export class GroupWorkflowDispatcher {
 }
 
 const STOPPED_COMMANDS = new Set(["run_command", "write_stdin"]);
-function settleStoppedCommands(service: GroupService, runId: string) {
+export function settleStoppedCommands(service: GroupService, runId: string) {
   const repo = service.deps.local.toolJournal.repo;
   for (const entry of repo.uncertain(runId))
     if (STOPPED_COMMANDS.has(entry.tool))

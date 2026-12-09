@@ -2,19 +2,28 @@ import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   BrainRedactor,
+  MemoryExecutionEvent,
   MemoryPromptRequest,
   MemoryRecallObservation,
   MemoryRecallRequest,
   RegisterRpc,
 } from "@pibot/brain/kit";
 import { requireGroupMember } from "@pibot/brain/kit";
-import { type MemoryWriteFacts, memoryWritePolicy, mustAskNow } from "@pibot/policy";
+import {
+  isSensitiveMemoryText,
+  type MemoryWriteFacts,
+  type MemoryWriteOrigin,
+  memoryWritePolicy,
+  mustAskNow,
+} from "@pibot/policy";
 import {
   type KernelEvents,
   type KernelMethods,
   type Memory,
+  type MemoryEvidenceRef,
   type MemoryOwner,
   type MemoryProposal,
+  type MemorySource,
   type Page,
   type Peer,
   RpcError,
@@ -26,10 +35,14 @@ import {
   isScopeMove,
   MEMORY_SEARCH_LIMIT,
   MemoriesRepo,
+  type MemoryFeedbackDelta,
+  type MemoryListState,
   MemoryProjectsRepo,
   MemoryUndoRepo,
   memoryRecallSnapshot,
   memoryStatus,
+  recordMemoryFeedback,
+  recordRunRecallFeedback,
   SidebarRepo,
   SimilarMemoryError,
   sameMemoryRevision,
@@ -37,12 +50,20 @@ import {
 } from "@pibot/storage";
 import { createGroupMemoryOperations } from "./group-memory-operations.ts";
 import {
+  computeConfidence,
+  deriveMemoryType,
+  detectPermissionRuleSuggestion,
+} from "./memory-classification.ts";
+import {
   curatedMemoryText,
   curatedUserMemoryText,
   type MemoryChangeReason,
   memoryChanged,
+  memoryOwners,
   memoryPrompt,
+  memoryPromptParts,
 } from "./memory-context.ts";
+import { captureExecutionEvent } from "./memory-execution-events.ts";
 import {
   candidateInput,
   type ExtractionCandidate,
@@ -52,8 +73,15 @@ import { extractionRepeats } from "./memory-extraction-dedupe.ts";
 import { type MemoryToolInput, noteValue, parseMemoryInput } from "./memory-input.ts";
 import { type OrganizationProposal, organizationCatalog } from "./memory-organization.ts";
 import { organizationInputs } from "./memory-organization-inputs.ts";
-import { applyProjectFile, projectFileProposal } from "./memory-project-file.ts";
+import {
+  applyProjectFile,
+  isProjectAgentsPath,
+  projectFileProposal,
+  readProjectFileNotes,
+} from "./memory-project-file.ts";
+import { isDurableProjectFact, normalizeProjectPath } from "./memory-project-filter.ts";
 import { createMemoryReads } from "./memory-reads.ts";
+import { largeMemoryScopes, type RankedMemory } from "./memory-recall.ts";
 import { MemoryRecallMetrics } from "./memory-recall-metrics.ts";
 import { undoableMemory } from "./memory-reversal.ts";
 import {
@@ -62,6 +90,8 @@ import {
   assertScopeMoveUndo,
 } from "./memory-scope-move-guard.ts";
 import { MemoryUsage } from "./memory-usage.ts";
+import { storageErrorCode } from "./memory-write-errors.ts";
+import type { SemanticMemory } from "./semantic/semantic-service.ts";
 
 export class MemoryService {
   private readonly repo: MemoriesRepo;
@@ -71,6 +101,8 @@ export class MemoryService {
   private readonly usage: MemoryUsage;
   private readonly recall: MemoryRecallMetrics;
   private readonly reads: ReturnType<typeof createMemoryReads>;
+  /** Bounded cache of last-synced AGENTS.md section hashes per canonical project path. */
+  private readonly projectFileSyncHashes = new Map<string, string>();
 
   constructor(
     private readonly db: DatabaseSync,
@@ -79,6 +111,7 @@ export class MemoryService {
     usageError: () => void = () => {
       throw new Error("memory_usage_write_failed");
     },
+    private readonly semantic?: SemanticMemory,
   ) {
     this.repo = new MemoriesRepo(db, (text) => redactor.redact(text));
     this.undo = new MemoryUndoRepo(db);
@@ -129,20 +162,81 @@ export class MemoryService {
   }
 
   /**
-   * Project facts are written to the folder's AGENTS.md, so they are always a reviewable
-   * proposal with the exact diff; nothing in the background changes a user's project file.
+   * Project facts are stored in SQLite as source of truth and projected to AGENTS.md only through
+   * an approval-gated diff. Personal, secret, other-project, or ephemeral-progress text is never
+   * eligible for projection.
    */
   projectProposal(conversationId: string, text: string) {
     const project = this.projectForConversation(conversationId);
-    return project
-      ? projectFileProposal(join(project.path, "AGENTS.md"), this.redactor.redact(text))
-      : undefined;
+    if (!project) return undefined;
+    const redacted = this.redactor.redact(text);
+    if (!isDurableProjectFact(redacted, project.path).eligible) return undefined;
+    return projectFileProposal(join(project.path, "AGENTS.md"), redacted);
   }
 
   /** Same card for a run that already knows its canonical project folder. */
   projectProposalForPath(projectPath: string, text: string) {
     // Same redaction as the stored note: the diff goes into a file other tools and people read.
-    return projectFileProposal(join(projectPath, "AGENTS.md"), this.redactor.redact(text));
+    const redacted = this.redactor.redact(text);
+    if (!isDurableProjectFact(redacted, projectPath).eligible) return undefined;
+    return projectFileProposal(join(projectPath, "AGENTS.md"), redacted);
+  }
+
+  /**
+   * Reads external edits from the Pi Bot section of a project's AGENTS.md back into SQLite as
+   * explicit project notes. Idempotent across repeated calls and bounded by section hash.
+   */
+  syncProjectFile(botId: string, projectPath: string): number {
+    if (!projectPath) return 0;
+    const key = normalizeProjectPath(projectPath);
+    if (!key) return 0;
+    const parsed = readProjectFileNotes(join(projectPath, "AGENTS.md"));
+    if (!parsed) return 0;
+    if (this.projectFileSyncHashes.get(key) === parsed.hash) return 0;
+    let imported = 0;
+    let retired = 0;
+    try {
+      this.active(botId);
+      const project = new MemoryProjectsRepo(this.db).ensure(projectPath);
+      const owner: MemoryOwner = { scope: "project", ownerId: project.id };
+      const repo = this.repoFor(owner);
+      transaction(this.db, () => {
+        for (const rawNote of parsed.notes) {
+          const text = this.redactor.redact(rawNote).trim();
+          if (!text || isSensitiveMemoryText(text)) continue;
+          if (repo.hasNormalized(botId, text) || repo.similar(botId, text)) continue;
+          const saved = repo.add(botId, text, null, "work", {
+            memoryType: deriveMemoryType({ text, category: "work" }),
+            source: "explicit",
+            confidence: 1,
+          });
+          this.audit(owner, botId, "memory.project_synced", saved.id);
+          imported++;
+        }
+        // A line the person deleted from the section retires its note, so it leaves prompts too.
+        for (const id of repo.reconcileProjectFile(botId, parsed.notes)) {
+          this.audit(owner, botId, "memory.project_unsynced", id);
+          retired++;
+        }
+      });
+    } catch {
+      // Passive read-back must never fail a chat turn or browse request when quota/bot state prevents import.
+      return imported;
+    }
+    if (this.projectFileSyncHashes.size >= 200) {
+      const oldest = this.projectFileSyncHashes.keys().next().value;
+      if (oldest !== undefined) this.projectFileSyncHashes.delete(oldest);
+    }
+    this.projectFileSyncHashes.set(key, parsed.hash);
+    if (imported > 0 || retired > 0) {
+      const project = new MemoryProjectsRepo(this.db).byPath(projectPath);
+      if (project)
+        this.changed(botId, imported > 0 ? "added" : "removed", undefined, undefined, {
+          scope: "project",
+          ownerId: project.id,
+        });
+    }
+    return imported;
   }
 
   /** Project ids come from the run's canonical folder; only writes create the project row. */
@@ -178,6 +272,7 @@ export class MemoryService {
   }
   prompt(botId: string, request?: MemoryPromptRequest) {
     this.active(botId);
+    if (request?.project && !request.authorizedPerson) this.syncProjectFile(botId, request.project);
     return memoryPrompt(
       this.db,
       this.redactor,
@@ -191,11 +286,76 @@ export class MemoryService {
       },
     );
   }
+  promptParts(botId: string, request?: MemoryPromptRequest, ranked?: readonly RankedMemory[]) {
+    this.active(botId);
+    if (request?.project && !request.authorizedPerson) this.syncProjectFile(botId, request.project);
+    return memoryPromptParts(
+      this.db,
+      this.redactor,
+      botId,
+      undefined,
+      (ids) => this.usage.record(ids),
+      request,
+      (notes) => {
+        if (request?.runId)
+          this.recall.inject(request.runId, botId, notes, request.runSignal ?? request.signal);
+      },
+      ranked,
+    );
+  }
+  async recallParts(botId: string, request?: MemoryPromptRequest) {
+    const ranked =
+      request?.authorizedPerson || !request
+        ? undefined
+        : await this.semantic?.rank(
+            this.visibleOwners(botId, undefined, request.project),
+            request.query,
+            request.signal,
+          );
+    return this.promptParts(botId, request, ranked);
+  }
   observeRecall(runId: string, observation: MemoryRecallObservation) {
     this.recall.observe(runId, observation);
   }
   finishRecall(runId: string) {
     this.recall.finish(runId);
+  }
+  recordRunFeedback(
+    runId: string,
+    outcome: { succeeded: boolean; retried?: boolean; corrected?: boolean },
+  ) {
+    try {
+      return recordRunRecallFeedback(this.db, runId, outcome, new Date().toISOString());
+    } catch {
+      // Optional feedback counters must never break a completed run.
+      return 0;
+    }
+  }
+  recordNoteFeedback(memoryIds: readonly string[], delta: MemoryFeedbackDelta) {
+    try {
+      return recordMemoryFeedback(this.db, memoryIds, delta, new Date().toISOString());
+    } catch {
+      // Optional feedback counters must never break a user action.
+      return 0;
+    }
+  }
+  recordTopicCorrectionFeedback(conversationId: string) {
+    try {
+      // Mark notes recalled in the immediately preceding completed run of this topic as corrected.
+      const prev = this.db
+        .prepare(
+          "SELECT id FROM runs WHERE conversation_id=? AND status='done' ORDER BY finished_at DESC, rowid DESC LIMIT 1 OFFSET 1",
+        )
+        .get(conversationId);
+      if (typeof prev?.id === "string") {
+        this.recordRunFeedback(prev.id, { succeeded: true, corrected: true });
+      }
+    } catch {
+      // Feedback counters are best-effort metrics.
+    }
+  }
+  captureExecutionEvent(event: MemoryExecutionEvent) {
+    captureExecutionEvent(this, this.db, this.redactor, event);
   }
   recallSnapshot(botId: string, request: MemoryRecallRequest) {
     return memoryRecallSnapshot(
@@ -304,20 +464,21 @@ export class MemoryService {
     return undefined;
   }
 
-  /**
-   * Reads use exactly the owners the prompt injected, so memory_read/memory_search can
-   * never reach another Bot's notes or a group the Bot has left.
-   */
   private visibleOwners(botId: string, groupId?: string, project?: string): MemoryOwner[] {
     this.active(botId);
-    if (groupId) requireGroupMember({ db: this.db }, groupId, botId);
-    const projectId = this.projectId(project, false);
-    return [
-      { scope: "user", ownerId: "user" },
-      { scope: "bot", ownerId: botId },
-      ...(groupId ? [{ scope: "group" as const, ownerId: groupId }] : []),
-      ...(projectId ? [{ scope: "project" as const, ownerId: projectId }] : []),
-    ];
+    return memoryOwners(this.db, botId, groupId, project);
+  }
+  largeScopes(botId: string, groupId?: string, project?: string, signal?: AbortSignal) {
+    return this.largeOwners(botId, groupId, project, signal).map((owner) => owner.scope);
+  }
+  private largeOwners(botId: string, groupId?: string, project?: string, signal?: AbortSignal) {
+    return largeMemoryScopes(
+      this.db,
+      this.redactor,
+      botId,
+      this.visibleOwners(botId, groupId, project),
+      signal,
+    );
   }
   read(
     botId: string,
@@ -325,8 +486,17 @@ export class MemoryService {
     scope?: Memory["scope"],
     groupId?: string,
     project?: string,
+    onlyLarge = false,
+    signal?: AbortSignal,
   ): Memory | undefined {
-    return this.reads.read(botId, this.visibleOwners(botId, groupId, project), id, scope);
+    return this.reads.read(
+      botId,
+      onlyLarge
+        ? this.largeOwners(botId, groupId, project, signal)
+        : this.visibleOwners(botId, groupId, project),
+      id,
+      scope,
+    );
   }
   search(
     botId: string,
@@ -336,16 +506,46 @@ export class MemoryService {
     project?: string,
     limit = MEMORY_SEARCH_LIMIT,
     signal?: AbortSignal,
+    onlyLarge = false,
   ): Memory[] {
     return this.reads.search(
       this.db,
       botId,
-      this.visibleOwners(botId, groupId, project),
+      onlyLarge
+        ? this.largeOwners(botId, groupId, project, signal)
+        : this.visibleOwners(botId, groupId, project),
       query,
       scope,
       limit,
       signal,
     );
+  }
+
+  async searchForTool(
+    botId: string,
+    query: string,
+    scope: Memory["scope"],
+    groupId: string | undefined,
+    project: string | undefined,
+    limit = MEMORY_SEARCH_LIMIT,
+    signal: AbortSignal,
+  ) {
+    const keywords = this.search(botId, query, scope, groupId, project, limit, signal, true);
+    if (!this.semantic || keywords.length >= limit) return keywords;
+    const owners = this.largeOwners(botId, groupId, project, signal).filter(
+      (owner) => !scope || owner.scope === scope,
+    );
+    const semantic = await this.semantic.rank(owners, query, signal);
+    const ids = new Set(keywords.map((note) => note.id));
+    for (const result of semantic) {
+      if (ids.has(result.id)) continue;
+      const note = this.read(botId, result.id, result.scope, groupId, project, true, signal);
+      if (note && !note.archivedAt && (!note.expiresAt || Date.parse(note.expiresAt) > Date.now()))
+        keywords.push(note);
+      if (keywords.length >= limit) break;
+    }
+    if (!keywords.length) this.semantic.offerAfterMiss();
+    return keywords;
   }
 
   private audit(
@@ -394,20 +594,12 @@ export class MemoryService {
         )
       )
         throw new RpcError(-32602, error.message);
-      const expected =
-        error instanceof Error &&
-        (error.message === "Memory quota exceeded" ||
-          [
-            "Unknown owned memory",
-            "Unknown active Bot",
-            "Source message is outside Bot conversations",
-            "Proposal target no longer exists",
-          ].includes(error.message));
-      if (expected)
-        throw new RpcError(
-          -32602,
-          "Memory unavailable or quota exceeded (100 notes / 8000 characters); consolidate first",
-        );
+      // Distinct codes: one sentence for "full" and "gone" sent a full notebook to the window as
+      // "check the connection", and extraction counted it as a scope refusal.
+      if (error instanceof Error) {
+        const code = storageErrorCode(error.message);
+        if (code) throw new RpcError(-32602, code);
+      }
       throw error;
     }
   }
@@ -459,19 +651,44 @@ export class MemoryService {
     /** Organization must never apply directly, whatever the Bot's memory mode is. */
     alwaysPropose = false,
     projectMeta?: { path: string; diff: string; hash: string },
+    origin?: MemoryWriteOrigin,
+    evidence?: readonly MemoryEvidenceRef[],
+    supersedesId?: string | null,
   ) {
     const bot = this.active(botId);
     const scope = this.toolScope(botId, input, groupId, projectId);
     if (scope === "group") throw new RpcError(-32602, "Use trusted group executor");
     const owner = this.owner(botId, scope, scope === "project" ? projectId : undefined);
     const repo = this.repoFor(owner);
-    // Project notes are shared working context like the group's own: only the Bot's
-    // ask mode holds them; facts about the user from a group still ask.
+    const operation =
+      input.tool === "memory_add" ? "add" : input.tool === "memory_update" ? "update" : "remove";
+    const candidateText =
+      input.tool === "memory_add"
+        ? input.args.text
+        : input.tool === "memory_update"
+          ? input.args.text
+          : undefined;
+    const policyDecision = memoryWritePolicy({
+      text: candidateText,
+      scope,
+      origin,
+      operation,
+      projectFile: !!projectMeta,
+      permanentDelete: operation === "remove",
+    });
+    if (policyDecision.decision === "deny") {
+      throw new RpcError(-32602, policyDecision.reason);
+    }
+    // Project file writes, cross-scope moves, permanent deletions and policy asks never auto-apply
+    // unless the caller already carries an explicit human confirmation (`automatic` with approval).
     const ask =
       alwaysPropose ||
       // A note that also edits AGENTS.md waits for the owner's confirmation in every mode.
       !!projectMeta ||
+      (policyDecision.decision === "ask" && !automatic) ||
       (((!!groupId && scope !== "project") || bot.memoryMode === "ask") && !automatic);
+    const source: MemorySource = origin ?? "explicit";
+    const confirmed = source === "explicit" || source === "dream";
     const result = this.write(() =>
       transaction(this.db, () => {
         beforeApply?.();
@@ -484,23 +701,50 @@ export class MemoryService {
             : input.tool === "memory_update"
               ? "update"
               : "remove";
-        const proposal = repo.propose(
-          botId,
+        const effectiveText =
           input.tool === "memory_remove"
             ? (before?.text ?? "")
-            : (input.args.text ?? before?.text ?? ""),
-          messageId,
-          { action, memoryId: before?.id ?? null },
+            : (input.args.text ?? before?.text ?? "");
+        const effectiveCategory =
           input.tool === "memory_remove"
             ? (before?.category ?? null)
-            : (input.args.category ?? before?.category ?? null),
+            : (input.args.category ?? before?.category ?? null);
+        const explicitMemoryType =
+          input.tool !== "memory_remove" && "memoryType" in input.args
+            ? input.args.memoryType
+            : undefined;
+        const memoryType = deriveMemoryType({
+          memoryType: explicitMemoryType ?? before?.memoryType ?? null,
+          category: effectiveCategory,
+          text: effectiveText,
+        });
+        const permissionSuggestion =
           input.tool === "memory_remove"
-            ? {}
+            ? null
+            : detectPermissionRuleSuggestion(effectiveText, memoryType);
+        const evidenceCount = (evidence?.length ?? 0) + (messageId ? 1 : 0);
+        const confidence = computeConfidence(source, Math.max(1, evidenceCount), confirmed);
+        const proposal = repo.propose(
+          botId,
+          effectiveText,
+          messageId,
+          { action, memoryId: before?.id ?? null },
+          effectiveCategory,
+          input.tool === "memory_remove"
+            ? { source, evidence, memoryType, confidence }
             : {
                 // null is an explicit "clear": the proposal column's NULL already means
                 // "not mentioned", so the clear travels as an empty string.
                 why: noteValue(input.args.why, before?.why),
                 how: noteValue(input.args.how, before?.how),
+                memoryType,
+                source,
+                evidence,
+                confidence,
+                supersedesId: supersedesId ?? null,
+                conditionNote:
+                  "conditionNote" in input.args ? (input.args.conditionNote ?? null) : null,
+                permissionSuggestion,
                 ...(projectMeta
                   ? {
                       projectPath: projectMeta.path,
@@ -522,7 +766,7 @@ export class MemoryService {
           new SidebarRepo(this.db).activity(`dm:${botId}`, true);
           return { proposal, memory: null };
         }
-        const applied = repo.resolve(proposal.id, true);
+        const applied = repo.resolve(proposal.id, true, undefined, confirmed);
         this.undo.set(
           botId,
           proposal.id,
@@ -554,10 +798,15 @@ export class MemoryService {
     scope?: MemoryOwner["scope"],
     ownerId?: string,
     page?: Page,
-    state?: "active" | "archived" | "all",
+    state?: MemoryListState,
   ) {
     this.active(botId);
-    if (scope === undefined) return this.repo.visible(botId, page, state);
+    if (scope === undefined)
+      return this.repo.visible(
+        botId,
+        page,
+        state === "reference" || state === "resident" ? "active" : state,
+      );
     return this.repoFor(this.owner(botId, scope, ownerId)).page(
       botId,
       { limit: 100, ...page },
@@ -572,7 +821,14 @@ export class MemoryService {
 
   acceptAutomatic(proposalId: string, afterApply: () => void, facts: () => MemoryWriteFacts) {
     const proposal = this.repo.proposal(proposalId);
-    if (proposal?.status !== "pending" || isScopeMove(this.db, proposalId)) return;
+    if (
+      proposal?.status !== "pending" ||
+      isScopeMove(this.db, proposalId) ||
+      proposal.action === "move" ||
+      proposal.action === "remove" ||
+      proposal.projectPath
+    )
+      return;
     this.active(proposal.botId);
     if (proposal.scope === "group") throw new RpcError(-32602, "group_resource_unavailable");
     const owner = { scope: proposal.scope ?? "bot", ownerId: proposal.ownerId ?? proposal.botId };
@@ -580,7 +836,14 @@ export class MemoryService {
     const result = this.write(() =>
       transaction(this.db, () => {
         // A later YOLO switch cannot answer a fresh mandatory memory question.
-        if (mustAskNow(memoryWritePolicy({ text: proposal.text, ...facts() }))) return undefined;
+        const decision = memoryWritePolicy({
+          text: proposal.text,
+          scope: owner.scope,
+          operation: proposal.action,
+          projectFile: !!proposal.projectPath,
+          ...facts(),
+        });
+        if (decision.decision === "deny" || mustAskNow(decision)) return undefined;
         const before = proposal.memoryId ? repo.get(proposal.botId, proposal.memoryId) : null;
         const applied = repo.resolve(proposal.id, true);
         this.undo.set(
@@ -719,25 +982,26 @@ export class MemoryService {
   resolve(proposalId: string, accept: boolean) {
     const proposal = this.repo.proposal(proposalId);
     if (!proposal) throw new RpcError(-32602, "Unknown proposal");
-    if (
+    const projectWrite =
       accept &&
       proposal.status === "pending" &&
       proposal.projectPath &&
       proposal.projectDiff &&
       proposal.projectExpectedHash
-    ) {
-      // The user's confirm on this card is the approval for the write. The file is small and
-      // resolve() is synchronous for every proposal kind, so the sync API keeps one code path.
-      if (basename(proposal.projectPath) !== "AGENTS.md")
+        ? {
+            path: proposal.projectPath,
+            diff: proposal.projectDiff,
+            hash: proposal.projectExpectedHash,
+          }
+        : undefined;
+    if (projectWrite) {
+      if (basename(projectWrite.path) !== "AGENTS.md")
         throw new RpcError(-32011, "memory_project_target_invalid");
-      applyProjectFile(proposal.projectPath, proposal.projectDiff, proposal.projectExpectedHash);
-      this.audit(
-        { scope: "project", ownerId: proposal.ownerId ?? proposal.botId },
-        proposal.botId,
-        "memory.project_written",
-        undefined,
-        proposalId,
-      );
+      if (proposal.scope === "project" && proposal.ownerId) {
+        const project = new MemoryProjectsRepo(this.db).byId(proposal.ownerId);
+        if (project && !isProjectAgentsPath(projectWrite.path, project.path))
+          throw new RpcError(-32011, "memory_project_target_invalid");
+      }
     }
     if (proposal.scope === "group") requireGroupMember({ db: this.db }, proposal.ownerId as string);
     if (proposal.scope !== "user") this.active(proposal.botId);
@@ -755,38 +1019,70 @@ export class MemoryService {
           proposal.memoryId ?? undefined,
           proposalId,
         );
-        if (proposal.action !== "move")
-          return accept ? this.acceptOne(proposal, repo) : this.undoOne(proposal, repo);
-        // One card, up to two linked rows. The destination row stays internal; both go
-        // through the same per-row checks and undo snapshots as the earlier two-card flow, in a
-        // safe order. A move onto an identical Bot note has no destination row at all.
-        const target = this.moveTarget(proposalId);
-        const targetRepo =
-          target && this.repoFor({ scope: "bot", ownerId: target.ownerId ?? target.botId });
-        if (accept) {
-          if (proposal.status === "pending" && target && targetRepo) {
-            if (target.status !== "pending")
-              throw new RpcError(-32011, "memory_move_copy_required");
-            // Destination first (checked unchanged before it writes), then the source removal,
-            // which requires the live copy the destination just made.
-            this.acceptOne(target, targetRepo);
+        const applied = (() => {
+          if (proposal.action !== "move")
+            return accept ? this.acceptOne(proposal, repo) : this.undoOne(proposal, repo);
+          // One card, up to two linked rows. The destination row stays internal; both go
+          // through the same per-row checks and undo snapshots as the earlier two-card flow, in a
+          // safe order. A move onto an identical Bot note has no destination row at all.
+          const target = this.moveTarget(proposalId);
+          const targetRepo =
+            target && this.repoFor({ scope: "bot", ownerId: target.ownerId ?? target.botId });
+          if (accept) {
+            if (proposal.status === "pending" && target && targetRepo) {
+              if (target.status !== "pending")
+                throw new RpcError(-32011, "memory_move_copy_required");
+              // Destination first (checked unchanged before it writes), then the source removal,
+              // which requires the live copy the destination just made.
+              this.acceptOne(target, targetRepo);
+            }
+            const accepted = this.acceptOne(proposal, repo);
+            this.audit(owner, proposal.botId, "memory.moved", undefined, proposalId);
+            return accepted;
           }
-          const accepted = this.acceptOne(proposal, repo);
-          this.audit(owner, proposal.botId, "memory.moved", undefined, proposalId);
-          return accepted;
+          if (proposal.status === "pending") {
+            if (target?.status === "pending" && targetRepo) targetRepo.resolve(target.id, false);
+            return repo.resolve(proposalId, false);
+          }
+          // Undo: put the note back in 关于你 first; only then may the Bot's copy be taken back.
+          const undone = this.undoOne(proposal, repo);
+          if (target?.status === "accepted" && targetRepo) this.undoOne(target, targetRepo);
+          return undone;
+        })();
+        if (projectWrite) {
+          // Apply the approved AGENTS.md projection inside the transaction so a file conflict rolls
+          // back the SQLite accept instead of leaving the database and file out of sync.
+          applyProjectFile(projectWrite.path, projectWrite.diff, projectWrite.hash);
+          if (applied.memory?.id && accept)
+            repo.markInProjectFile(proposal.botId, applied.memory.id);
+          this.audit(
+            { scope: "project", ownerId: proposal.ownerId ?? proposal.botId },
+            proposal.botId,
+            "memory.project_written",
+            applied.memory?.id,
+            proposalId,
+          );
         }
-        if (proposal.status === "pending") {
-          if (target?.status === "pending" && targetRepo) targetRepo.resolve(target.id, false);
-          return repo.resolve(proposalId, false);
-        }
-        // Undo: put the note back in 关于你 first; only then may the Bot's copy be taken back.
-        const undone = this.undoOne(proposal, repo);
-        if (target?.status === "accepted" && targetRepo) this.undoOne(target, targetRepo);
-        return undone;
+        return applied;
       }),
     );
     this.changed(proposal.botId, "resolved", result.memory?.id, proposalId, owner);
     return result;
+  }
+  /**
+   * Reads from the suggestion's own notebook, any layer and archived included, so the review card
+   * shows exactly the note `resolve` will check rather than whatever one list page holds.
+   */
+  proposalTarget(proposalId: string) {
+    const proposal = this.repo.proposal(proposalId);
+    if (!proposal) throw new RpcError(-32602, "Unknown proposal");
+    if (proposal.scope === "group") requireGroupMember({ db: this.db }, proposal.ownerId as string);
+    if (!proposal.memoryId) return { memory: null };
+    const owner: MemoryOwner = {
+      scope: proposal.scope ?? "bot",
+      ownerId: proposal.ownerId ?? proposal.botId,
+    };
+    return { memory: this.repoFor(owner).get(proposal.botId, proposal.memoryId) ?? null };
   }
   private moveTarget(proposalId: string): MemoryProposal | undefined {
     const move = this.db
@@ -798,7 +1094,29 @@ export class MemoryService {
     if (!target) throw new RpcError(-32011, "memory_move_copy_required");
     return target;
   }
+  private comparisonCurrent(proposal: MemoryProposal, repo: MemoriesRepo) {
+    const comparison = this.db
+      .prepare(`SELECT memory_id AS memoryId, memory_updated_at AS memoryUpdatedAt,
+        comparison_id AS comparisonId, comparison_updated_at AS comparisonUpdatedAt
+        FROM memory_dream_comparisons WHERE proposal_id=?`)
+      .get(proposal.id);
+    if (!comparison) return;
+    const target = repo.get(proposal.botId, String(comparison.memoryId));
+    const other = repo.get(proposal.botId, String(comparison.comparisonId));
+    if (
+      !target ||
+      !other ||
+      target.archivedAt ||
+      other.archivedAt ||
+      target.updatedAt !== comparison.memoryUpdatedAt ||
+      other.updatedAt !== comparison.comparisonUpdatedAt
+    )
+      throw new RpcError(-32011, "memory_conflict");
+    return { target, other };
+  }
   private acceptOne(proposal: MemoryProposal, repo: MemoriesRepo) {
+    const comparison =
+      proposal.status === "pending" ? this.comparisonCurrent(proposal, repo) : undefined;
     if (proposal.status === "pending") {
       assertScopeMoveRemoval(this.db, proposal.id);
       assertScopeMoveDestination(this.db, proposal.id);
@@ -809,7 +1127,19 @@ export class MemoryService {
       proposal.status === "pending" && proposal.action !== "add" && proposal.memoryId
         ? (repo.get(proposal.botId, proposal.memoryId) ?? null)
         : null;
-    const accepted = repo.resolve(proposal.id, true);
+    const accepted = repo.resolve(proposal.id, true, comparison ? "archive" : undefined);
+    if (comparison && !proposal.comparison?.conflict && accepted.memory) {
+      this.db
+        .prepare(`UPDATE scoped_memories SET superseded_by_id=?
+        WHERE id=? AND scope=? AND owner_id=?`)
+        .run(
+          comparison.other.id,
+          comparison.target.id,
+          comparison.target.scope ?? "bot",
+          comparison.target.ownerId ?? proposal.botId,
+        );
+      accepted.memory = repo.get(proposal.botId, comparison.target.id) ?? accepted.memory;
+    }
     if (proposal.status === "pending")
       this.undo.set(proposal.botId, proposal.id, before, accepted.memory);
     return accepted;
@@ -837,6 +1167,7 @@ export class MemoryService {
     } else repo.remove(proposal.botId, targetId);
     this.repo.markUndone(proposal.id, snapshot.before?.id ?? null);
     this.undo.remove(proposal.botId, proposal.id);
+    if (targetId) this.recordNoteFeedback([targetId], { negative: 1 });
     return repo.resolve(proposal.id, false);
   }
   private groupChanged(groupId: string) {
@@ -848,10 +1179,49 @@ export class MemoryService {
   groupList(groupId: string) {
     return this.group.groupList(groupId);
   }
+  proposeGroupExperience(
+    botId: string,
+    groupId: string,
+    text: string,
+    evidence: MemoryEvidenceRef[],
+  ) {
+    requireGroupMember({ db: this.db }, groupId, botId);
+    const policy = memoryWritePolicy({
+      text,
+      scope: "group",
+      origin: "execution",
+      operation: "add",
+    });
+    if (policy.decision === "deny") return false;
+    const owner = { scope: "group", ownerId: groupId } as const;
+    const proposal = this.write(() =>
+      transaction(this.db, () => {
+        const candidate = this.repoFor(owner).propose(
+          botId,
+          text,
+          null,
+          { action: "add", memoryId: null },
+          "how_to",
+          {
+            source: "execution",
+            memoryType: "procedural",
+            evidence,
+            confidence: computeConfidence("execution", 2, false),
+          },
+        );
+        this.audit(owner, botId, "memory_group_experience", undefined, candidate.id);
+        return candidate;
+      }),
+    );
+    this.group.groupChanged(groupId);
+    return !!proposal;
+  }
   groupPrompt(groupId: string, botId?: string, request?: MemoryPromptRequest) {
     const group = requireGroupMember({ db: this.db }, groupId, botId);
     const member = botId ?? group.coordinatorBotId;
     this.active(member);
+    if (request?.project && !request.authorizedPerson)
+      this.syncProjectFile(member, request.project);
     return memoryPrompt(
       this.db,
       this.redactor,
@@ -864,6 +1234,46 @@ export class MemoryService {
           this.recall.inject(request.runId, member, notes, request.runSignal ?? request.signal);
       },
     );
+  }
+  groupPromptParts(
+    groupId: string,
+    botId?: string,
+    request?: MemoryPromptRequest,
+    ranked?: readonly RankedMemory[],
+  ) {
+    const group = requireGroupMember({ db: this.db }, groupId, botId);
+    const member = botId ?? group.coordinatorBotId;
+    this.active(member);
+    if (request?.project && !request.authorizedPerson)
+      this.syncProjectFile(member, request.project);
+    return memoryPromptParts(
+      this.db,
+      this.redactor,
+      member,
+      groupId,
+      (ids) => this.usage.record(ids),
+      request,
+      (notes) => {
+        if (request?.runId)
+          this.recall.inject(request.runId, member, notes, request.runSignal ?? request.signal);
+      },
+      ranked,
+    );
+  }
+  async groupRecallParts(
+    groupId: string,
+    botId: string | undefined,
+    request?: MemoryPromptRequest,
+  ) {
+    const ranked =
+      request?.authorizedPerson || !request || !botId
+        ? undefined
+        : await this.semantic?.rank(
+            this.visibleOwners(botId, groupId, request.project),
+            request.query,
+            request.signal,
+          );
+    return this.groupPromptParts(groupId, botId, request, ranked);
   }
   groupSave(...args: Parameters<ReturnType<typeof createGroupMemoryOperations>["groupSave"]>) {
     return this.group.groupSave(...args);
@@ -901,6 +1311,7 @@ export class MemoryService {
     candidate: ExtractionCandidate,
     groupId: string | null,
     projectId?: string,
+    origin: MemoryWriteOrigin = "inferred",
   ) {
     const bot = this.active(botId);
     if (candidate.scope === "group" && !groupId) throw new TypeError("candidate_scope_denied");
@@ -913,7 +1324,16 @@ export class MemoryService {
       if (!candidate.id || !this.repoFor(owner).get(botId, candidate.id))
         throw new TypeError("candidate_target_missing");
     }
+    const policy = memoryWritePolicy({
+      text: candidate.text,
+      scope: candidate.scope,
+      origin,
+      operation: candidate.action,
+      projectFile: candidate.scope === "project",
+    });
+    if (policy.decision === "deny") throw new TypeError("candidate_sensitive_dropped");
     const automatic =
+      policy.decision === "allow" &&
       bot.memoryMode === "auto" &&
       (!groupId || candidate.scope !== "user") &&
       // Project facts become the AGENTS.md card; the background never applies them itself.
@@ -943,10 +1363,11 @@ export class MemoryService {
           groupId ?? undefined,
           undefined,
           projectId,
-          false,
+          policy.decision === "ask",
           projectMeta
             ? { path: projectMeta.path, diff: projectMeta.diff, hash: projectMeta.hash }
             : undefined,
+          origin,
         );
   }
 
@@ -976,7 +1397,16 @@ export class MemoryService {
         );
         const result = repo.resolve(proposal.id, true, "archive");
         if (!result.memory) throw new Error("dream_archive_missing");
-        this.undo.set(botId, proposal.id, note, result.memory);
+        let after = result.memory;
+        if (reason === "merged" && survivor) {
+          this.db
+            .prepare(
+              "UPDATE scoped_memories SET superseded_by_id=? WHERE scope='bot' AND owner_id=? AND id=?",
+            )
+            .run(survivor.id, botId, note.id);
+          after = repo.get(botId, note.id) ?? result.memory;
+        }
+        this.undo.set(botId, proposal.id, note, after);
         new AuditRepo(this.db, this.redactor).append({
           botId,
           kind: "memory.changed",
@@ -1038,6 +1468,7 @@ export class MemoryService {
     const [entry] = folders;
     if (!entry) return false;
     const [path, sourceId] = entry;
+    if (!isDurableProjectFact(this.redactor.redact(note.text), path).eligible) return false;
     const ownerId = new MemoryProjectsRepo(this.db).ensure(path).id;
     if (
       this.repoFor({ scope: "project", ownerId }).similar(botId, note.text) ||
@@ -1095,8 +1526,88 @@ export class MemoryService {
     this.audit(owner, botId, "memory_dream_undo", proposal.memoryId ?? undefined, proposalId);
   }
 
+  /** Automatic layer moves change what is resident; both list and graph views reload. */
+  layerChanged(botId: string, owner: MemoryOwner) {
+    this.changed(botId, "updated", undefined, undefined, owner);
+  }
+
   dreamChanged(botId: string) {
     this.changed(botId, "updated", undefined, undefined, { scope: "bot", ownerId: botId });
+  }
+
+  dreamProcedure(botId: string, text: string, evidence: readonly MemoryEvidenceRef[]) {
+    try {
+      this.execute(
+        botId,
+        null,
+        { tool: "memory_add", args: { scope: "bot", category: "how_to", text } },
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        undefined,
+        "dream",
+        evidence,
+      );
+      return true;
+    } catch (error) {
+      // Replaying a checkpoint or declining a prior similar proposal must never activate a skill.
+      if (
+        error instanceof RpcError &&
+        (error.message === "memory_similar" || error.code === -32602)
+      )
+        return false;
+      throw error;
+    }
+  }
+
+  private recordDreamComparison(botId: string, owner: MemoryOwner, proposal: OrganizationProposal) {
+    if (proposal.action !== "remove" || !proposal.comparisonId) return 0;
+    const [memoryId] = proposal.ids;
+    if (!memoryId || memoryId === proposal.comparisonId) return 0;
+    const repo = this.repoFor(owner);
+    return transaction(this.db, () => {
+      const target = repo.get(botId, memoryId);
+      const other = repo.get(botId, proposal.comparisonId ?? "");
+      if (!target || !other || target.archivedAt || other.archivedAt) return 0;
+      const existing = this.db
+        .prepare(`SELECT 1 FROM memory_dream_comparisons
+          WHERE memory_id=? AND memory_updated_at=? AND comparison_id=? AND comparison_updated_at=?`)
+        .get(target.id, target.updatedAt, other.id, other.updatedAt);
+      if (existing) return 0;
+      const pending = this.db
+        .prepare(`SELECT 1 FROM scoped_memory_proposals
+          WHERE scope=? AND owner_id=? AND memory_id=? AND status='pending' LIMIT 1`)
+        .get(owner.scope, owner.ownerId, target.id);
+      if (pending) return 0;
+      const change = this.execute(
+        botId,
+        null,
+        { tool: "memory_remove", args: { scope: owner.scope as "user" | "bot", id: target.id } },
+        false,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        undefined,
+        "dream",
+      );
+      this.db
+        .prepare(`INSERT INTO memory_dream_comparisons(proposal_id,memory_id,memory_updated_at,
+        comparison_id,comparison_updated_at,conflict) VALUES(?,?,?,?,?,?)`)
+        .run(
+          change.proposal.id,
+          target.id,
+          target.updatedAt,
+          other.id,
+          other.updatedAt,
+          Number(proposal.conflict === true),
+        );
+      return 1;
+    });
   }
 
   /** The notes one owner would be organized over, plus the ids a reply may refer to. */
@@ -1123,6 +1634,7 @@ export class MemoryService {
     this.active(botId);
     const owner = this.owner(botId, scope, scope === "bot" ? botId : undefined);
     if (owner.ownerId !== ownerId) throw new RpcError(-32602, "Invalid memory owner");
+    if (proposal.comparisonId) return this.recordDreamComparison(botId, owner, proposal);
     let created = 0;
     for (const input of organizationInputs(scope, proposal)) {
       if (
@@ -1137,7 +1649,25 @@ export class MemoryService {
       try {
         // Nine positional flags would be unreadable at the call site, so the intent is spelled
         // out here: no run, not automatic, and always a proposal.
-        this.execute(botId, null, input, false, undefined, undefined, undefined, undefined, true);
+        const supersedesId =
+          proposal.action === "merge" && input.tool === "memory_update"
+            ? (proposal.ids[1] ?? null)
+            : null;
+        this.execute(
+          botId,
+          null,
+          input,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          true,
+          undefined,
+          "dream",
+          undefined,
+          supersedesId,
+        );
         created++;
       } catch {
         // One note can disappear or change between the model call and this write; the remaining
@@ -1160,4 +1690,5 @@ export function registerMemoryRpc(handle: RegisterRpc, memory: MemoryService) {
   );
   handle("memory.clear", async ({ botId, scope, ownerId }) => memory.clear(botId, scope, ownerId));
   handle("memory.resolve", async ({ proposalId, accept }) => memory.resolve(proposalId, accept));
+  handle("memory.proposalTarget", async ({ proposalId }) => memory.proposalTarget(proposalId));
 }

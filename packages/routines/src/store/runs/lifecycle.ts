@@ -96,7 +96,11 @@ export class RoutineRunLifecycleRepo {
     const op = RoutinePreauthInputSchema.parse(operation);
     return transaction(this.db, () => {
       const r = this.get(id);
-      if (r?.reason !== "trial" || !["running", "waiting"].includes(r.status))
+      if (
+        !r ||
+        (r.reason !== "trial" && !r.isFirstRun) ||
+        !["running", "waiting"].includes(r.status)
+      )
         throw new TypeError("Not an active trial");
       // T6 records after reacquiring the slot; a resolved waiting approval alone grants no ownership.
       if (r.status !== "running" || r.ownerToken !== IdSchema.parse(ownerToken))
@@ -176,6 +180,34 @@ export class RoutineRunLifecycleRepo {
             now,
             r.runId,
           );
+      if (r.isFirstRun && r.routineId) {
+        this.db
+          .prepare(
+            "UPDATE routines SET trial_completed_at=COALESCE(trial_completed_at,?) WHERE id=? AND deleted_at IS NULL",
+          )
+          .run(now, r.routineId);
+      }
+      if (r.rerunOf && r.rerunStepId) {
+        const origin = this.get(r.rerunOf);
+        if (origin) {
+          const originSteps = origin.blockedSteps ?? [];
+          const index = originSteps.findIndex((item) => item.id === r.rerunStepId);
+          if (index >= 0) {
+            const steps = [...originSteps];
+            const step = steps[index];
+            if (step) {
+              steps[index] = {
+                ...step,
+                status: status === "done" ? "resolved" : "blocked",
+                resolvedAt: status === "done" ? now : null,
+              };
+              this.db
+                .prepare("UPDATE routine_runs SET blocked_steps=? WHERE id=?")
+                .run(JSON.stringify(steps), origin.id);
+            }
+          }
+        }
+      }
       completeOnceAppointments(this.db, now, id);
       return true;
     });

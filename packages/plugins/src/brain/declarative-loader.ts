@@ -98,10 +98,16 @@ function draftBinding(
 }
 
 /** Shared boundary parser. Imported plugins call it without pibotJson, so trusted fields cannot enter. */
-export function parseDeclarativePlugin(input: DeclarativePluginFiles): Plugin {
+export function parseDeclarativePlugin(
+  input: DeclarativePluginFiles,
+  options: { builtin?: boolean } = {},
+): Plugin {
+  const builtin = options.builtin !== false;
   const claude = parseClaudePluginManifest(input.pluginJson);
   if (!input.pibotJson) throw new TypeError("Pi Bot metadata is required for builtin plugins");
   const manifest = PiBotPluginManifestSchema.parse(input.pibotJson);
+  if (!builtin && manifest.mcp?.trusted?.stdio?.outsideSandbox === "always")
+    throw new TypeError("outside_sandbox_always_builtin_only");
   if (claude.name && claude.name !== manifest.id)
     throw new TypeError("Plugin manifest names differ");
   const bySkill = new Map<string, Partial<Record<"zh" | "en", PluginSkill["locales"]["zh"]>>>();
@@ -121,6 +127,10 @@ export function parseDeclarativePlugin(input: DeclarativePluginFiles): Plugin {
   });
   const mcp = manifest.mcp;
   const trustedStdio = mcp?.trusted?.stdio;
+  const signIn = manifest.card.modes.find((mode) => mode.signIn)?.signIn;
+  const cardNetworkDomains = [
+    ...new Set(Object.values(mcp?.presets ?? {}).flatMap((preset) => preset.networkDomains)),
+  ];
   const disabledPatterns = (mcp?.disabledToolPatterns ?? []).map((pattern) => {
     try {
       return new RegExp(pattern, "i");
@@ -131,17 +141,20 @@ export function parseDeclarativePlugin(input: DeclarativePluginFiles): Plugin {
   return {
     id: manifest.id,
     version: claude.version ?? "0.0.0",
-    card(platform) {
-      const { platforms: _platforms, ...publicCard } = manifest.card;
+    card(platform, arch = process.arch) {
+      const { platforms: _platforms, unsupportedReasonByTarget, ...publicCard } = manifest.card;
       const supported =
         !manifest.card.platforms || manifest.card.platforms.includes(platform as never);
+      const targetReason = unsupportedReasonByTarget?.[`${platform}-${arch}`];
       return {
         ...publicCard,
         id: manifest.id,
         supported,
         unsupportedReason: supported
           ? null
-          : (manifest.card.unsupportedReason ?? "unsupported_platform"),
+          : (targetReason ?? manifest.card.unsupportedReason ?? "unsupported_platform"),
+        ...(trustedStdio?.outsideSandbox === "always" ? { outsideSandbox: "always" as const } : {}),
+        ...(cardNetworkDomains.length ? { networkDomains: cardNetworkDomains } : {}),
       };
     },
     ...(mcp
@@ -177,6 +190,16 @@ export function parseDeclarativePlugin(input: DeclarativePluginFiles): Plugin {
                   ...(trustedStdio.openTimeoutMs
                     ? { openTimeoutMs: trustedStdio.openTimeoutMs }
                     : {}),
+                  ...(trustedStdio.callTimeoutMs
+                    ? { callTimeoutMs: trustedStdio.callTimeoutMs }
+                    : {}),
+                  ...(trustedStdio.outsideSandbox === "consent"
+                    ? { outsideSandboxConsent: true }
+                    : {}),
+                  ...(trustedStdio.outsideSandbox === "always"
+                    ? { outsideSandboxAlways: true }
+                    : {}),
+                  ...(signIn ? { signIn } : {}),
                   legacyBuiltinMode: (server: ConnectorServer) =>
                     server.transport === "builtin" &&
                     server.builtinId === trustedStdio.legacyBuiltinId

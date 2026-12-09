@@ -1,16 +1,35 @@
 import type {
   PermissionsSettings,
   PolicyStep,
+  RoutineNonRememberableReason,
   RoutinePreauth,
   RoutinePreauthInput,
   WorkspaceSnapshot,
 } from "@pibot/protocol-base";
-import { RoutinePreauthInputSchema } from "@pibot/protocol-base";
+import { DomainSchema, RoutinePreauthInputSchema } from "@pibot/protocol-base";
+import { mustAskNow } from "../core/connection-confirmation.ts";
 import type { PolicyTrace } from "../core/explain.ts";
+import {
+  LISTED_OUTSIDE_SANDBOX_REASON,
+  LOCAL_SERVICE_REASON,
+  OUTSIDE_SANDBOX_REASON,
+} from "../core/outside-sandbox.ts";
 import { scriptPinnedScope } from "../core/script-consent.ts";
 import type { Platform, PolicyResult } from "../core/types.ts";
 import { containsPath } from "../paths/paths.ts";
+import { website } from "../targets/web.ts";
 import { siteCovers } from "./grants.ts";
+
+/** Whether `domain` is a valid public website domain (never localhost, private IP, or cloud metadata). */
+export function isPublicRoutineDomain(domain: string): boolean {
+  const parsed = DomainSchema.safeParse(domain);
+  if (!parsed.success || parsed.data !== domain) return false;
+  try {
+    return !website(`https://${domain}`).denied;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Whether consent given under `saved` still describes `current`: the same roots (path, inode,
@@ -128,11 +147,12 @@ export function preauthInvalidReason(
     op.scope.kind === "paid_image"
   )
     return validPreauth(trace);
-  // A form submission is bounded by its site, like a login; the network list still
-  // applies (subdomains included).
+  // A form submission is bounded by its site; routine-scoped public domains do not require
+  // duplicating the domain into the global permissions allowlist (web: "never" still denies).
   if (op.scope.kind === "submit") {
     const domain = op.scope.domain;
-    return settings.network.allowAll ||
+    return isPublicRoutineDomain(domain) ||
+      settings.network.allowAll ||
       settings.network.domains.some((entry) => siteCovers(entry, domain))
       ? validPreauth(trace)
       : invalidPreauth("permission", trace);
@@ -142,12 +162,13 @@ export function preauthInvalidReason(
     op.scope.programs.some((p) => /^(sudo|su|doas|shutdown|reboot|halt|poweroff)$/i.test(p))
   )
     return invalidPreauth("permission", trace);
-  if (
-    op.scope.kind === "domain" &&
-    !settings.network.allowAll &&
-    !settings.network.domains.includes(op.scope.domain)
-  )
-    return invalidPreauth("permission", trace);
+  if (op.scope.kind === "domain") {
+    return isPublicRoutineDomain(op.scope.domain) ||
+      settings.network.allowAll ||
+      settings.network.domains.includes(op.scope.domain)
+      ? validPreauth(trace)
+      : invalidPreauth("permission", trace);
+  }
   if (
     !record.workspaceSnapshot ||
     !sameWorkspace(record.workspaceSnapshot, boundary, platform) ||
@@ -257,4 +278,120 @@ function invalidPreauth(
 ) {
   trace?.step("boundary", reason, "narrow");
   return reason;
+}
+
+const PRIVILEGE_PROGRAMS = /^(sudo|su|doas|shutdown|reboot|halt|poweroff)$/i;
+const STRICT_SANDBOX_REASONS = new Set<string>([
+  OUTSIDE_SANDBOX_REASON,
+  LISTED_OUTSIDE_SANDBOX_REASON,
+  LOCAL_SERVICE_REASON,
+  "system_service_once",
+  "strict_sandbox",
+]);
+
+/**
+ * Explains why a routine operation cannot be remembered into routine pre-authorizations, or
+ * returns `undefined` when it is eligible. Lives strictly in `packages/policy`.
+ */
+export function nonRememberableReason(
+  category: string,
+  result: PolicyResult,
+  boundary: WorkspaceSnapshot | undefined,
+  platform: Platform,
+  isolated: boolean,
+  options: { coordinates?: boolean } = {},
+): RoutineNonRememberableReason | undefined {
+  if (
+    result.reason === "privilege_escalation_denied" ||
+    result.analysis?.programs.some((p) => PRIVILEGE_PROGRAMS.test(p.split("/").at(-1) ?? p))
+  )
+    return "privilege_escalation";
+  if (category === "computer" && options.coordinates) return "unrestricted_computer";
+  if (STRICT_SANDBOX_REASONS.has(result.reason)) return "strict_sandbox";
+  if (result.risk === "danger") return "danger";
+  if (result.decision === "deny") return "policy_denied";
+  if (
+    category === "run_command" &&
+    result.reason === "command_network_confirmation" &&
+    result.analysis?.domains.length &&
+    result.analysis.domains.every(isPublicRoutineDomain) &&
+    isolated &&
+    boundary?.conflict === "none"
+  )
+    return undefined;
+  if (mustAskNow(result)) return "must_ask";
+  if (
+    category === "run_command" &&
+    (!isolated || ((boundary?.denyWriteRoots.length ?? 0) > 0 && platform !== "darwin"))
+  )
+    return "isolation_unavailable";
+  if (boundary?.conflict !== "none") return "workspace_unavailable";
+  if (preauthorizableOperation(category, result, boundary, platform, isolated)) return undefined;
+  if (
+    result.grantScope &&
+    (result.grantScope.kind === "workplace" || result.grantScope.kind === "programs")
+  )
+    return "workspace_unavailable";
+  return "unsupported_scope";
+}
+
+/**
+ * Additional routine-scoped domain pre-authorizations implied when a sandboxed command hits
+ * public network domains during a routine run (so domains can be remembered directly for this
+ * routine without going to global network permissions).
+ */
+export function routineCommandPreauthDomains(
+  category: string,
+  result: PolicyResult,
+  boundary: WorkspaceSnapshot | undefined,
+  platform: Platform,
+  isolated: boolean,
+): RoutinePreauthInput[] {
+  if (
+    category !== "run_command" ||
+    result.decision === "deny" ||
+    result.risk === "danger" ||
+    !isolated ||
+    boundary?.conflict !== "none" ||
+    ((boundary?.denyWriteRoots.length ?? 0) > 0 && platform !== "darwin") ||
+    !result.analysis?.network ||
+    !result.analysis.domains.length
+  )
+    return [];
+  const domains = [...new Set(result.analysis.domains)].filter(isPublicRoutineDomain);
+  return domains.map((domain) => ({ category: "web", scope: { kind: "domain", domain } }));
+}
+
+/**
+ * Evaluates whether per-app computer-use pre-authorizations on a routine cover all requested apps.
+ * Coordinates / unrestricted computer use are NEVER pre-authorized.
+ */
+export function matchesRoutineComputerApps(
+  records: readonly RoutinePreauth[],
+  appIds: readonly string[],
+  settings: PermissionsSettings,
+  blockedAppIds: ReadonlySet<string>,
+  coordinates: boolean,
+): RoutinePreauth[] {
+  if (coordinates || !appIds.length || settings.levels.computer === "never") return [];
+  const loweredBlocked = new Set([...blockedAppIds].map((id) => id.toLowerCase()));
+  if (appIds.some((id) => loweredBlocked.has(id.toLowerCase()))) return [];
+  const active = records.filter(
+    (record) =>
+      !record.revokedAt &&
+      record.operation.category === "computer" &&
+      record.operation.scope.kind === "apps",
+  );
+  const matched = new Map<string, RoutinePreauth>();
+  for (const appId of appIds) {
+    const lower = appId.toLowerCase();
+    const hit = active.find(
+      (record) =>
+        record.operation.scope.kind === "apps" &&
+        record.operation.scope.apps.some((allowed) => allowed.toLowerCase() === lower),
+    );
+    if (!hit) return [];
+    matched.set(hit.id, hit);
+  }
+  return [...matched.values()];
 }

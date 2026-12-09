@@ -85,7 +85,11 @@ export function emitStep(
     phase,
     summary:
       state.result?.summary ??
-      toolSummary(state.call, this.local.deps.redactor, this.local.deps.capabilityTools),
+      toolSummary(state.call, this.local.deps.redactor, this.local.deps.capabilityTools, (id) => {
+        const apps = this.local.computerGrants.grantedApps?.(this.context.runId);
+        const lower = id.toLowerCase();
+        return apps?.find((item) => item.id.toLowerCase() === lower)?.name;
+      }),
     ...(codeAnalysisOf(state.result) ? { codeAnalysis: codeAnalysisOf(state.result) } : {}),
     ...(state.settingsAction ? { settingsAction: state.settingsAction } : {}),
     ...(state.inputTranslation ? { inputTranslation: state.inputTranslation } : {}),

@@ -483,6 +483,65 @@ describe("prompt lifecycle with fake pi streams", () => {
     });
   });
 
+  it("skips contributor-tier models and falls back across 400/422/404 model rejections", async () => {
+    keys.set("opencode-go", "fake-key");
+    const tried: string[] = [];
+    const spy = vi
+      .spyOn(pi.ModelRuntime.prototype, "completeSimple")
+      .mockImplementation(async (model) => {
+        tried.push(model.id);
+        if (tried.length === 1) return message(model, "", "error", "HTTP 400 unsupported model");
+        if (tried.length === 2) return message(model, "", "error", "HTTP 422 invalid model");
+        return message(model);
+      });
+    streamRestorers.push(() => spy.mockRestore());
+    const result = await runtime.testProvider("opencode-go");
+    expect(result).toMatchObject({ ok: true, testedModels: tried });
+    expect(tried).toHaveLength(3);
+    expect(tried.some((id) => id.includes("contributor"))).toBe(false);
+  });
+
+  it("stops immediately on auth/quota 400 errors and never falls back for an explicit modelId", async () => {
+    keys.set("opencode-go", "fake-key");
+    const spy = vi
+      .spyOn(pi.ModelRuntime.prototype, "completeSimple")
+      .mockImplementation(async (model) =>
+        message(model, "", "error", "HTTP 400 GoUsageLimitError"),
+      );
+    streamRestorers.push(() => spy.mockRestore());
+    expect(await runtime.testProvider("opencode-go")).toMatchObject({
+      ok: false,
+      error: "quota_exhausted",
+      httpStatus: 400,
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    spy.mockClear();
+    spy.mockImplementation(async (model) => message(model, "", "error", "HTTP 400 unsupported"));
+    expect(await runtime.testProvider("opencode-go", "deepseek-v4.1-flash")).toEqual({
+      ok: false,
+      error: "provider_rejected",
+      httpStatus: 400,
+      testedModels: ["deepseek-v4.1-flash"],
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves provider_rejected instead of no_model when a single-model catalog exhausts fallbacks", async () => {
+    custom = [local];
+    const spy = vi
+      .spyOn(pi.ModelRuntime.prototype, "completeSimple")
+      .mockImplementation(async (model) => message(model, "", "error", "HTTP 400 bad model"));
+    streamRestorers.push(() => spy.mockRestore());
+    expect(await runtime.testProvider("ollama")).toEqual({
+      ok: false,
+      error: "provider_rejected",
+      httpStatus: 400,
+      testedModels: ["fake-model"],
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
   it.each(["primary", "auxiliary", "auxiliary only"])(
     "charges one tool translation to the run (%s)",
     async (selection) => {

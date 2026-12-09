@@ -2,7 +2,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { MemoryDraftRequest, MemoryDraftResult } from "@pibot/agent";
 import type { BrainRedactor } from "@pibot/brain/kit";
-import { RpcError } from "@pibot/protocol-base";
+import { RpcError, type SkillDocumentInput } from "@pibot/protocol-base";
 import { BotsRepo, MemoryOrganizationsRepo, memoryMaintenanceUsage } from "@pibot/storage";
 import { dayStart } from "./memory-extraction-attempt.ts";
 import { logMemoryAttempt } from "./memory-maintenance-log.ts";
@@ -20,6 +20,7 @@ export interface OrganizationDeps {
   statusChanged?(botId: string): void;
   isIdle(): boolean;
   automatic?(): boolean;
+  proposeDreamSkill?(botId: string, messageId: string, input: SkillDocumentInput): boolean;
   draftMemories?: (request: MemoryDraftRequest) => Promise<MemoryDraftResult>;
 }
 

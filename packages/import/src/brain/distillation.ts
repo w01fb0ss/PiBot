@@ -6,7 +6,7 @@ import type {
   ImportDistillationQuote,
   ImportStatus,
 } from "@pibot/import-contract";
-import { AgentErrorCodeSchema } from "@pibot/protocol-base";
+import { AgentErrorCodeSchema, classifyMemoryLayer } from "@pibot/protocol-base";
 import { ImportFailure } from "../store/failure.ts";
 import type { ImportStore } from "../store/index.ts";
 import { normalized, type ReviewedMemory } from "../store/memories.ts";
@@ -177,6 +177,7 @@ export async function distilImport(
   const selected = new Map<string, ReviewedMemory>();
   let tokens = 0;
   let costUsd = 0;
+  let drafted = 0;
   try {
     const inspect = store.memories.inspection(botId, "bot");
     async function draft(text: string, candidates: ReviewedMemory[]) {
@@ -208,7 +209,13 @@ export async function distilImport(
           const safe = redactImportText(redactor, text).trim();
           if (!safe || safe.includes("\0")) continue;
           const candidate = inspect({ id: randomUUID(), text: safe, category });
-          if (candidate.item.outcome === "add") candidates.push(candidate);
+          // The same program rules as every other import source decide the layer.
+          if (candidate.item.outcome === "add")
+            candidates.push({
+              ...candidate,
+              ...classifyMemoryLayer({ text: safe, category }),
+              order: drafted++,
+            });
         }
         return true;
       } finally {

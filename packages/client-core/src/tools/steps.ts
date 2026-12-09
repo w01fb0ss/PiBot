@@ -1,6 +1,6 @@
 import type { Approval, ToolCallRecord } from "@pibot/protocol";
 import type { ActivityTool } from "./activity-types.ts";
-import { toolTarget } from "./presentation.ts";
+import { isQuietStep, toolTarget } from "./presentation.ts";
 
 export interface ToolStep {
   tool: ActivityTool | ToolCallRecord;
@@ -41,6 +41,7 @@ export function toolSteps(
       request?.directRunRemember && request.status === "allowed" && stored?.remembered
         ? { ...request, remembered: true }
         : (request ?? stored);
+    if (isQuietStep({ tool: tool.tool, approval })) continue;
     const fact = request?.facts.find((item) =>
       tool.tool === "read_file" || tool.tool === "list_dir"
         ? item.kind === "read"

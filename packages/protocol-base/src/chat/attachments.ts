@@ -2,6 +2,8 @@
 import { z } from "zod";
 
 export const IMAGE_LIMIT = 10 * 1024 * 1024;
+export const EVIDENCE_SCREENSHOT_MAX_EDGE = 12_000;
+export const EVIDENCE_SCREENSHOT_MAX_PIXELS = 16_000_000;
 export const FILE_LIMIT = 20 * 1024 * 1024;
 export const MAX_ATTACHMENTS = 5;
 /** Limit for files attached by a Bot's reply tools. Image generation has its own output limit. */
@@ -79,7 +81,26 @@ export function mediaMime(name: string) {
     ? MEDIA_MIMES[ext as keyof typeof MEDIA_MIMES]
     : undefined;
 }
+const LEGACY_OFFICE = {
+  doc: { mime: "application/msword", target: "docx" },
+  xls: { mime: "application/vnd.ms-excel", target: "xlsx" },
+  ppt: { mime: "application/vnd.ms-powerpoint", target: "pptx" },
+  rtf: { mime: "application/rtf", target: "docx" },
+  odt: { mime: "application/vnd.oasis.opendocument.text", target: "docx" },
+  ods: { mime: "application/vnd.oasis.opendocument.spreadsheet", target: "xlsx" },
+  odp: { mime: "application/vnd.oasis.opendocument.presentation", target: "pptx" },
+} as const;
+export type LegacyOfficeFormat = keyof typeof LEGACY_OFFICE;
+
+export function legacyOfficeFormat(name: string) {
+  const ext = name.split(".").at(-1)?.toLowerCase() ?? "";
+  if (!Object.hasOwn(LEGACY_OFFICE, ext)) return undefined;
+  const source = ext as LegacyOfficeFormat;
+  return { source, ...LEGACY_OFFICE[source] };
+}
+
 export const FILE_MIMES = [
+  ...Object.values(LEGACY_OFFICE).map(({ mime }) => mime),
   ...Object.values(MEDIA_MIMES),
   "image/svg+xml",
   "text/plain",
@@ -106,6 +127,8 @@ export function fileMime(name: string): (typeof FILE_MIMES)[number] | undefined 
   if (ext === "xlsx") return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   if (ext === "pptx")
     return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+  const legacy = legacyOfficeFormat(name);
+  if (legacy) return legacy.mime;
   if (!TEXT_EXTENSIONS.has(ext)) return undefined;
   const types: Record<string, (typeof FILE_MIMES)[number]> = {
     md: "text/markdown",
@@ -175,6 +198,15 @@ export const AttachmentInputSchema = z
     (item) => item.kind === "image" || fileMime(item.name) === item.mimeType,
     "Unsupported file",
   );
+export const AttachmentExtractionWarningSchema = z.enum([
+  "encrypted",
+  "scanned",
+  "too_large",
+  "timeout",
+  "unreadable",
+  "context_full",
+]);
+export type AttachmentExtractionWarning = z.infer<typeof AttachmentExtractionWarningSchema>;
 export const AttachmentSchema = z.strictObject({
   id: z.uuidv4(),
   kind: z.enum(["image", "file"]),
@@ -185,6 +217,7 @@ export const AttachmentSchema = z.strictObject({
   height: z.number().int().positive().optional(),
   truncated: z.boolean().optional(),
   sentPercent: z.number().min(0).max(100).optional(),
+  extractionWarning: AttachmentExtractionWarningSchema.optional(),
 });
 export type AttachmentInput = z.infer<typeof AttachmentInputSchema>;
 export type Attachment = z.infer<typeof AttachmentSchema>;

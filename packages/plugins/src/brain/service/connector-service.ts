@@ -1,4 +1,4 @@
-import type { ConnectorNetworkApproval } from "@pibot/plugins-contract/full";
+import type { ConnectorCallContext, ConnectorNetworkApproval } from "@pibot/plugins-contract/full";
 import {
   finalizeConnectorPreview,
   importSavedKeys,
@@ -71,6 +71,8 @@ import type {
   ConnectorManifest,
   ConnectorOperation,
   ConnectorStartFailure,
+  PluginSignInRequest,
+  PluginSignInStatus,
 } from "@pibot/plugins-contract/full";
 import {
   type ConnectorUpdateSchema,
@@ -450,7 +452,25 @@ export class ConnectorService {
   private withAppId(connector: Connector): Connector {
     const installation = this.deps.plugins.get(connector.pluginInstallationId);
     const appId = this.registry.appId(connector, installation);
-    return appId ? { ...connector, appId } : connector;
+    const definition = this.registry.fromInstallation(installation);
+    const stored = this.deps.connectors.configuration(connector.id);
+    const effective = stored ? this.registry.effectiveServer(installation, stored) : undefined;
+    const alwaysOutside =
+      installation?.sourceKind === "builtin" && definition?.mcp?.outsideSandboxAlways === true;
+    const signInStatus =
+      effective?.auth.kind === "plugin"
+        ? connector.status === "ready" || connector.status === "idle"
+          ? ("signed_in" as const)
+          : connector.status === "needs_auth" && connector.statusDetailCode === "reauth_required"
+            ? ("reauth_required" as const)
+            : ("signed_out" as const)
+        : undefined;
+    return {
+      ...connector,
+      ...(alwaysOutside ? { outsideSandbox: true } : {}),
+      ...(signInStatus ? { signInStatus } : {}),
+      ...(appId ? { appId } : {}),
+    };
   }
 
   /**
@@ -484,11 +504,16 @@ export class ConnectorService {
     const access = this.deps.connectors.access(id);
     const server = this.deps.connectors.configuration(id);
     const installation = this.deps.plugins.get(connector.pluginInstallationId);
+    const effective = server ? this.registry.effectiveServer(installation, server) : undefined;
+    const definition = this.registry.fromInstallation(installation);
+    const card = definition?.card((this.deps.platform ?? process.platform) as NodeJS.Platform);
     const websites = connectorWebsites({ ...this.deps, registry: this.registry }, connector);
     return {
       connector: this.withAppId(connector),
       access,
-      auth: server?.auth.kind ?? ("none" as const),
+      auth: effective?.auth.kind ?? server?.auth.kind ?? ("none" as const),
+      ...(definition?.mcp?.signIn ? { signIn: definition.mcp.signIn } : {}),
+      ...(card?.outsideSandboxNotice ? { outsideSandboxNotice: card.outsideSandboxNotice } : {}),
       canReplaceCredential: this.apps.canReplaceCredential(id),
       canAuthorizeInBrowser: server.auth.kind === "oauth" || canConfigureRemoteKey(server),
       canAddRemoteKey: canConfigureRemoteKey(server),
@@ -927,6 +952,65 @@ export class ConnectorService {
     return setOutsideSandboxStep.call(this.operationContext(), input, signal);
   }
 
+  /**
+   * Local-only sign-in control for trusted built-in plugins declaring `auth: "plugin"`.
+   * QR payloads stay strictly in memory for the desktop details panel — never logged or audited.
+   */
+  async pluginSignIn(
+    connectorId: string,
+    request: PluginSignInRequest,
+    signal: AbortSignal,
+  ): Promise<PluginSignInStatus> {
+    signal.throwIfAborted();
+    const pendingStart = this.startChains.get(connectorId);
+    if (pendingStart) {
+      await Promise.race([
+        pendingStart.catch(() => undefined),
+        new Promise<void>((_resolve, reject) => {
+          if (signal.aborted) reject(signal.reason);
+          else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        }),
+      ]);
+    }
+    signal.throwIfAborted();
+    const connector = this.deps.connectors.get(connectorId);
+    if (!connector?.enabled)
+      throw new RpcError(RpcErrorCodes.connectorUnavailable, "Connector unavailable");
+    const installation = this.deps.plugins.get(connector.pluginInstallationId);
+    const definition = this.registry.fromInstallation(installation);
+    if (installation?.sourceKind !== "builtin" || !definition?.mcp?.signIn)
+      throw new RpcError(RpcErrorCodes.unsupported, "plugin_sign_in_unsupported");
+    if (!this.targets.has(connectorId)) this.targets.set(connectorId, this.buildTarget(connector));
+    const target = this.targets.get(connectorId);
+    if (!target) throw new RpcError(RpcErrorCodes.connectorUnavailable, "Connector unavailable");
+    const result = await this.deps.pool.run(
+      target,
+      async (connection, pooledSignal) => {
+        if (!connection.pluginSignIn)
+          throw new RpcError(RpcErrorCodes.unsupported, "plugin_sign_in_unsupported");
+        return await connection.pluginSignIn(request, pooledSignal);
+      },
+      signal,
+    );
+    let statusChanged = false;
+    if (result.state === "signed_in")
+      statusChanged = this.deps.connectors.setPluginSignInStatus(connectorId, "ready", null);
+    else if (result.state === "reauth_required")
+      statusChanged = this.deps.connectors.setPluginSignInStatus(
+        connectorId,
+        "needs_auth",
+        "reauth_required",
+      );
+    else if (result.state === "signed_out" || result.state === "not_installed")
+      statusChanged = this.deps.connectors.setPluginSignInStatus(
+        connectorId,
+        "needs_auth",
+        "sign_in_required",
+      );
+    if (statusChanged) this.emitConnectorChanged(connectorId);
+    return result;
+  }
+
   private confirmWindowsServer(
     connector: Connector,
     server: NonNullable<ReturnType<ConnectorsRepo["configuration"]>>,
@@ -1045,6 +1129,7 @@ export class ConnectorService {
     signal: AbortSignal,
     authorize: () => void,
     networkApproval?: ConnectorNetworkApproval,
+    callContext?: ConnectorCallContext,
   ): Promise<unknown> {
     return dispatchDraftStep.call(
       this.operationContext(),
@@ -1055,6 +1140,7 @@ export class ConnectorService {
       signal,
       authorize,
       networkApproval,
+      callContext,
     );
   }
 
@@ -1065,6 +1151,7 @@ export class ConnectorService {
     signal: AbortSignal,
     authorize: () => void,
     networkApproval?: ConnectorNetworkApproval,
+    callContext?: ConnectorCallContext,
   ): Promise<unknown> {
     if (!approved.tool.capabilityId || approved.tool.capabilityReadOnly !== true)
       throw new ConnectorToolError("connector_tool_denied");
@@ -1077,6 +1164,8 @@ export class ConnectorService {
       false,
       undefined,
       networkApproval,
+      false,
+      callContext,
     );
   }
 
@@ -1087,6 +1176,7 @@ export class ConnectorService {
     signal: AbortSignal,
     authorize: () => void,
     networkApproval?: ConnectorNetworkApproval,
+    callContext?: ConnectorCallContext,
   ): Promise<unknown> {
     return dispatchStep.call(
       this.operationContext(),
@@ -1096,6 +1186,7 @@ export class ConnectorService {
       signal,
       authorize,
       networkApproval,
+      callContext,
     );
   }
 
@@ -1135,6 +1226,7 @@ export class ConnectorService {
     idempotencyKey?: string,
     networkApproval?: ConnectorNetworkApproval,
     knowledgeWrite = false,
+    callContext?: ConnectorCallContext,
   ): Promise<unknown> {
     return dispatchCheckedStep.call(
       this.operationContext(),
@@ -1147,6 +1239,7 @@ export class ConnectorService {
       idempotencyKey,
       networkApproval,
       knowledgeWrite,
+      callContext,
     );
   }
 

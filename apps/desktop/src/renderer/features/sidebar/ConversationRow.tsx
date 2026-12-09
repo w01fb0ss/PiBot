@@ -1,5 +1,5 @@
 import type { AgentErrorCode, Bot, Group, SidebarEntry } from "@pibot/protocol";
-import { BotAvatar, botAvatarLook, useSettings, useT } from "@pibot/renderer-kit";
+import { BotAvatar, botAvatarLook, groupColor, useSettings, useT } from "@pibot/renderer-kit";
 import { GroupAvatar, Icon } from "@pibot/ui";
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { AgentAccountBadge } from "./AgentAccountBadge.tsx";
@@ -64,10 +64,10 @@ export function ConversationRow({
   return (
     <div
       className={pinned ? `${styles.row} ${styles.pinnedRow}` : styles.row}
-      // The open chat (and its rename field) take the Bot's colour; groups use teal.
+      // The open chat (and its rename field) take the Bot's colour; groups their coordinator's.
       style={
         {
-          "--row-c": `var(--avatar-${group ? "teal" : botAvatarLook(bot).color})`,
+          "--row-c": `var(--avatar-${group ? groupColor(members.find((member) => member.id === group.coordinatorBotId)) : botAvatarLook(bot).color})`,
         } as CSSProperties
       }
     >

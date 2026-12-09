@@ -74,7 +74,57 @@ export class MemoryManagementRepo {
       WHERE memory_id=? AND version<? ORDER BY version DESC LIMIT 20`)
       .all(id, before ?? Number.MAX_SAFE_INTEGER)
       .map((row) => MemoryRevisionSchema.parse({ ...row, baseline: !!row.baseline }));
-    return { sources, history };
+    const lineage = this.lineage(id);
+    return { sources, history, lineage };
+  }
+
+  private lineage(id: string) {
+    const supersedes: { id: string; text: string; updatedAt: string }[] = [];
+    const seen = new Set<string>([id]);
+    const lookup = this.db.prepare(
+      "SELECT id,text,updated_at AS updatedAt,supersedes_id AS supersedesId,superseded_by_id AS supersededById FROM scoped_memories WHERE id=?",
+    );
+    const current = lookup.get(id);
+    let cursor = current?.supersedesId == null ? null : String(current.supersedesId);
+    while (cursor && supersedes.length < 10 && !seen.has(cursor)) {
+      seen.add(cursor);
+      const prev = lookup.get(cursor);
+      if (!prev) break;
+      supersedes.push({
+        id: String(prev.id),
+        text: String(prev.text),
+        updatedAt: String(prev.updatedAt),
+      });
+      cursor = prev.supersedesId == null ? null : String(prev.supersedesId);
+    }
+    const mergedSources = this.db
+      .prepare(`SELECT prior.id,prior.text,prior.updated_at AS updatedAt FROM scoped_memories prior
+        JOIN scoped_memories head ON head.id=? AND prior.scope=head.scope AND prior.owner_id=head.owner_id
+        WHERE prior.superseded_by_id=head.id ORDER BY prior.updated_at DESC, prior.id LIMIT 10`)
+      .all(id);
+    for (const prior of mergedSources) {
+      if (supersedes.length >= 10) break;
+      const priorId = String(prior.id);
+      if (seen.has(priorId)) continue;
+      seen.add(priorId);
+      supersedes.push({
+        id: priorId,
+        text: String(prior.text),
+        updatedAt: String(prior.updatedAt),
+      });
+    }
+    const nextId = current?.supersededById == null ? null : String(current.supersededById);
+    const nextRow = nextId && !seen.has(nextId) ? lookup.get(nextId) : undefined;
+    return {
+      supersedes,
+      supersededBy: nextRow
+        ? {
+            id: String(nextRow.id),
+            text: String(nextRow.text),
+            updatedAt: String(nextRow.updatedAt),
+          }
+        : null,
+    };
   }
 
   presentation(ids: string[]) {
@@ -88,7 +138,9 @@ export class MemoryManagementRepo {
         WINDOW w AS (ORDER BY r.version))
       WHERE n>1 AND (text IS NOT priorText OR category IS NOT priorCategory)) AS edits,
       (SELECT json_object('injectedCount',r.injected_count,'usedCount',r.used_count,
-        'measuredSince',r.measured_since,'lastUsedAt',r.last_used_at)
+        'measuredSince',r.measured_since,'lastUsedAt',r.last_used_at,
+        'appliedCount',COALESCE(r.applied_count,0),'positiveCount',COALESCE(r.positive_count,0),
+        'negativeCount',COALESCE(r.negative_count,0))
        FROM memory_recall_metrics r WHERE r.memory_id=m.id) AS recallMetrics
       FROM scoped_memories m LEFT JOIN bots b ON b.id=m.bot_id
       WHERE m.id IN (SELECT value FROM json_each(?))`)

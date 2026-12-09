@@ -54,7 +54,9 @@ import { judgeOutsideWrites } from "./outside-write.ts";
 import { scriptPreauthScope } from "./script-consent.ts";
 import type { CommandAnalysis, EvaluationInput, PathContext, PolicyResult } from "./types.ts";
 import { proveWindowsReadOnly } from "./windows-command-approval.ts";
+import { canSubstituteWindowsPwd } from "./windows-command-exceptions.ts";
 import { prepareWindowsCommandScan } from "./windows-command-scan.ts";
+import { windowsHiddenWrite, windowsOpaqueVariables } from "./windows-variable-scan.ts";
 
 export interface RequestFacts {
   gitHook?: true;
@@ -74,6 +76,8 @@ export interface RequestFacts {
   privateNetwork?: { origin: string; approved: boolean };
   /** The exact read script a routine may pre-authorize although its analysis is incomplete. */
   scriptScope?: GrantScope;
+  /** Routine accessed a public domain outside the global/routine allowlist; ask & offer routine domain preauth. */
+  routineDomainAsk?: boolean;
 }
 export async function prepareRequestFacts(
   input: EvaluationInput,
@@ -224,6 +228,7 @@ export async function prepareRequestFacts(
     const scan = await prepareWindowsCommandScan(boundRead ?? request.command, {
       protectedRoots,
       ownRoots,
+      commandHome: input.commandHome,
       scope,
       cwd,
       writePaths: request.writePaths,
@@ -233,6 +238,10 @@ export async function prepareRequestFacts(
     result.facts.push({ kind: "warning", value: "windows_unisolated" });
     if (scan.fragments.length) {
       result.risk = "danger";
+      if (scan.deleteReason) {
+        result.facts.push({ kind: "warning", value: scan.deleteReason, risk: "danger" });
+        trace.step("danger", scan.deleteReason, "info");
+      }
       result.facts.push(
         ...scan.fragments.map(
           (value): ApprovalFact => ({ kind: "warning", value, risk: "danger" }),
@@ -314,11 +323,33 @@ export async function prepareRequestFacts(
       }
       return { result, incomplete: false };
     }
+    if (scan.systemReads.length) {
+      // Named Windows' own trees without a proven read (an alias, a missing path, a shape the proof
+      // refused): the text alone cannot rule out a change there, so it keeps the danger card.
+      result.risk = "danger";
+      result.facts.push(
+        ...scan.systemReads.map(
+          (value): ApprovalFact => ({ kind: "warning", value, risk: "danger" }),
+        ),
+      );
+      trace.step("danger", "windows_command_scan", "info");
+    }
+    const staticPwd =
+      !scan.needsConfirmation &&
+      !!cwd &&
+      /^[a-z]:[\\/]/i.test(cwd) &&
+      canSubstituteWindowsPwd(request.command);
+    const opaqueVariables = windowsOpaqueVariables(request.command, { staticPwd });
+    if (opaqueVariables) result.facts.push({ kind: "warning", value: "windows_opaque_variables" });
     const ordinary =
       !scan.needsConfirmation &&
       !scan.mappedDrive &&
       !scan.fragments.length &&
-      !/\$|(?:^|[\s"'])~(?=[\\/\s"']|$)/.test(request.command) &&
+      !scan.systemReads.length &&
+      // `~` is the home folder, which the scan cannot see behind the tilde.
+      !/(?:^|[\s"'])~(?=[\\/\s"']|$)/.test(request.command) &&
+      !opaqueVariables &&
+      !windowsHiddenWrite(request.command) &&
       (!local || !scan.readShape || scan.readShape.git.length > 0) &&
       !request.stdin &&
       !request.outsideSandbox &&
@@ -540,9 +571,16 @@ function imageRecipientFacts(
 }
 // An allow-list entry also covers its subdomains, the same rule the Bot browser host
 // applies; other sites a page pulls in (CDNs) still need their own entry.
-function allowedDomain(domain: string, settings: PermissionsSettings) {
-  return settings.network.domains.some(
-    (entry) => domain === entry || (isIP(entry) === 0 && domain.endsWith(`.${entry}`)),
+function allowedDomain(
+  domain: string,
+  settings: PermissionsSettings,
+  routineAllowedDomains?: readonly string[],
+) {
+  const covers = (entry: string) =>
+    domain === entry || (isIP(entry) === 0 && domain.endsWith(`.${entry}`));
+  return (
+    settings.network.domains.some(covers) ||
+    (settings.levels.web !== "never" && !!routineAllowedDomains?.some(covers))
   );
 }
 function isTailnetAddress(address: string, family: number): boolean {
@@ -564,10 +602,26 @@ async function webRequestFacts(
   try {
     parsed = new URL(request.url);
   } catch {
-    return websiteFacts(request.url, input.settings, result, trace, request.search);
+    return websiteFacts(
+      request.url,
+      input.settings,
+      result,
+      trace,
+      request.search,
+      input.routineRun,
+      input.routineAllowedDomains,
+    );
   }
   if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password)
-    return websiteFacts(request.url, input.settings, result, trace, request.search);
+    return websiteFacts(
+      request.url,
+      input.settings,
+      result,
+      trace,
+      request.search,
+      input.routineRun,
+      input.routineAllowedDomains,
+    );
   const host = parsed.hostname
     .toLowerCase()
     .replace(/^\[|\]$/g, "")
@@ -651,7 +705,15 @@ async function webRequestFacts(
       }
     }
   }
-  return websiteFacts(request.url, input.settings, result, trace, request.search);
+  return websiteFacts(
+    request.url,
+    input.settings,
+    result,
+    trace,
+    request.search,
+    input.routineRun,
+    input.routineAllowedDomains,
+  );
 }
 
 function websiteFacts(
@@ -660,6 +722,8 @@ function websiteFacts(
   result: PolicyResult,
   trace: PolicyTrace,
   search?: { disclosed: boolean; configuredEndpoint?: string },
+  routineRun?: boolean,
+  routineAllowedDomains?: readonly string[],
 ): RequestFacts {
   const page = website(url, trace);
   const selectedSearch =
@@ -670,12 +734,20 @@ function websiteFacts(
   result.url = page.url;
   if (page.domain) result.domain = page.domain;
   result.facts.push({ kind: "network", value: page.url });
+  let routineDomainAsk = false;
   if (page.denied && !selectedSearch) deny(result, "local_network_denied", trace);
-  else if (!settings.network.allowAll && (!domain || !allowedDomain(domain, settings)))
-    deny(result, "domain_not_allowed", trace);
+  else if (
+    !settings.network.allowAll &&
+    (!domain || !allowedDomain(domain, settings, routineAllowedDomains))
+  ) {
+    if (routineRun && !selectedSearch && !search && domain && settings.levels.web !== "never")
+      routineDomainAsk = true;
+    else deny(result, "domain_not_allowed", trace);
+  }
   return {
     result,
     incomplete: false,
+    ...(routineDomainAsk ? { routineDomainAsk: true } : {}),
     ...(page.domain ? { scope: { kind: "domain", domain: page.domain } as const } : {}),
   };
 }
@@ -776,9 +848,22 @@ async function commandFacts(
         (value): ApprovalFact => ({ kind: "network", value }),
       ),
     );
+    const commandDomainAllowed = (domain: string) =>
+      settings.network.domains.includes(domain) ||
+      (settings.levels.web !== "never" && !!input.routineAllowedDomains?.includes(domain));
+    const allPublicDomains =
+      analysis.domains.length > 0 &&
+      analysis.domains.every((domain) => {
+        try {
+          return !website(`https://${domain}`).denied;
+        } catch {
+          return false;
+        }
+      });
     if (
       !settings.network.allowAll &&
-      analysis.domains.some((domain) => !settings.network.domains.includes(domain))
+      analysis.domains.some((domain) => !commandDomainAllowed(domain)) &&
+      !(input.routineRun && settings.levels.web !== "never" && allPublicDomains)
     )
       deny(result, "domain_not_allowed", trace);
   }

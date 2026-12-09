@@ -524,6 +524,77 @@ export const skillMethodCases = {
     badParams: {},
     badResult: { path: null, text: 1 },
   },
+  "skills.tools.plan": {
+    params: {
+      botId: id,
+      skillName: "lark-base",
+      program: "lark-cli",
+      offer: { manager: "npm", package: "@larksuite/cli" },
+    },
+    result: {
+      state: "ready",
+      program: "lark-cli",
+      manager: "npm",
+      package: "@larksuite/cli",
+      version: "1.0.100",
+      source: "registry.npmjs.org",
+      planHash,
+      installScripts: true,
+      networkDomains: ["registry.npmjs.org", "github.com"],
+      folder: "/data/tools/0123456789abcdef",
+      command: "npm install",
+      manualCommand: "npm install -g @larksuite/cli@1.0.100",
+      reason: null,
+    },
+    badParams: {
+      botId: id,
+      skillName: "x",
+      program: "lark-cli",
+      offer: { manager: "brew", package: "x" },
+    },
+    badResult: { state: "ready", program: "lark-cli" },
+  },
+  "skills.tools.install": {
+    params: { requestId: id, planHash },
+    result: {
+      state: "installed",
+      program: "lark-cli",
+      version: "1.0.100",
+      reason: null,
+      manualCommand: null,
+    },
+    badParams: { requestId: id, planHash: "NOT-HEX" },
+    badResult: { state: "done", program: "lark-cli" },
+  },
+  "skills.tools.decline": { params: { planHash }, result: ok, badParams: {}, badResult: {} },
+  "skills.tools.check": {
+    params: { program: "qpdf" },
+    result: { status: "found" },
+    badParams: { program: "../qpdf" },
+    badResult: { status: "maybe" },
+  },
+  "skills.tools.unused": {
+    params: {},
+    result: {
+      tools: [
+        {
+          toolId: "0123456789abcdef",
+          program: "lark-cli",
+          manager: "npm",
+          package: "@larksuite/cli",
+          version: "1.0.100",
+        },
+      ],
+    },
+    badParams: { extra: 1 },
+    badResult: { tools: [{ toolId: "x" }] },
+  },
+  "skills.tools.remove": {
+    params: { toolId: "0123456789abcdef", botId: id, confirmed: true },
+    result: ok,
+    badParams: { toolId: "0123456789abcdef", botId: id },
+    badResult: {},
+  },
 } satisfies Cases<
   Exclude<
     Extract<keyof MethodParams, `${"skills" | "teach"}.${string}`>,

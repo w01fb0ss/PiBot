@@ -54,6 +54,7 @@ export function CurrentGroupPlan({
   }, [peer, group.id, group.conversationId, revision]);
   return (
     <section>
+      {peer && entry === undefined && !error && <p role="status">{t("common.loading")}</p>}
       {error && (
         <p role="alert">
           {t("group.plan.progressFailed")}{" "}
@@ -67,6 +68,7 @@ export function CurrentGroupPlan({
           key={entry.messageId}
           message={{ id: entry.messageId, usage: { groupPlan: entry.card } }}
           bots={bots}
+          taskPanel
           // The group's input sits beside this panel; 「新开计划」 leaves the old goal there.
           fillComposer={(text) =>
             peer && fill(peer, groupDraftKey(group.id, group.conversationId), text)

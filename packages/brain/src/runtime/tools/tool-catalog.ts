@@ -55,9 +55,9 @@ const kernelGroups: Record<KernelGroup, { description: string; tools: readonly s
   },
   memory: {
     description:
-      "保存、更新、删除自己的记忆；目录只有摘要，涉及具体数字、名字或步骤时先用 memory_read 读全文，目录没有匹配项时用 memory_search / Add, update or remove own memories; catalog entries are summaries, so use memory_read before answering with specific numbers, names or steps, and use memory_search when no catalog entry matches",
+      "保存、更新和删除记忆；可用时也可以搜索记忆、查看原文 / Save, update and remove memory notes. Search or open full notes when those tools are available.",
     // Project background is project-scoped memory; Bots no longer write AGENTS.md.
-    tools: ["memory_add", "memory_update", "memory_remove", "memory_search", "memory_read"],
+    tools: ["memory_add", "memory_update", "memory_remove", "memory_search", "memory_get"],
   },
   review: {
     description:

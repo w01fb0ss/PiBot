@@ -11,7 +11,7 @@ export interface StorageCipher {
 /** Owner-side keyring health. `ready` is consulted only until the first native initialization. */
 export interface StorageHealth {
   ready(): boolean;
-  failed(): void;
+  failed(reason?: "timeout" | "error"): void;
   healthy(): void;
 }
 
@@ -107,9 +107,9 @@ export function createSecureStorage(
         expired = true;
         trace("timeout");
         cleanup();
-        // A native call that never settles never reaches the action's catch. Before the first
-        // initialization succeeded, this timeout is the only signal that recovery must start.
-        if (health && !validated) health.failed();
+        // A native call that never settles never reaches the action's catch. Pass "timeout" so
+        // recovery never asks the user to restart while they are answering an OS keyring prompt.
+        if (health && !validated) health.failed("timeout");
         reject(new RpcError(RpcErrorCodes.secretsUnavailable, "secure_storage_timeout"));
       }, 8000);
       signal.addEventListener("abort", abort, { once: true });
@@ -135,7 +135,7 @@ export function createSecureStorage(
           const available = await storage.isAsyncEncryptionAvailable();
           signal.throwIfAborted();
           if (!available) {
-            health?.failed();
+            health?.failed("error");
             return false;
           }
           if (health && !validated) {
@@ -156,7 +156,7 @@ export function createSecureStorage(
           // An insecure Linux backend is configuration, which no restart repairs.
           const configuration =
             error instanceof RpcError && error.message === "secure_storage_insecure_backend";
-          if (!signal.aborted && !configuration) health?.failed();
+          if (!signal.aborted && !configuration) health?.failed("error");
           throw error;
         }
       }),

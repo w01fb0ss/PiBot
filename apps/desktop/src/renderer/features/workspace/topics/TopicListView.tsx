@@ -88,6 +88,7 @@ export function TopicListView<T extends TopicRow>({
   available,
   open,
   restore,
+  remove,
   folderName,
   status,
   extra,
@@ -121,6 +122,7 @@ export function TopicListView<T extends TopicRow>({
   available: boolean;
   open(topic: T): void;
   restore(id: string): void;
+  remove?(topic: T): void;
   folderName(topic: T): string;
   /** Shown as an icon after the title (maintainers 2026-11-05: an icon, no text); the label is its tooltip. */
   status?(topic: T): TopicRunState | undefined;
@@ -642,7 +644,11 @@ export function TopicListView<T extends TopicRow>({
         style={pinnedTop !== undefined ? { top: pinnedTop } : undefined}
         onFocusCapture={() => setFocusedId(topic.id)}
       >
-        <div className={styles.topic} data-current={topic.id === currentId}>
+        <div
+          className={styles.topic}
+          data-current={topic.id === currentId}
+          data-archived={archived || undefined}
+        >
           <IconTile
             icon={archived ? "archive" : "message"}
             tone={topicTone(archived, runState)}
@@ -730,15 +736,28 @@ export function TopicListView<T extends TopicRow>({
             <span className={styles.current}>{t("workspace.currentTopic")}</span>
           )}
           {archived ? (
-            <Button
-              variant="pill"
-              data-topic-action="true"
-              disabled={busy || restoring || !available}
-              onClick={() => restore(topic.id)}
-              onKeyDown={handleListKeyDown}
-            >
-              {t("topic.restore")}
-            </Button>
+            <div className={styles.topicActions}>
+              <Button
+                variant="pill"
+                data-topic-action="true"
+                disabled={busy || restoring || !available}
+                onClick={() => restore(topic.id)}
+                onKeyDown={handleListKeyDown}
+              >
+                {t("topic.restore")}
+              </Button>
+              {remove && (
+                <Button
+                  variant="ghost"
+                  className={styles.topicDelete}
+                  disabled={busy || restoring || !available}
+                  onClick={() => remove(topic)}
+                  onKeyDown={handleListKeyDown}
+                >
+                  {t("workspace.deletePermanently")}
+                </Button>
+              )}
+            </div>
           ) : canRename?.(topic) === false ? null : (
             <Button
               variant="circle"

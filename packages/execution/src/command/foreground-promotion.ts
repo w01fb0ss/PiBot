@@ -95,8 +95,18 @@ export async function runPromotableCommand(
     ),
   );
   const ended = work.then(
-    (result) => {
+    async (result) => {
       finalOutput = result.truncatedOutput;
+      // Promoted jobs whose child-process cleanup was unverified must still wait for drain proof
+      // before reporting ended, matching the failed-cleanup path below.
+      if (trigger && !control?.drained?.()) {
+        const cleanup = deps.waitForForegroundCleanup(
+          new ExecError("command_failed", "cleanup_failed"),
+          input.runId,
+          control?.record(),
+        );
+        if (cleanup) await cleanup;
+      }
       return {
         exitCode: result.exitCode,
         reason: signal.aborted ? ("stopped" as const) : ("exited" as const),

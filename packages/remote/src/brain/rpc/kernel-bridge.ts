@@ -15,9 +15,15 @@ interface Pending {
   cleanup(): void;
 }
 const prefix = "pibot-capability:";
-/** Private loopback reaches the same Peer/handler wrapper as the desktop, after its redaction. */
-export function remoteKernelBridge(external: Port) {
-  const origin = new AsyncLocalStorage<string | undefined>();
+/**
+ * Private loopback reaches the same Peer/handler wrapper as the desktop, after its redaction.
+ * `owner` tags this loopback's requests; messaging apps put a second loopback in front of the
+ * phone's ("channel"), and each only answers its own.
+ */
+export function remoteKernelBridge(external: Port, owner: "phone" | "channel" = "phone") {
+  const origin = new AsyncLocalStorage<
+    { deviceId: string; channelPlatform?: string; channelLabel?: string } | undefined
+  >();
   const pending = new Map<string, Pending>();
   const listeners = new Set<(event: RemoteKernelEvent) => void>();
   const cancelListeners = new Set<(id: string) => void>();
@@ -33,7 +39,7 @@ export function remoteKernelBridge(external: Port) {
         return Promise.reject(new RpcError(RpcErrorCodes.busy, "remote_kernel_capacity"));
       const id = randomUUID();
       return new Promise((resolve, reject) => {
-        const requestId = `${prefix}${JSON.stringify(["phone", id])}`;
+        const requestId = `${prefix}${JSON.stringify([owner, id])}`;
         const abort = () => {
           for (const listener of cancelListeners) listener(requestId);
         };
@@ -41,9 +47,7 @@ export function remoteKernelBridge(external: Port) {
         pending.set(id, { resolve, reject, cleanup });
         context.signal.addEventListener("abort", abort, { once: true });
         // Accepted mutations settle at the real response, even after the socket/caller cancels.
-        origin.run(context.deviceId, () =>
-          receive?.({ jsonrpc: "2.0", id: requestId, method, params }),
-        );
+        origin.run(context, () => receive?.({ jsonrpc: "2.0", id: requestId, method, params }));
         if (context.signal.aborted) abort();
       });
     },
@@ -59,12 +63,12 @@ export function remoteKernelBridge(external: Port) {
       if (closed || !raw || typeof raw !== "object") return;
       const message = raw as Record<string, unknown>;
       if (typeof message.id === "string" && message.id.startsWith(prefix)) {
-        const [owner, id] = JSON.parse(message.id.slice(prefix.length)) as [
+        const [tag, id] = JSON.parse(message.id.slice(prefix.length)) as [
           string,
           string | number | null,
         ];
-        if (owner === "external") external.post({ ...message, id });
-        else if (owner === "phone" && typeof id === "string") {
+        if (tag === "external") external.post({ ...message, id });
+        else if (tag === owner && typeof id === "string") {
           const request = pending.get(id);
           if (!request) return;
           pending.delete(id);
@@ -131,6 +135,9 @@ export function remoteKernelBridge(external: Port) {
     port,
     kernel,
     isPhoneRequest: () => !!origin.getStore(),
-    phoneRequestDeviceId: () => origin.getStore(),
+    phoneRequestDeviceId: () => origin.getStore()?.deviceId,
+    channelRequestPlatform: () =>
+      owner === "channel" ? origin.getStore()?.channelPlatform : undefined,
+    channelRequestLabel: () => (owner === "channel" ? origin.getStore()?.channelLabel : undefined),
   };
 }

@@ -1,26 +1,19 @@
 import { type createTranslator, policyReasonKey, type TranslationKey } from "@pibot/i18n";
 import type { AuditDetail, AuditEntry } from "@pibot/protocol";
-import { checkpointAuditResult, isFileCheckpoint } from "./checkpoint.ts";
+import { auditActor, auditOwnerHidden } from "./actor.ts";
+import { agentAuditFacts, isAgentAudit } from "./agent-audit.ts";
+import { channelAuditFacts, isChannelAudit } from "./channel-audit.ts";
+import { checkpointAuditNote, isFileCheckpoint } from "./checkpoint.ts";
 import { isRoutineAuditKind, routineAuditReason } from "./routine-audit.ts";
+import { safeAuditText } from "./text.ts";
 
 export type AuditT = ReturnType<typeof createTranslator>;
-export function safeAuditText(value: string | undefined, limit = 200): string {
-  const text = (value ?? "")
-    // Only characters a URL can hold: text written right after a link without a space (common
-    // in Chinese) would otherwise become part of the host and show as punycode.
-    .replace(/https?:\/\/[\w\-.~:/?#[\]@!$&'()*+,;=%]+/giu, (site) => {
-      try {
-        return new URL(site).hostname;
-      } catch {
-        return "";
-      }
-    })
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
-  return text.length <= limit
-    ? text
-    : `${text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
+export { safeAuditText };
+/** A messaging-account name is the human actor only on a human action, not Bot work it started. */
+export function channelAuditOperator(detail: AuditDetail): string | undefined {
+  return detail.origin === "channel" && detail.actor === "user"
+    ? safeAuditText(detail.originLabel) || undefined
+    : undefined;
 }
 function leaf(value: string | undefined) {
   return safeAuditText(
@@ -39,8 +32,22 @@ export function gitInstallReason(detail: Pick<AuditDetail, "reasonCode">, t: Aud
 export function auditTool(detail: AuditDetail): string | undefined {
   return detail.toolName ?? detail.category;
 }
+/**
+ * Apps are recorded by their system identity (a Windows AUMID, a macOS bundle id), which reads as
+ * noise in a title; only a stored display name is shown there.
+ */
+function computerAppName(detail: AuditDetail): string {
+  return safeAuditText(detail.itemName);
+}
+/** The raw identities stay available in the details, for whoever needs to tell two apps apart. */
+function computerAppIds(detail: AuditDetail): string {
+  const ids =
+    detail.programs ?? (detail.target && detail.target !== "coordinates" ? [detail.target] : []);
+  return safeAuditText(ids.slice(0, 3).join(", "));
+}
 export function auditTarget(detail: AuditDetail): string {
   const tool = auditTool(detail);
+  if (detail.category === "computer" || tool === "computer") return computerAppName(detail);
   if (tool === "run_command" || detail.programs) {
     return (detail.programs ?? (detail.target ? detail.target.split(",") : []))
       .slice(0, 3)
@@ -67,6 +74,18 @@ export function auditTarget(detail: AuditDetail): string {
   // Legacy full commands and URL queries are deliberately excluded from the display contract.
   return leaf(detail.target ?? detail.path);
 }
+/**
+ * A command row's title. With program names it reads 「运行命令 git, pnpm」; without them (a
+ * Windows PowerShell line names none) it used to be the bare 「运行命令」, the same words as the
+ * row's type label. The folder it ran in is already one of the row's facts, so naming it adds no
+ * new content; the command text itself is never shown.
+ */
+export function commandOperation(detail: AuditDetail, t: AuditT): string {
+  const command = { ...detail, toolName: detail.toolName ?? "run_command" };
+  if (command.toolName !== "run_command" || auditTarget(command)) return auditOperation(command, t);
+  const folder = leaf(detail.cwd);
+  return folder ? t("audit.command.inFolder", { folder }) : t("audit.command.unnamed");
+}
 const operationKeys: Record<string, TranslationKey> = {
   git_install: "audit.git.operation",
   tool_discover: "tool.tool_discover",
@@ -88,6 +107,7 @@ const operationKeys: Record<string, TranslationKey> = {
   list_dir: "audit.operation.list",
   write_file: "audit.operation.write",
   edit_file: "audit.operation.edit",
+  apply_patch: "audit.operation.edit",
   web: "audit.operation.web",
   web_fetch: "audit.operation.web",
   web_search: "audit.operation.search",
@@ -216,12 +236,33 @@ export const auditReasonKeys: Record<string, TranslationKey> = {
   sandbox_outside_remember_requested: "audit.reason.directRunSaveRequested",
   sandbox_outside_remembered: "audit.reason.directRunSaved",
   sandbox_outside_remember_not_saved: "audit.reason.directRunNotSaved",
+  computer_app_identity_unavailable: "audit.reason.appIdentity",
+  // Why a foreground step asked (the window's state), not a refusal.
+  computer_foreground: "audit.reason.foreground",
+  window_minimized: "audit.reason.windowMinimized",
+  window_hidden: "audit.reason.windowHidden",
+  window_on_other_space: "audit.reason.windowOtherSpace",
 };
+/**
+ * Refusals whose writer stored only its own fixed sentence, no code (records from before the code
+ * was added, and writers that still do). Matched against Pi Bot's constant English half only, so
+ * no free text from a record ever becomes the shown reason.
+ */
+const reasonSentences: readonly (readonly [string, TranslationKey])[] = [
+  [
+    "No approval was created because the installed app identity could not be verified",
+    "audit.reason.appIdentity",
+  ],
+  ["The permission check took too long (the computer is busy)", "audit.reason.policyTimeout"],
+];
+function reasonSentenceKey(reason: string | undefined): TranslationKey | undefined {
+  return reason ? reasonSentences.find(([text]) => reason.includes(text))?.[1] : undefined;
+}
 export function auditReason(detail: AuditDetail, t: AuditT, kind?: string) {
   const code = detail.reasonCode ?? detail.reason ?? "";
-  const known = Object.hasOwn(auditReasonKeys, code)
-    ? auditReasonKeys[code]
-    : policyReasonKey(code);
+  const known =
+    (Object.hasOwn(auditReasonKeys, code) ? auditReasonKeys[code] : policyReasonKey(code)) ??
+    reasonSentenceKey(detail.reason);
   if (known) return t(known);
   if (kind === "approval.resolved" && (detail.status === "allowed" || detail.decision === "allow"))
     return t("audit.reason.unrecorded");
@@ -261,6 +302,7 @@ export function auditProvider(detail: AuditDetail, t: AuditT) {
     brave: "Brave",
     tavily: "Tavily",
     keenable: "Keenable",
+    you: "You.com",
     searxng: "SearXNG",
   };
   return (
@@ -320,10 +362,10 @@ export function auditFactRows(entry: AuditEntry, t: AuditT, fallbackName?: strin
   };
   if (isFileCheckpoint(entry)) {
     add("audit.detail.operator", t("audit.actor.automatic"));
-    add("audit.detail.operation", t("audit.checkpoint.automatic"));
-    add("audit.checkpoint.result", checkpointAuditResult(entry, t).text);
+    add("audit.checkpoint.result", checkpointAuditNote(entry, t));
     return facts;
   }
+  if (isChannelAudit(entry)) return channelAuditFacts(entry, t);
   if (
     entry.kind === "delivery.evidence" ||
     (entry.kind === "exec.finished" && detail.toolName === "delivery_evidence")
@@ -354,24 +396,41 @@ export function auditFactRows(entry: AuditEntry, t: AuditT, fallbackName?: strin
     if (detail.reason || detail.reasonCode) add("activity.rule", auditImageReason(detail, t));
     return facts;
   }
+  const actor = auditActor(entry);
   add(
     "audit.detail.operator",
-    detail.actor === "phone"
+    actor === "phone"
       ? t("audit.actor.phone")
-      : detail.actor === "user"
-        ? t("audit.actor.user")
-        : detail.actor === "system"
+      : actor === "user"
+        ? (channelAuditOperator(detail) ?? t("audit.actor.user"))
+        : actor === "system"
           ? t("audit.actor.system")
-          : detail.actor === "automatic"
+          : actor === "automatic"
             ? t("audit.actor.automatic")
             : safeAuditText(detail.botName ?? fallbackName),
   );
+  // The row shows the person or the app; the Bot the record belongs to is named here instead.
+  if (auditOwnerHidden(entry)) add("audit.bot", fallbackName);
   add("remote.audit.device", detail.deviceId);
-  if (auditTool(detail)) add("audit.detail.operation", auditOperation(detail, t));
-  add(
-    "audit.detail.target",
-    detail.toolName === "browser_open" && detail.fileExtension ? detail.path : auditTarget(detail),
-  );
+  // Agent, editor and phone records keep a method or event name in their target; the title
+  // already says what it was, and the raw name would only read as jargon here.
+  const plain =
+    isAgentAudit(entry) || entry.kind === "remote.request" || entry.kind === "remote.changed";
+  if (isAgentAudit(entry)) facts.push(...agentAuditFacts(entry, t));
+  // A sent file keeps the tool that produced it (an external agent's turn, an image re-share);
+  // the operation is still sending a file.
+  else if (entry.kind === "file.sent")
+    add("audit.detail.operation", auditOperation({ ...detail, toolName: "send_file" }, t));
+  else if (auditTool(detail)) add("audit.detail.operation", auditOperation(detail, t));
+  if (!plain)
+    add(
+      "audit.detail.target",
+      detail.toolName === "browser_open" && detail.fileExtension
+        ? detail.path
+        : detail.category === "computer"
+          ? [computerAppName(detail), computerAppIds(detail)].filter(Boolean).join(" · ")
+          : auditTarget(detail),
+    );
   add("audit.detail.task", detail.taskTitle);
   add("audit.detail.taskSummary", detail.taskSummary);
   add("audit.detail.targetBot", detail.targetBotName);
@@ -397,7 +456,9 @@ export function auditFactRows(entry: AuditEntry, t: AuditT, fallbackName?: strin
     else if (isRoutineAuditKind(entry.kind)) add("activity.rule", routineAuditReason(entry, t));
     else if (
       entry.kind === "approval.resolved" &&
-      detail.reasonCode === "sandbox_outside_remember_requested"
+      (detail.reasonCode === "sandbox_outside_remember_requested" ||
+        // A foreground step's code says why it asked (the window's state), not a rule.
+        (detail.category === "computer" && !detail.approvalId && !detail.toolCallId))
     )
       add("audit.detail.note", auditReason(detail, t, entry.kind));
     else if (isRefusalKind(entry.kind)) add("activity.rule", auditReason(detail, t, entry.kind));

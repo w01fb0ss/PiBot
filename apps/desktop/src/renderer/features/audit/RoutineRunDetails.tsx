@@ -1,9 +1,15 @@
-import { routineRunName, routineRunStatus, safeAuditText } from "@pibot/client-core";
+import {
+  routineRunName,
+  routineRunStatus,
+  runOriginFacts,
+  safeAuditText,
+} from "@pibot/client-core";
 import type { RoutineHistoryView } from "@pibot/protocol";
 import { useAction, useNavigation, useRpc, useSettings } from "@pibot/renderer-kit";
 import { routineSummary } from "@pibot/routines/ui";
 import { Chip, Icon, StatusDot } from "@pibot/ui";
 import { useEffect, useRef } from "react";
+import { useRunReceipt } from "../receipt/receipt-store.ts";
 import { RunLogButton } from "../run-log/Viewer.tsx";
 import styles from "./audit.module.css";
 import { locateRoutineRun } from "./run-navigation.ts";
@@ -40,7 +46,9 @@ export function RoutineRunDetails({ run }: { run: RoutineHistoryView }) {
   };
   const date = (value: string | null) =>
     value ? new Date(value).toLocaleString(language) : t("activity.routineNotStarted");
+  const receipt = useRunReceipt(peer, run.runId ?? undefined).data;
   const facts = [
+    ...runOriginFacts(receipt ?? {}, t).map(({ label, value }) => [label, value]),
     [t("activity.routineTask"), name],
     [t("audit.bot"), safeAuditText(run.bot?.name ?? "", 200) || t("activity.routineBotMissing")],
     [t("activity.routineReason"), t(`routines.reason.${run.reason}`)],

@@ -17,6 +17,12 @@ export function memoryError(error: unknown): TranslationKey {
     return "workspace.memorySimilar";
   if (error instanceof RpcError && error.message === "memory_conflict")
     return "workspace.memoryProposalConflict";
+  if (error instanceof RpcError && error.message === "memory_quota")
+    return "memorySettings.residentFull";
+  if (error instanceof RpcError && error.message === "memory_full")
+    return "memorySettings.notebookFull";
+  if (error instanceof RpcError && error.message === "memory_unavailable")
+    return "memorySettings.unavailable";
   return error instanceof RpcError && error.code === RpcErrorCodes.timeout
     ? "workspace.memoryUncertain"
     : actionError(error);

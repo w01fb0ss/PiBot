@@ -6,6 +6,7 @@ import styles from "../computer.module.css";
 import {
   stepIcon,
   stepMethodKey,
+  stepReason,
   stepStatusKey,
   stepStatusTone,
   stepTitle,
@@ -18,6 +19,7 @@ export function StepRow({ step, extra }: { step: ComputerStep; extra?: string })
   const t = useT();
   const [open, setOpen] = useState(false);
   const title = stepTitle(step, t);
+  const reason = stepReason(step, t);
   const tone = stepTone(step);
   const tag =
     tone === "browser"
@@ -32,6 +34,7 @@ export function StepRow({ step, extra }: { step: ComputerStep; extra?: string })
       <StepThumbnail stepId={step.id} available={step.hasScreenshot} icon={stepIcon(step)} />
       <span className={styles.stepText}>
         <span>{title}</span>
+        {reason && <span>{reason}</span>}
         {step.page && (step.page.title || step.page.url) && (
           // Which page the step left the Bot on; the full address on hover.
           <span className={styles.stepPage}>

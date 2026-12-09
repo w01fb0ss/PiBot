@@ -11,8 +11,9 @@ import {
   VIOLATIONS_LINE_BYTES,
 } from "../sandbox/violation-report.ts";
 import { CommandOutput } from "./output.ts";
-import { PERMISSION_OUTPUT_NOTICE } from "./output-notices.ts";
+import { CLEANUP_UNVERIFIED_NOTICE, PERMISSION_OUTPUT_NOTICE } from "./output-notices.ts";
 import { trackProcessTree } from "./process-tree.ts";
+import type { SnapshotReporter } from "./windows-snapshot.ts";
 
 export interface ProcessControl {
   record(): { group: number; processes: { pid: number; started: string }[] };
@@ -79,7 +80,9 @@ export async function windowsTree(
 ) {
   // Fresh reads only: a scan started before the exit lists PIDs that may be reused by now, and one
   // started before taskkill would report the processes it just ended as still running.
+  signal.throwIfAborted();
   const members = await tree.members(true);
+  signal.throwIfAborted();
   if (!members.length) return;
   // Explicit descendant PIDs still work after the original PowerShell has exited.
   for (let offset = 0; offset < members.length; offset += 128) {
@@ -108,8 +111,10 @@ export async function windowsTree(
       });
     });
   }
-  if ((await tree.members(true)).length)
-    throw new ExecError("command_failed", "process_kill_failed");
+  signal.throwIfAborted();
+  const remaining = await tree.members(true);
+  signal.throwIfAborted();
+  if (remaining.length) throw new ExecError("command_failed", "process_kill_failed");
 }
 
 export async function executeProcess(options: {
@@ -118,6 +123,7 @@ export async function executeProcess(options: {
   cwd: string;
   env: NodeJS.ProcessEnv;
   monitorEnv?: NodeJS.ProcessEnv;
+  onSnapshotDiagnostic?: SnapshotReporter;
   platform: NodeJS.Platform;
   signal: AbortSignal;
   log: Writable;
@@ -127,6 +133,12 @@ export async function executeProcess(options: {
   beforeSpawn?(): void;
   onProcess?(control: ProcessControl): void;
   onExit?(code: number | null): void;
+  /**
+   * When true on Windows, a command that exited cleanly with a known exit code and captured output
+   * returns its result with `cleanupUnverified: true` instead of failing if process monitoring was
+   * lost and no live descendants were confirmed.
+   */
+  allowUnverifiedCleanup?: boolean;
   host?: {
     payload: string;
     prepared(record: ProcessControl["record"] | undefined): Promise<void>;
@@ -164,6 +176,9 @@ export async function executeProcess(options: {
   };
   let killTask: Promise<void> | undefined;
   let windowsTreeDrained = false;
+  let windowsCoverageLost = false;
+  let windowsCleanupUnverified = false;
+  let windowsLeftoversConfirmed = false;
   let forceDrain: ReturnType<typeof stallTolerantTimeout> | undefined;
   let finishWait: (() => void) | undefined;
   let rootClosed = false;
@@ -182,6 +197,12 @@ export async function executeProcess(options: {
         monitorEnv,
         options.platform,
         (error) => {
+          if (options.platform === "win32") {
+            // Missing ancestry history cannot be reconstructed from a later empty table. Let
+            // the root finish, but do not certify cleanup across this gap.
+            windowsCoverageLost = true;
+            return;
+          }
           // Once the root exited or termination began, a lost monitor cannot mean "nothing ran":
           // the command may already have done its work, so this is unconfirmed cleanup, never a
           // retryable monitor fault (found in review).
@@ -195,6 +216,7 @@ export async function executeProcess(options: {
           terminate();
         },
         spawnedAt,
+        options.onSnapshotDiagnostic,
       )
     : undefined;
   const cleanupFailed = (reason?: ProcessCleanupError["cleanup"]) =>
@@ -235,8 +257,26 @@ export async function executeProcess(options: {
         await tree?.signal("SIGKILL", deadlineSignal);
       })(),
       budget,
-      new ExecError("command_failed", "process_kill_failed"),
-    ).catch(() => {
+      options.platform === "win32"
+        ? new ExecError("command_failed", "process_snapshot_timeout")
+        : new ExecError("command_failed", "process_kill_failed"),
+    ).catch((error: unknown) => {
+      if (
+        options.platform === "win32" &&
+        !(error instanceof ExecError && error.reason === "process_kill_failed")
+      ) {
+        // Monitoring/snapshot loss during cleanup leaves child cleanup unverified, distinct from
+        // confirmed live descendants (`process_kill_failed`). The post-close checks decide whether
+        // the exited command's output can still be returned.
+        windowsCleanupUnverified = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Root process may already have exited; checked via rootClosed and exitCode below.
+        }
+        return;
+      }
+      if (options.platform === "win32") windowsLeftoversConfirmed = true;
       failed = true;
       // The reason names the phase: retrying a command whose cleanup was unconfirmed would
       // duplicate its side effects, while a kill that failed says nothing about the command.
@@ -304,7 +344,7 @@ export async function executeProcess(options: {
         } else if (line === "ready" && hostPrepared && !hostReady) {
           hostReady = true;
           host.onProbeStage?.("run_sandbox");
-          publishControl();
+          void publishControl();
           clearTimeout(startupTimer);
         } else return failHost();
       }
@@ -320,29 +360,48 @@ export async function executeProcess(options: {
     child.stdout?.resume();
     child.stderr?.resume();
   });
-  const publishControl = () => {
+  const publishControl = async () => {
     if (!tree || !hostReady || rootClosed || failed) return;
     if (!options.onProcess) return;
-    void tree
-      .members()
-      .then(() => {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await tree.members();
+        break;
+      } catch (error: unknown) {
         if (rootClosed || failed || options.signal.aborted) return;
-        options.onProcess?.({
-          record: tree.record,
-          output: () => output.snapshot(),
-          lines: () => output.progress.lines,
-          running: () => !commandExited && !rootClosed && !failed && !killTask,
-          drained: () => drained,
-        });
-      })
-      .catch((error: unknown) => {
-        if (rootClosed || options.signal.aborted) return;
-        processFailure = error instanceof ExecError ? error : new ExecError("command_failed");
+        // A snapshot that failed or timed out under load is the monitor's to judge (it tolerates
+        // a transient one); failing here made one slow PowerShell start on a busy Windows VM end
+        // a command that was running fine. Without a snapshot the control is simply not offered.
+        if (
+          error instanceof ExecError &&
+          (/^process_snapshot_(?:timeout|failed)$/.test(error.reason ?? "") ||
+            (options.platform === "win32" && error.reason === "process_snapshot_limit"))
+        ) {
+          if (attempt < 3) continue;
+          return;
+        }
+        processFailure ??= error instanceof ExecError ? error : new ExecError("command_failed");
         failed = true;
         terminate();
+        return;
+      }
+    }
+    if (rootClosed || failed || options.signal.aborted) return;
+    try {
+      options.onProcess({
+        record: tree.record,
+        output: () => output.snapshot(),
+        lines: () => output.progress.lines,
+        running: () => !commandExited && !rootClosed && !failed && !killTask,
+        drained: () => drained,
       });
+    } catch (error: unknown) {
+      processFailure ??= error instanceof ExecError ? error : new ExecError("command_failed");
+      failed = true;
+      terminate();
+    }
   };
-  if (!options.host) child.once("spawn", publishControl);
+  if (!options.host) child.once("spawn", () => void publishControl());
   const flushChannels: (() => void)[] = [];
   for (const source of [child.stdout, child.stderr]) {
     if (!source) continue;
@@ -404,39 +463,75 @@ export async function executeProcess(options: {
     // it must not surface as the transient monitor fault the model is told to retry (found in
     // review).
     const leftovers =
-      tree && !windowsTreeDrained
+      tree && !windowsTreeDrained && !windowsCleanupUnverified
         ? await tree.members(true).then(
             (members) => members.length,
             () => {
+              if (options.platform === "win32") {
+                windowsCleanupUnverified = true;
+                return 0;
+              }
               throw cleanupFailed("unverified");
             },
           )
         : 0;
-    if (!rootClosed || leftovers) throw cleanupFailed();
-    drained = true;
+    if (!rootClosed || leftovers || windowsLeftoversConfirmed) throw cleanupFailed();
+    const cleanupUnverified =
+      options.platform === "win32" && (windowsCoverageLost || windowsCleanupUnverified);
+    const canReturnUnverified =
+      cleanupUnverified &&
+      options.allowUnverifiedCleanup === true &&
+      commandExited &&
+      exitCode !== null &&
+      !options.signal.aborted &&
+      !failed &&
+      !hostFailure &&
+      hostReady;
+    if (cleanupUnverified && !canReturnUnverified) throw cleanupFailed("unverified");
+    if (!cleanupUnverified) drained = true;
     for (const flush of flushChannels) flush();
-    const truncatedOutput = await Promise.race([
-      output.finish(),
-      new Promise<never>((_, reject) => {
-        finishTimer = setTimeout(() => {
-          options.log.destroy();
-          reject(new ExecError("output_failed"));
-        }, 1000);
-      }),
-    ]);
+    let truncatedOutput: string;
+    try {
+      truncatedOutput = await Promise.race([
+        output.finish(),
+        new Promise<never>((_, reject) => {
+          finishTimer = setTimeout(() => {
+            options.log.destroy();
+            reject(new ExecError("output_failed"));
+          }, 1000);
+        }),
+      ]);
+    } catch (error) {
+      // Never lose drain tracking when output finalization fails after unverified cleanup.
+      if (cleanupUnverified) throw cleanupFailed("unverified");
+      throw error;
+    }
     if (hostFailure instanceof ExecError) throw hostFailure;
     if (!hostReady && !options.signal.aborted) throw new ExecError("isolation_unavailable");
     if (failed) throw processFailure ?? new ExecError("command_failed", "process_unknown");
     const permissionOnly = output.permissionErrors.finish();
+    const baseOutput =
+      exitCode === 1 && !options.signal.aborted && permissionOnly
+        ? PERMISSION_OUTPUT_NOTICE + truncatedOutput
+        : truncatedOutput;
     return {
       exitCode,
       ...(exitCode !== 0 ? { denials: output.denials.finish() } : {}),
       ...(hostViolations?.length ? { violations: hostViolations } : {}),
       ...(output.loginHints.finish() ? { loginMissing: true as const } : {}),
-      truncatedOutput:
-        exitCode === 1 && !options.signal.aborted && permissionOnly
-          ? PERMISSION_OUTPUT_NOTICE + truncatedOutput
-          : truncatedOutput,
+      ...(cleanupUnverified
+        ? {
+            cleanupUnverified: true as const,
+            cleanupRecord: child.pid
+              ? { group: child.pid, processes: tree?.record().processes ?? [], spawnedAt }
+              : undefined,
+          }
+        : {}),
+      truncatedOutput: cleanupUnverified
+        ? baseOutput
+          ? `${baseOutput}\n${CLEANUP_UNVERIFIED_NOTICE}`
+          : CLEANUP_UNVERIFIED_NOTICE
+        : baseOutput,
     };
   } finally {
     forceDrain?.clear();

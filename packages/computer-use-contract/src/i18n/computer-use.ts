@@ -104,6 +104,35 @@ export const computerUseZh = {
   "computerUse.foreground.label": "前台操作确认",
   "computerUse.foreground.ask": "要在前台操作 {app}：{action}。会移动你的鼠标。",
   "computerUse.foreground.allow": "允许",
+  "computerUse.foreground.bringAsk": "「{app}」的窗口现在不在屏幕上。让 Pi Bot 把它拉到前面吗？",
+  "computerUse.foreground.bringAsk.window_minimized":
+    "「{app}」的窗口已最小化。让 Pi Bot 把它拉到前面吗？",
+  "computerUse.foreground.bringAsk.window_hidden":
+    "「{app}」的窗口现在没有显示。让 Pi Bot 把它拉到前面吗？",
+  "computerUse.foreground.bringAsk.window_on_other_space.darwin":
+    "「{app}」的窗口现在不在屏幕上（可能在台前调度侧边、另一个桌面或全屏应用里）。让 Pi Bot 把它拉到前面吗？",
+  "computerUse.foreground.bringAsk.window_on_other_space.win32":
+    "「{app}」的窗口现在不在屏幕上（可能在另一个虚拟桌面，或被全屏应用挡住）。让 Pi Bot 把它拉到前面吗？",
+  "computerUse.foreground.bringAsk.window_on_other_space.linux":
+    "「{app}」的窗口现在不在屏幕上（可能在另一个工作区，或被全屏应用挡住）。让 Pi Bot 把它拉到前面吗？",
+  "computerUse.foreground.bringAllow": "拉到前面",
+  "computerUse.stepReason.window_on_other_space": "窗口不在当前屏幕上（另一个桌面 / 全屏）",
+  "computerUse.stepReason.window_minimized": "窗口已最小化",
+  "computerUse.stepReason.window_hidden": "窗口当前未显示",
+  "computerUse.stepReason.window_covered": "窗口被其他窗口挡住",
+  "computerUse.stepReason.window_not_capturable": "系统未能提供窗口截图",
+  "computerUse.stepReason.brought_to_front": "已拉到前面后完成",
+  "computerUse.stepReason.app_still_starting": "应用还在启动",
+  "computerUse.stepReason.app_not_running": "应用没有在运行",
+  "computerUse.stepReason.window_not_found": "找不到这个窗口",
+  "computerUse.stepReason.screenshot_expired": "截图已过期，需要重新截图",
+  "computerUse.stepReason.ui_changed": "界面已变化，需要重新读取",
+  "computerUse.stepReason.timed_out": "操作超时",
+  "computerUse.stepReason.driver_error": "电脑操作组件出错",
+  "computerUse.stepReason.input_unverified": "没能确认输入框不是密码框，没有输入",
+  "computerUse.stepReason.still_failing_in_front": "窗口已拉到前面，这一步仍然做不了",
+  "computerUse.stepReason.not_frontmost": "目标窗口没能切到最前面，这一步没有发出去",
+  "computerUse.stepReason.screenshot_stale": "截图是旧的或空的",
   "computerUse.foreground.skip": "跳过这步",
   "computerUse.foreground.asking": "等你确认在前台操作 {app}",
   "computerUse.foreground.queued": "等前台：另一个 Bot 正在用，排第 {position} 个",
@@ -284,6 +313,40 @@ export const computerUseEn: { [K in keyof typeof computerUseZh]: string } = {
   "computerUse.foreground.ask":
     "Wants to work in {app} in the foreground: {action}. This moves your mouse.",
   "computerUse.foreground.allow": "Allow",
+  "computerUse.foreground.bringAsk":
+    "The window of {app} is not on screen. Let Pi Bot bring it to the front?",
+  "computerUse.foreground.bringAsk.window_minimized":
+    "The window of {app} is minimized. Let Pi Bot bring it to the front?",
+  "computerUse.foreground.bringAsk.window_hidden":
+    "The window of {app} is not showing. Let Pi Bot bring it to the front?",
+  "computerUse.foreground.bringAsk.window_on_other_space.darwin":
+    "The window of {app} is not on screen (it may be in Stage Manager, on another desktop, or in a full-screen app). Let Pi Bot bring it to the front?",
+  "computerUse.foreground.bringAsk.window_on_other_space.win32":
+    "The window of {app} is not on screen (it may be on another virtual desktop or behind a full-screen app). Let Pi Bot bring it to the front?",
+  "computerUse.foreground.bringAsk.window_on_other_space.linux":
+    "The window of {app} is not on screen (it may be on another workspace or behind a full-screen app). Let Pi Bot bring it to the front?",
+  "computerUse.foreground.bringAllow": "Bring to front",
+  "computerUse.stepReason.window_on_other_space":
+    "Window not on the current screen (another desktop / full screen)",
+  "computerUse.stepReason.window_minimized": "Window minimized",
+  "computerUse.stepReason.window_hidden": "Window hidden",
+  "computerUse.stepReason.window_covered": "Window covered by other windows",
+  "computerUse.stepReason.window_not_capturable": "The system could not capture the window",
+  "computerUse.stepReason.brought_to_front": "Completed after bringing the window to the front",
+  "computerUse.stepReason.app_still_starting": "The app is still starting",
+  "computerUse.stepReason.app_not_running": "The app is not running",
+  "computerUse.stepReason.window_not_found": "The window could not be found",
+  "computerUse.stepReason.screenshot_expired": "The screenshot is out of date; take a new one",
+  "computerUse.stepReason.ui_changed": "The window changed; read it again",
+  "computerUse.stepReason.timed_out": "Timed out",
+  "computerUse.stepReason.driver_error": "The computer control component failed",
+  "computerUse.stepReason.input_unverified":
+    "Couldn't confirm the field isn't a password field; nothing was typed",
+  "computerUse.stepReason.still_failing_in_front":
+    "The window is in front, but this step still couldn't run there",
+  "computerUse.stepReason.not_frontmost":
+    "Couldn't bring the window to the front; nothing was sent",
+  "computerUse.stepReason.screenshot_stale": "The screenshot was stale or empty",
   "computerUse.foreground.skip": "Skip this step",
   "computerUse.foreground.asking": "Waiting for you to confirm foreground use of {app}",
   "computerUse.foreground.queued":
@@ -356,3 +419,23 @@ export const computerUseEn: { [K in keyof typeof computerUseZh]: string } = {
   "computerUse.preauth.coordinates":
     "If a routine needs screenshot clicks, the request goes to Inbox.",
 };
+
+/**
+ * The bring-to-front question for why the window is away. Only "not on this desktop" names
+ * platform features (Stage Manager is macOS; Windows has virtual desktops, Linux workspaces), so
+ * only that reason needs the platform; an unknown platform gets the plain question.
+ */
+export function bringAskKey(
+  reason: string | undefined,
+  platform: string | undefined,
+): keyof typeof computerUseZh {
+  if (reason === "window_minimized") return "computerUse.foreground.bringAsk.window_minimized";
+  if (reason === "window_hidden") return "computerUse.foreground.bringAsk.window_hidden";
+  if (reason === "window_on_other_space") {
+    if (platform === "darwin")
+      return "computerUse.foreground.bringAsk.window_on_other_space.darwin";
+    if (platform === "win32") return "computerUse.foreground.bringAsk.window_on_other_space.win32";
+    if (platform === "linux") return "computerUse.foreground.bringAsk.window_on_other_space.linux";
+  }
+  return "computerUse.foreground.bringAsk";
+}

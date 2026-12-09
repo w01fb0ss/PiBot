@@ -7,10 +7,12 @@ import {
   ConnectorCallError,
   ConnectorNetworkBlockedError,
   ConnectorToolRefSchema,
+  connectionNeedsUser,
   connectorResultCount,
   IdSchema,
 } from "@pibot/protocol-base";
 import type { Redactor } from "@pibot/secrets";
+import { ChatNoticesRepo } from "@pibot/storage";
 import { z } from "zod";
 import { auditToolFields } from "../../../core/audit-fields.ts";
 import type { PreparedTool, ToolRunContext } from "../../../core/local-types.ts";
@@ -89,6 +91,8 @@ export function connectorServiceMessageText(serviceMessage: string | undefined):
 const errors: Record<string, string> = {
   connector_unavailable:
     "连接不可用或对本 Bot 不可见 / Connector unavailable or not visible to this Bot",
+  connector_auth_required:
+    "该连接尚未登录或登录已失效。请提醒用户点击对话里的「去连接页登录」按钮，在连接详情里完成登录 / This connection is not signed in or its sign-in expired. Ask the person to click the Sign in in Connections button shown in chat to sign in on the Connections page.",
   connector_catalog_changed: "工具目录已变化，请重新发现 / Tool catalog changed; discover again",
   connector_tool_denied:
     "本轮只支持用户明确标记只读的已启用工具 / Only enabled tools explicitly marked read-only by the user are supported",
@@ -151,6 +155,28 @@ export function connectorContext(
   if (prepared && !prepared.tool.readOnly && local.execution.mode(context) === "plan")
     throw new ConnectorToolError("connector_context_denied");
 }
+function emitConnectionNeededForAuth(
+  local: LocalService,
+  context: ToolRunContext,
+  connectorId: string,
+) {
+  if (!context.conversationId || !local.connectors?.availability) return;
+  const groupId = context.permissionGroupId ?? context.groupId;
+  const target = groupId
+    ? { kind: "group" as const, id: groupId }
+    : { kind: "bot" as const, id: context.botId };
+  const availability = local.connectors.availability(target, connectorId);
+  if (!connectionNeedsUser(availability)) return;
+  const notice = new ChatNoticesRepo(local.deps.db).addConnectionNeeded({
+    conversationId: context.conversationId,
+    botId: context.botId,
+    runId: context.runId,
+    target,
+    availability,
+  });
+  if (notice) local.deps.peer.emit("chat.notice", notice);
+}
+
 export function prepareConnector(local: LocalService, context: ToolRunContext, input: ToolInput) {
   if (input.tool !== "connector_call" && input.tool !== "connector_discover") return undefined;
   if (!local.connectors) throw new ConnectorToolError("connector_unavailable");
@@ -163,7 +189,13 @@ export function prepareConnector(local: LocalService, context: ToolRunContext, i
       encoded
     )
       throw new ConnectorToolError("connector_secret_denied");
-    prepared = local.connectors.resolveTool(context.botId, input.args, context.groupId);
+    try {
+      prepared = local.connectors.resolveTool(context.botId, input.args, context.groupId);
+    } catch (error) {
+      if (error instanceof ConnectorToolError && error.code === "connector_auth_required")
+        emitConnectionNeededForAuth(local, context, input.args.connectorId);
+      throw error;
+    }
     if (adaptedCapabilityTool(prepared.tool))
       throw new ConnectorToolError("capability_served_elsewhere");
     if (!connectorCapabilitySelected(local, context, prepared.tool))
@@ -252,7 +284,10 @@ export async function executeConnector(
     signal,
   );
   return {
-    details: { resultCount: connectorResultCount(value) },
+    details: {
+      resultCount: connectorResultCount(value),
+      ...(approvedConnector.connector.outsideSandbox ? { outsideSandbox: true as const } : {}),
+    },
     text:
       redactedConnectorJson(value, run.local.deps.redactor) +
       localAppEmptyHint(value, approvedConnector.tool.capabilityId),
@@ -359,6 +394,7 @@ export async function dispatchReadConnector(
       detail: {
         ...details,
         ...identity,
+        ...(approvedConnector.connector.outsideSandbox ? { outsideSandbox: true as const } : {}),
         ...(approvedConnector.secretUses?.length
           ? { secretNames: approvedConnector.secretUses.map((use) => use.name) }
           : {}),
@@ -399,13 +435,23 @@ export async function dispatchReadConnector(
       authorize();
       run.recordInputTranslation?.(translation.text);
     }
+    const callTimeoutMs = approvedConnector.callTimeoutMs ?? 30_000;
+    const callContext = run.context.conversationId
+      ? {
+          botId: run.context.botId,
+          conversationId: run.context.conversationId,
+          runId: run.context.runId,
+          interactive: !run.context.routineRunId && !run.context.executionTaskId,
+        }
+      : undefined;
     const value = await (capabilityId ? service.dispatchCapability : service.dispatch)(
       run.context.botId,
       translation?.input ?? input,
       translation?.target ?? approvedConnector,
-      AbortSignal.any([signal, run.context.signal, AbortSignal.timeout(30_000)]),
+      AbortSignal.any([signal, run.context.signal, AbortSignal.timeout(callTimeoutMs)]),
       authorize,
       connectorNetworkApproval(run.local, run.context, prepared.call, authorize),
+      ...(callContext ? [callContext] : []),
     );
     signal.throwIfAborted();
     audit("done");
@@ -429,6 +475,8 @@ export async function dispatchReadConnector(
         : app === "contacts" || app === "calendar"
           ? `${app}_${reason}`
           : reason;
+    if (code === "connector_auth_required")
+      emitConnectionNeededForAuth(run.local, run.context, approvedConnector.connector.id);
     if (error instanceof ConnectorCallError)
       run.local.deps.logger.warn(
         `Connector call failed bot=${run.context.botId} run=${run.context.runId} tool=${prepared.call.tool} outcome=${error.outcome} reason=${error.reason ?? "none"}`,

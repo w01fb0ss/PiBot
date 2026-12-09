@@ -267,6 +267,28 @@ export class ChatNoticesRepo {
     return updated;
   }
 
+  /** How Pi Bot's own run of the blocked command ended; the caller matched the command/cwd. */
+  markSandboxRerun(
+    id: string,
+    runId: string,
+    conversationId: string,
+    rerun: "done" | "failed" | "refused",
+  ): AgentWarningNotice | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT ${columns} FROM chat_notices WHERE id=? AND conversation_id=? AND kind='agent_warning' AND json_extract(detail,'$.runId')=?`,
+      )
+      .get(id, conversationId, runId);
+    if (!row) return undefined;
+    // The stored detail is kept as it is (brain-only keys included); only the outcome is added.
+    const detail = JSON.parse(String(row.detail)) as Record<string, unknown>;
+    if (!detail.sandbox || typeof detail.sandbox !== "object") return undefined;
+    const next = { ...detail, sandbox: { ...detail.sandbox, rerun } };
+    const updated = parse({ ...row, detail: JSON.stringify(next) }) as AgentWarningNotice;
+    this.db.prepare("UPDATE chat_notices SET detail=? WHERE id=?").run(JSON.stringify(next), id);
+    return updated;
+  }
+
   /** A check that starts now ("running"); `updateAutoCheck` records how it ended. */
   addAutoCheck(input: Omit<AutoCheckNotice, "id" | "kind" | "createdAt">): AutoCheckNotice {
     const notice = ChatNoticeSchema.parse({

@@ -4,7 +4,13 @@ import type { DatabaseSync } from "node:sqlite";
 export const memoryHumanMessageSql = `m.import_id IS NULL AND m.role='user' AND m.status='done' AND m.bot_id IS NULL
   AND m.routine_trigger IS NULL AND COALESCE(json_extract(m.usage,'$.systemEvent'),0)=0
   AND COALESCE(json_extract(m.usage,'$.inputOrigin'),'')<>'acp'
-  AND NOT EXISTS (SELECT 1 FROM runs mr WHERE mr.user_message_id=m.id AND mr.automatic=1)
+  AND COALESCE(json_extract(m.usage,'$.channel.role'),'')<>'authorized'
+  AND NOT EXISTS (SELECT 1 FROM channel_guest_topics ct WHERE ct.pibot_conversation_id=m.conversation_id)
+  AND NOT EXISTS (SELECT 1 FROM conversations ct JOIN channel_group_scopes cs ON cs.group_id=ct.group_id
+    WHERE ct.id=m.conversation_id)
+  AND NOT EXISTS (SELECT 1 FROM runs mr WHERE mr.user_message_id=m.id AND
+    (mr.automatic=1 OR mr.external_request=1 OR
+      mr.origin NOT IN ('desktop','phone','editor_acp','routine','runner','bot','system')))
   AND (json_extract(m.usage,'$.inputOrigin')='user' OR (
     NOT EXISTS (SELECT 1 FROM conversations mc WHERE mc.id=m.conversation_id
       AND (mc.routine_id IS NOT NULL OR mc.internal_task_id IS NOT NULL))

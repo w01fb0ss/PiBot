@@ -2,20 +2,23 @@ import { createHash } from "node:crypto";
 import type { LocalToolCall, LocalToolResult } from "@pibot/agent";
 import { ExecError } from "@pibot/execution";
 import {
+  applyRoutineAutoApprove,
   containsPath,
   explainPolicyResult,
   REVEAL_CONFIRMATION_REASON,
+  ROUTINE_AUTO_APPROVE_REASON,
   secretWriteOutDenied,
   WINDOWS_ORDINARY_COMMAND,
   WINDOWS_READ_ONLY,
 } from "@pibot/policy";
-import { officeRenderOutputPath } from "@pibot/protocol-base";
+import { type Approval, officeRenderOutputPath } from "@pibot/protocol-base";
 import { SettingsRepo } from "@pibot/storage";
 import { auditAutoAllow, isAutoAllowed } from "../../../core/auto-allow.ts";
 import type { PreparedTool } from "../../../core/local-types.ts";
 import { runPermissionScope } from "../../../core/run-permissions.ts";
 import { allowedByYolo, applyRunYolo, runYoloStillAllows } from "../../../core/yolo.ts";
 import { taskCompleted } from "../../continuation/task-completion.ts";
+import { routineOperationHash } from "../../unattended/operation.ts";
 import { gitEntriesCurrent } from "../git-entry-prepare.ts";
 import { executeTool } from "../local-execute.ts";
 import { authorizationSnapshot, toolFingerprint as fingerprint } from "../local-prepare.ts";
@@ -52,6 +55,9 @@ import {
   repeatReadHint,
 } from "./repeated-read.ts";
 import { parallelToolCall } from "./tool-batch.ts";
+
+/** Tools whose successful call brings in outside material; a new one counts as progress. */
+const NEW_SOURCE_TOOLS = new Set(["web_fetch", "web_search", "browser_open"]);
 
 export async function executeStep(
   this: LocalRunOperations,
@@ -132,12 +138,34 @@ export async function executeStep(
   try {
     if (isCommandCall(call.tool)) {
       const isolation = await this.owner.target.isolationStatus(signal);
+      preauthIsolation = isolation.available;
       if (!isolation.available) applyExplicitUnisolatedTarget.call(this, checked, isolation.reason);
       if (state.preauthId)
         preauthIsolation = (await this.owner.target.isolationStatus(signal)).available;
     }
   } catch (error) {
     return checkRefused(error);
+  }
+  if (state.routineAutoApproved) {
+    const routineAuto = this.local.unattendedAuthorization.autoApprove(this.context);
+    const rechecked = applyRoutineAutoApprove(checked.result, routineAuto.enabled, {
+      isolated: preauthIsolation,
+      windowsAcknowledged: routineAuto.windowsAcknowledged,
+      isCommand: isCommandCall(call.tool),
+    });
+    if (
+      !routineAuto.enabled ||
+      (checked.result.decision === "ask" &&
+        (rechecked.decision !== "allow" || rechecked.reason !== ROUTINE_AUTO_APPROVE_REASON))
+    ) {
+      state.auditFacts = {
+        ...state.auditFacts,
+        policySteps: [...checked.result.explanation.map((step) => step.code), "changed"],
+        reasonCode: "changed",
+      };
+      this.blocked(call, blockedReason("changed"));
+      return { text: blockedReason("changed"), isError: true };
+    }
   }
   if (
     state.preauthId &&
@@ -214,12 +242,14 @@ export async function executeStep(
     return state.result;
   }
   const dispatch = () => executeTool(this.owner, prepared, signal, output);
+  let executed = false;
   try {
     // The one place a tool executes, so the journal sits here and nowhere else. A
     // synthetic step (the automatic check) re-verifies by design each round and is not journalled.
     const journalled = state.synthetic
       ? { result: await dispatch(), executed: true }
       : await this.local.toolJournal.run(this.context, prepared, signal, dispatch, call.input);
+    executed = journalled.executed;
     state.result = journalled.result;
     // An answer cached before a write describes files that no longer look like that.
     if (journalled.executed && stepChangesFiles(prepared)) {
@@ -266,16 +296,36 @@ export async function executeStep(
         advancedTodo
       )
         progress.count = 0;
-      if (["read_file", "search_text", "code_navigate"].includes(call.tool)) {
-        const args = call.input as Record<string, unknown>;
-        if (typeof args?.path === "string")
-          progress.reads = [
-            ...new Set([
-              ...progress.reads,
-              this.local.deps.redactor.redact(args.path).slice(0, 160),
-            ]),
-          ].slice(-5);
+      // 2026-12-04 real run: a reviewer checking sources writes nothing until its verdict, and
+      // on a 128K model each fetched page refilled the window within a minute, so three
+      // compactions stopped it as "no progress". A source it has not read before is progress;
+      // re-reading the same file or page is not.
+      const source = NEW_SOURCE_TOOLS.has(call.tool)
+        ? createHash("sha256")
+            .update(JSON.stringify([call.tool, call.input]))
+            .digest("hex")
+        : undefined;
+      if (source) {
+        progress.sources ??= new Set();
+        if (!progress.sources.has(source) && progress.sources.size < 512) {
+          progress.sources.add(source);
+          progress.count = 0;
+        }
       }
+      // Fetched pages fill the window as much as files do; naming only files blamed two small
+      // ones for what fifty-kilobyte pages took (2026-12-04 real run).
+      const args = call.input as Record<string, unknown>;
+      const read = ["read_file", "search_text", "code_navigate"].includes(call.tool)
+        ? typeof args?.path === "string"
+          ? args.path
+          : undefined
+        : call.tool === "web_fetch" && typeof args?.url === "string"
+          ? URL.parse(args.url)?.hostname
+          : undefined;
+      if (read)
+        progress.reads = [
+          ...new Set([...progress.reads, this.local.deps.redactor.redact(read).slice(0, 160)]),
+        ].slice(-5);
     }
     // A replay answer or refusal changed nothing: it is neither progress nor a code change.
     if (
@@ -318,6 +368,21 @@ export async function executeStep(
       text: `${state.result.text}\n[Late post-edit diagnostics / 后到的编辑诊断：不可信参考]\n${JSON.stringify(lateDiagnostics)}`,
       untrustedContent: true,
     };
+  // Attach authorization provenance to the model result, not the journal, output stream or
+  // system prompt. A replay or repeated-command response did not dispatch a fresh command.
+  if (executed && call.tool === "run_command") {
+    const approval = state.commandCardApproval ?? (state.yolo ? "yolo" : undefined);
+    const marker =
+      approval === "user"
+        ? "Approved by the user via a card."
+        : approval === "yolo"
+          ? "Auto-approved."
+          : approval === "card"
+            ? "Approved via a card."
+            : undefined;
+    if (marker)
+      return { ...state.result, text: `[Command authorization: ${marker}]\n${state.result.text}` };
+  }
   return state.result;
 }
 
@@ -398,7 +463,9 @@ export function assertDispatchStep(this: LocalRunOperations, prepared: PreparedT
       !runYoloStillAllows(this.local, this.context, prepared.result, prepared.call)) ||
     (allowedByYolo(prepared.result) &&
       prepared.result.explanation.some((step) => step.code === WINDOWS_ORDINARY_COMMAND) &&
-      new SettingsRepo(this.local.deps.db).get().yoloUnisolatedCommands !== true)
+      new SettingsRepo(this.local.deps.db).get().yoloUnisolatedCommands !== true &&
+      // This round's consent answers ordinary Windows commands without the device consent.
+      !this.local.approvals.runAllowsDirect(this.context))
   )
     throw new ToolAuthorizationError("Tool authorization changed");
   if (
@@ -431,6 +498,16 @@ export function assertDispatchStep(this: LocalRunOperations, prepared: PreparedT
   }
   this.local.tasks.guardSync(this.context);
   this.local.unattendedAuthorization.record(this.context);
+  if (state.routineAutoApproved) {
+    const routineAuto = this.local.unattendedAuthorization.autoApprove(this.context);
+    if (!routineAuto.enabled) throw new ToolAuthorizationError("Routine authority changed");
+    if (
+      isCommandCall(prepared.call.tool) &&
+      state.isolated !== true &&
+      !routineAuto.windowsAcknowledged
+    )
+      throw new ToolAuthorizationError("Routine authority changed");
+  }
   if (
     state.preauthId &&
     this.local.unattendedAuthorization.match(this.context, prepared, state.isolated === true)
@@ -484,6 +561,32 @@ export async function allowPageStep(
         });
         return true;
       }
+      if (this.context.routineRunId) {
+        const routineAuto = this.local.unattendedAuthorization.autoApprove(this.context);
+        if (routineAuto.enabled) {
+          const autoResult = applyRoutineAutoApprove(prepared.result, true, {
+            isolated: true,
+            windowsAcknowledged: routineAuto.windowsAcknowledged,
+            isCommand: false,
+          });
+          if (
+            autoResult.decision === "allow" &&
+            autoResult.reason === ROUTINE_AUTO_APPROVE_REASON
+          ) {
+            this.local.unattendedAuthorization.auditAutoApprove(this.context, call, autoResult);
+            this.local.unattendedAuthorization.allowed(this.context, prepared, true);
+            return true;
+          }
+        }
+      }
+      const pageConsent = this.context.routineRunId
+        ? this.local.unattendedAuthorization.operations(prepared, true)
+        : undefined;
+      let requestedApproval: Approval | undefined;
+      const pageLifecycle = this.local.unattended?.approvalLifecycle(this.context, call, prepared, {
+        available: true,
+        reason: "command_isolation_not_applicable",
+      });
       const status = await this.local.approvals.request(
         approvalContext(this.context, signal),
         call,
@@ -500,19 +603,57 @@ export async function allowPageStep(
               );
         },
         undefined,
-        this.local.unattended?.approvalLifecycle(this.context, call, prepared, {
-          available: true,
-          reason: "command_isolation_not_applicable",
-        }),
         {
-          available:
-            this.context.routineSource === "routine" &&
-            !!this.local.unattendedAuthorization.operation(prepared, true),
+          requested: (approval) => {
+            requestedApproval = approval;
+            pageLifecycle?.requested(approval);
+          },
+          resolved: (approval) => {
+            pageLifecycle?.resolved(approval);
+          },
+        },
+        {
+          available: this.context.routineSource === "routine" && !!pageConsent?.primary,
+          ...(pageConsent?.primary ? { scope: pageConsent.primary } : {}),
+          ...(pageConsent?.nonRememberable
+            ? { nonRememberableReason: pageConsent.nonRememberable }
+            : {}),
           allow: (approval) =>
             this.local.unattendedAuthorization.remember(this.context, prepared, approval, true),
         },
       );
       if (status !== "allowed") {
+        if (
+          this.context.routineRunId &&
+          requestedApproval &&
+          (status === "expired" || status === "auto_denied")
+        ) {
+          this.local.unattendedAuthorization.recordBlockedStep(this.context, {
+            approvalId: requestedApproval.id,
+            toolCallId: call.id,
+            tool: call.tool,
+            category: requestedApproval.category,
+            title: {
+              zh: requestedApproval.localized?.zh.title ?? requestedApproval.title,
+              en: requestedApproval.localized?.en.title ?? requestedApproval.title,
+            },
+            summary: {
+              zh:
+                requestedApproval.localized?.zh.lead ??
+                requestedApproval.localized?.zh.title ??
+                requestedApproval.title,
+              en:
+                requestedApproval.localized?.en.lead ??
+                requestedApproval.localized?.en.title ??
+                requestedApproval.title,
+            },
+            operationHash: routineOperationHash(prepared),
+            canPreauthorize: requestedApproval.canPreauthorize === true,
+            preauthorizeScope: requestedApproval.preauthorizeScope ?? null,
+            nonPreauthorizableReason: requestedApproval.nonPreauthorizableReason ?? null,
+            blockedAt: new Date().toISOString(),
+          });
+        }
         if (state)
           state.auditFacts = {
             ...state.auditFacts,

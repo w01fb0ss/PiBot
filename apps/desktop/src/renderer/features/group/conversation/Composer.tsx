@@ -22,7 +22,11 @@ import {
   AttachmentDropOverlay,
   AttachmentIssues,
 } from "../../chat/composer/Attachments.tsx";
-import { groupDraftKey, useComposerDraft } from "../../chat/composer/composer-drafts.tsx";
+import {
+  groupDraftKey,
+  useComposerDraft,
+  useDraftTopicOptions,
+} from "../../chat/composer/composer-drafts.tsx";
 import { shouldSend } from "../../chat/composer/input.ts";
 import { ModeSwitch } from "../../chat/composer/ModeSwitch.tsx";
 import {
@@ -43,6 +47,7 @@ import type { PublicRun } from "../data.ts";
 import styles from "../group.module.css";
 import { useGroupExecutionMode } from "../tasks/use-group-execution-mode.ts";
 import { groupSendTarget } from "./send-target.ts";
+import { useAgentImageCapabilities } from "./use-agent-image-capabilities.ts";
 
 export function GroupComposer({
   controller,
@@ -124,6 +129,12 @@ export function GroupComposer({
       controller.target.threadId,
     ),
   );
+  const [, , clearDraftOptions] = useDraftTopicOptions(
+    controller.peer,
+    controller.target.draftId
+      ? groupDraftKey(controller.target.groupId, controller.target.draftId)
+      : undefined,
+  );
   const [caret, setCaret] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const [selected, setSelected] = useState(0);
@@ -168,7 +179,21 @@ export function GroupComposer({
     setText,
     textarea,
   );
-  const attachments = useAttachments(images, disabled);
+  const agentImages = useAgentImageCapabilities(
+    controller.peer,
+    members,
+    controller.target.conversationId,
+  );
+  const agents = members.filter((bot) => bot.kind === "agent");
+  // Like catalog models, only one eligible member needs to accept images to admit a draft.
+  // The run checks the actual recipient, including agents that have not initialized yet.
+  const acceptsImages = images || agents.some((bot) => agentImages[bot.id] !== false);
+  const attachments = useAttachments(
+    acceptsImages,
+    disabled,
+    [],
+    agents.map((bot) => bot.name).join(", ") || undefined,
+  );
   const owners = members.filter((bot) => bot.category !== "image" && !bot.archivedAt);
   const fixedConnectionOwnerId = thread ? threadBotId : reply?.draft?.message.botId;
   const defaultConnectionOwnerId = fixedConnectionOwnerId ?? coordinatorBotId;
@@ -283,6 +308,7 @@ export function GroupComposer({
       attachments.clear();
       if (reply?.draft) reply.clear(reply.draft.message.id);
       setText((current) => (current === value ? "" : current));
+      clearDraftOptions();
       accepted();
     }
   };

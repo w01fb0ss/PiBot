@@ -7,7 +7,7 @@ import {
   type windowsReadShape,
 } from "../commands/windows-approval-shape.ts";
 import { canonicalPath, containsPath, withAbort } from "../paths/paths.ts";
-import { windowsProtectedCommandPath } from "./command-path-risk.ts";
+import { windowsProtectedCommandPath, windowsReadProtectedPath } from "./command-path-risk.ts";
 import { PolicyTargetError } from "./errors.ts";
 import type { RequestFacts } from "./request-facts.ts";
 import type { EvaluationInput, PathContext } from "./types.ts";
@@ -23,19 +23,24 @@ function localDrivePath(path: string) {
 
 type Protection = { roots: readonly string[]; own: readonly string[] };
 
+/**
+ * A path the proof may use. Working directories keep the full write protection; an operand that is
+ * only read may sit in Windows' own trees (looking for a JDK under `Program Files`), but never in
+ * a credential store, the data directory or `.git`, in either spelling.
+ */
 async function approvedPath(
   path: string,
   context: PathContext,
   protection: Protection,
   raw?: string,
+  read = false,
 ) {
   const { roots, own } = protection;
+  const protectedPath = read ? windowsReadProtectedPath : windowsProtectedCommandPath;
   const absolute = win32.resolve(context.cwd, path);
-  if (!localDrivePath(absolute) || windowsProtectedCommandPath(absolute, roots, own))
-    return undefined;
+  if (!localDrivePath(absolute) || protectedPath(absolute, roots, own)) return undefined;
   const resolved = await canonicalPath(raw ?? absolute, context);
-  if (!localDrivePath(resolved.path) || windowsProtectedCommandPath(resolved.path, roots, own))
-    return undefined;
+  if (!localDrivePath(resolved.path) || protectedPath(resolved.path, roots, own)) return undefined;
   return resolved;
 }
 
@@ -136,7 +141,7 @@ async function readFacts(
       cwd = directory;
     }
     const readContext = { ...context, cwd };
-    const path = await approvedPath(read.path, readContext, protectedRoots);
+    const path = await approvedPath(read.path, readContext, protectedRoots, undefined, true);
     if (!path) return;
     const lexical = win32.resolve(cwd, read.path);
     // An operand outside the repository can put Git into implicit no-index mode.
@@ -172,7 +177,7 @@ async function readFacts(
         // Prove that broader search too, including any paths that could feed a content pipeline.
         if (!read.recurseByName) return;
         const parent = win32.dirname(lexical);
-        const directory = await approvedPath(parent, readContext, protectedRoots);
+        const directory = await approvedPath(parent, readContext, protectedRoots, undefined, true);
         if (
           !directory?.exists ||
           !readAllowed(await readPolicy({ category: "list_dir", path: parent })) ||
@@ -212,7 +217,7 @@ async function entriesAllowed(
         context.signal,
         (entry) =>
           localDrivePath(entry) &&
-          !windowsProtectedCommandPath(entry, protectedRoots.roots, protectedRoots.own),
+          !windowsReadProtectedPath(entry, protectedRoots.roots, protectedRoots.own),
       ),
     context.signal,
   );

@@ -113,6 +113,7 @@ const icons: Record<string, IconName> = {
   memory_update: "pin",
   memory_remove: "pin",
   memory_search: "search",
+  memory_get: "file",
   memory_read: "file",
 };
 

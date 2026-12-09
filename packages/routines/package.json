@@ -20,6 +20,7 @@
   "dependencies": {
     "@pibot/agent": "workspace:0.0.0",
     "@pibot/brain": "workspace:0.0.0",
+    "@pibot/client-core": "workspace:0.0.0",
     "@pibot/i18n": "workspace:0.0.0",
     "@pibot/observability": "workspace:0.0.0",
     "@pibot/policy": "workspace:0.0.0",

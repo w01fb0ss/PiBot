@@ -86,13 +86,17 @@ export class PluginRegistry {
     // A bundled server's command is this build's executable and script path; a stored copy goes
     // stale when the app moves, updates or runs as a dev build, so it is always derived here.
     if (server.transport !== "stdio" || !mcp.trustedStdio) return server;
-    const preset = registered
+    const candidates = registered
       .card("darwin")
       .modes.map((entry) => entry.id)
       .map((mode) => mcp.server({ mode, credentialName: server.auth.secretNames[0] }))
-      .find(
+      .filter((candidate) => candidate.transport === "stdio");
+    // The preset's own id first: a row saved by an earlier build keeps it even after the
+    // plugin changed how it signs in, and its stale paths must not stick.
+    const preset =
+      candidates.find((candidate) => candidate.id === server.id) ??
+      candidates.find(
         (candidate) =>
-          candidate.transport === "stdio" &&
           candidate.auth.kind === server.auth.kind &&
           Object.entries(candidate.env).every(([key, value]) => server.env[key] === value),
       );

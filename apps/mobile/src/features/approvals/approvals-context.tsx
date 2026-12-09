@@ -1,12 +1,22 @@
 import { createContext, type ReactNode, useContext } from "react";
 import { useHeldPlansState } from "./held-plans.ts";
+import { useRoutineProposalsState } from "./routine-proposals.ts";
 import { useApprovalsState } from "./use-approvals.ts";
 
-/** Pending approvals plus the group plans waiting for a choice: one copy for the tab, badge and list. */
+/**
+ * Pending approvals plus the group plans waiting for a choice and the routine proposals waiting
+ * for a confirmation: one copy for the tab, badge and list.
+ */
 function useInboxState() {
   const approvals = useApprovalsState();
   const held = useHeldPlansState();
-  return { ...approvals, held, waiting: approvals.total + held.plans.length };
+  const proposals = useRoutineProposalsState();
+  return {
+    ...approvals,
+    held,
+    proposals,
+    waiting: approvals.total + held.plans.length + proposals.items.length,
+  };
 }
 
 const Context = createContext<ReturnType<typeof useInboxState> | null>(null);

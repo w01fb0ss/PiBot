@@ -131,6 +131,7 @@ export const providersZh = {
   "auth.cloudNote":
     "秘密加密保存，不再显示。修改时请填写完整凭据。Vertex JSON 会先校验并紧凑序列化，不写临时明文文件。",
   "auth.state.disconnected": "未连接",
+  "auth.state.notConnected": "未连接",
   "auth.state.connecting": "正在登录",
   "auth.state.connected": "已连接",
   "auth.state.reauthRequired": "需要重新登录",
@@ -236,6 +237,7 @@ export const providersZh = {
   "models.testFailed": "连接失败：{reason}",
   "models.removeConfirm": "删除 {provider} 的配置？使用它的模型将暂时不可用。",
   "models.keyInvalid": "Key 不能为空、包含换行或首尾空白，也不能以 ! 开头。",
+  "models.secretStoreTimeout": "系统可能正在请你给密钥环设密码或解锁，设好后点「重试」。",
   "models.secretStoreTemporary": "系统密钥库暂时不可用，稍后重试。",
   "models.noSecretStore": "这台电脑没有系统密钥库，Key 无法安全保存。",
   "models.cloudSoon": "云厂商凭据将在后续版本支持。",

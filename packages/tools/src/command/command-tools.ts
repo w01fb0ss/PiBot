@@ -3,6 +3,7 @@ import { dockerFailureHint, ExecError, SECRET_OUTPUT_WITHHELD } from "@pibot/exe
 import type { AuditDetail } from "@pibot/protocol-base";
 import type { PreparedToolView, ToolResult, ToolRuntime } from "../runtime/tool-runtime.ts";
 import { type BackgroundTextValues, backgroundText } from "./background-text.ts";
+import { looksLikeMissingProgram, missingProgramFromOutput } from "./missing-program.ts";
 import { searchNoMatch } from "./no-match.ts";
 
 export interface RunCommandArgs {
@@ -153,6 +154,8 @@ export async function executeRunCommand(
     prepared.result.commandNetwork ?? prepared.settings.network,
     privateHosts,
   );
+  // A prepared skill runtime that a confirmed outside run drops would not want these either.
+  const skillToolIds = outsideSandbox ? undefined : await runtime.commandSkillToolIds?.(signal);
   const result = await runtime.target
     .runCommand({
       ...(foreground ? { promotion: foreground.promotion } : {}),
@@ -167,6 +170,7 @@ export async function executeRunCommand(
       botHome: prepared.home,
       skillGroupId: runtime.commandGroupId(),
       skillPackageIds: runtime.commandSkillPackageIds?.(),
+      ...(skillToolIds?.length ? { skillToolIds } : {}),
       // Settings can send a prepared skill command outside after confirmation. Drop its runtime.
       ...(skillEnv && !outsideSandbox ? { skillEnv } : {}),
       runId: runtime.context.runId,
@@ -333,6 +337,51 @@ export async function executeRunCommand(
           isolation.available && !outsideSandbox && !prepared.docker,
         )
       : undefined;
+  const queriedProgram =
+    literal?.program === "command" && literal.args.length === 2 && literal.args[0] === "-v"
+      ? literal.args[1]
+      : literal && ["which", "type"].includes(literal.program) && literal.args.length === 1
+        ? literal.args[0]
+        : undefined;
+  const missingLookup =
+    !!queriedProgram &&
+    /^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(queriedProgram) &&
+    result.exitCode === 1;
+  const missingProgramHint =
+    failed &&
+    !block &&
+    !result.stopped &&
+    !result.timedOut &&
+    (missingLookup ||
+      looksLikeMissingProgram(result.truncatedOutput, result.exitCode, runtime.platform))
+      ? runtime.context.language === "zh"
+        ? "命令行程序可能未安装或无法从当前运行环境找到。若当前技能依赖它，请先向用户说明缺失原因，请用户检查技能详情的运行环境，不要悄悄换用其他来源或自行安装。"
+        : "A command-line program may be missing or unavailable on the current PATH. If the current skill requires it, tell the user first and ask them to check the skill's runtime details. Do not silently substitute another source or install anything yourself."
+      : undefined;
+  // On Windows PowerShell's analysis is intentionally opaque for approval. This narrow
+  // first-word parse is advisory navigation only; it never changes a policy decision.
+  // The name the shell itself reported wins over the first word: it is the program that was
+  // actually missing, and a quoted Windows path in the command defeats the first-word parse.
+  const missingProgram =
+    (missingLookup ? queriedProgram : undefined) ??
+    (missingProgramHint ? missingProgramFromOutput(result.truncatedOutput) : undefined) ??
+    literal?.program ??
+    (runtime.platform === "win32"
+      ? /^([A-Za-z][A-Za-z0-9_-]{0,63})(?:[ \t]+[A-Za-z0-9._-]+)*$/.exec(args.command.trim())?.[1]
+      : undefined);
+  const missingSkillAction =
+    missingProgramHint && missingProgram
+      ? await runtime.missingSkillCli?.(missingProgram, signal)
+      : undefined;
+  const skillDependencyHint = missingSkillAction
+    ? missingSkillAction.offer
+      ? runtime.context.language === "zh"
+        ? `已启用技能 ${JSON.stringify(missingSkillAction.name)} 需要程序 ${JSON.stringify(missingProgram)}，这台电脑上还没有。Pi Bot 已在这一步下方给用户显示安装卡片（${missingSkillAction.offer.package}，装到 Pi Bot 自己的文件夹）。请告诉用户点卡片上的「让 Pi Bot 安装」，等用户装好后再重试；不要自己安装或换用其他来源。`
+        : `Enabled skill ${JSON.stringify(missingSkillAction.name)} needs program ${JSON.stringify(missingProgram)}, which this computer does not have yet. Pi Bot has shown the user an install card under this step (${missingSkillAction.offer.package}, into Pi Bot's own folder). Ask the user to choose "Let Pi Bot install it" on that card and retry once it is installed; do not install it yourself or use another source.`
+      : runtime.context.language === "zh"
+        ? `已启用技能 ${JSON.stringify(missingSkillAction.name)} 需要程序 ${JSON.stringify(missingProgram)}，这台电脑上还找不到。Pi Bot 已在这一步下方给用户显示卡片：怎么安装，以及「我装好了，再查一次」。请告诉用户按卡片装好后再重试；不要自己安装或换用其他来源。`
+        : `Enabled skill ${JSON.stringify(missingSkillAction.name)} needs program ${JSON.stringify(missingProgram)}, which this computer can't find yet. Pi Bot has shown the user a card under this step with how to install it and an "I installed it, check again" button. Ask the user to install it from that card and retry afterwards; do not install it yourself or use another source.`
+    : undefined;
   const repeatCount = block ? (runtime.sandboxBlockRepeatCount?.(prepared, block) ?? 0) : 0;
   const repeatHint =
     repeatCount >= 3
@@ -342,6 +391,19 @@ export async function executeRunCommand(
   // command already carries its own diagnostic and must not be drowned out.
   const readHint = succeeded ? runtime.commandReadGuidance(literal) : undefined;
   const browserHint = succeeded ? runtime.commandBrowserOpenGuidance(literal) : undefined;
+  // Exit 1 is lsof's "no match"; that answer is what the hint vouches for.
+  const processHint =
+    !block &&
+    !result.stopped &&
+    !result.timedOut &&
+    isolation.available &&
+    !outsideSandbox &&
+    !prepared.docker &&
+    (result.exitCode === 0 || result.exitCode === 1)
+      ? runtime.commandProcessGuidance?.(
+          (prepared.result.analysis?.commands ?? []).map(({ program }) => program),
+        )
+      : undefined;
   const outcome = result.stopped
     ? "已停止 / Stopped"
     : result.timedOut
@@ -350,7 +412,7 @@ export async function executeRunCommand(
         ? "没有匹配 / no matches (exit 1)"
         : `退出码 / Exit code: ${result.exitCode ?? "unknown"}`;
   return {
-    text: `${prepared.docker && runtime.platform !== "darwin" ? "注意：本次 Docker 客户端未隔离，Docker 可访问工作文件夹外的宿主文件，容器可能继续运行 / Warning: this Docker client is not isolated; Docker can access host files outside the workspace and containers may keep running.\n" : ""}${result.truncatedOutput}${dockerHint ? `\n\n诊断提示 / Diagnostic note: ${dockerHint}` : ""}${commandHint ? `\n\n${commandHint}` : ""}${repeatHint ? `\n\n${repeatHint}` : ""}${readHint ? `\n\n${readHint}` : ""}${browserHint ? `\n\n${browserHint}` : ""}\n${outcome}`,
+    text: `${prepared.docker && runtime.platform !== "darwin" ? "注意：本次 Docker 客户端未隔离，Docker 可访问工作文件夹外的宿主文件，容器可能继续运行 / Warning: this Docker client is not isolated; Docker can access host files outside the workspace and containers may keep running.\n" : ""}${result.truncatedOutput}${dockerHint ? `\n\n诊断提示 / Diagnostic note: ${dockerHint}` : ""}${commandHint ? `\n\n${commandHint}` : ""}${missingProgramHint ? `\n\n${missingProgramHint}` : ""}${skillDependencyHint ? `\n\n${skillDependencyHint}` : ""}${repeatHint ? `\n\n${repeatHint}` : ""}${readHint ? `\n\n${readHint}` : ""}${browserHint ? `\n\n${browserHint}` : ""}${processHint ? `\n\n${processHint}` : ""}\n${outcome}`,
     untrustedContent: result.truncatedOutput.length > 0,
     isError: result.stopped || result.timedOut || (!noMatches && result.exitCode !== 0),
     details: {
@@ -359,6 +421,7 @@ export async function executeRunCommand(
       stopped: result.stopped,
       durationMs: result.durationMs,
       logPath: result.logPath,
+      ...(missingSkillAction ? { settingsAction: missingSkillAction } : {}),
     },
   };
 }

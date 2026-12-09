@@ -37,7 +37,7 @@ Pairing exchanges a one-time code through the relay; after that both ends talk e
 
 **On your computer (Pi Bot):**
 
-1. Open Settings › Devices.
+1. Open Settings › Remote access.
 2. Turn on **Allow paired devices to connect**. The text below the switch explains what the relay can see (IP addresses, connection times, frame sizes and presence; it forwards end-to-end encrypted data without storing chats).
 3. Click **Add device** › **Another computer / server**.
 
@@ -50,7 +50,7 @@ Pairing exchanges a one-time code through the relay; after that both ends talk e
 
 ![Add runner](../images/en/devices-add-runner.png)
 
-Once paired, the runner appears under Runners in Settings › Devices with its online status and connection path (Direct · LAN / Direct · NAT traversal / Via relay). Both ends must use the same relay (the official relay by default).
+Once paired, the runner appears under Runners in Settings › Remote access with its online status and connection path (Direct · LAN / Direct · NAT traversal / Via relay). Both ends must use the same relay (the official relay by default).
 
 ## Have a topic work in a runner folder
 
@@ -72,7 +72,7 @@ When a runner is offline, steps waiting for it fail with the reason; wait for it
 
 ## Manage and revoke
 
-In Settings › Devices, click a runner to rename it, see the capabilities it offers Bots, or **Revoke pairing**.
+In Settings › Remote access, click a runner to rename it, see the capabilities it offers Bots, or **Revoke pairing**.
 
 - **Revoke pairing**: the runner can no longer connect.
 - If the runner is offline, the revocation can't be delivered; choose **Remove anyway**. Trust on this computer is revoked at once and the runner can't connect, but it keeps its own pairing file until you run `pibot runner revoke` on that machine.

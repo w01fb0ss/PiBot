@@ -308,6 +308,29 @@
   gap: 4px;
   border-radius: 12px;
 }
+.topic[data-archived="true"] {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.topicActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 8px 8px 46px;
+}
+.topicActions > button {
+  min-height: 28px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.topicDelete.topicDelete {
+  padding: 0 8px;
+  border-radius: 14px;
+  color: var(--danger);
+}
 .topic:hover {
   background: var(--hover);
 }
@@ -331,6 +354,9 @@
   text-align: left;
   cursor: pointer;
   border-radius: 12px;
+}
+.topic[data-archived="true"] .topicButton {
+  min-width: 140px;
 }
 .topicTitleRow {
   display: flex;

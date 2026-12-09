@@ -1004,6 +1004,7 @@ export async function prepareLocalSelection(
       }
     | undefined;
   const discoveredWorkspaces = new Set<string>();
+  const claudeProjects = new Map<string, ProjectRef>();
 
   if (source === "codex" && ids.length) {
     const validIds = ids.filter((id) => CODEX_ID_RE.test(id));
@@ -1029,6 +1030,7 @@ export async function prepareLocalSelection(
     }
   } else if (source === "claude-code" && ids.length) {
     const { projectsDir, entries } = await scanClaudeSessions(deps, signal);
+    const api = pathApi(deps.platform);
     const byId = new Map(entries.map((entry) => [entry.id, entry]));
     for (const id of ids) {
       signal.throwIfAborted();
@@ -1045,6 +1047,9 @@ export async function prepareLocalSelection(
       );
       const header = await readClaudeHeader(auth.resolved, signal);
       if (header.cwd) discoveredWorkspaces.add(header.cwd);
+      // Sessions and memories of one project share its folder under projects/.
+      const project = projectFromDirectory(header.cwd);
+      if (project) claudeProjects.set(api.basename(api.dirname(entry.filePath)), project);
       const input = await rootedLocalInput(
         deps,
         "claude-code",
@@ -1183,7 +1188,7 @@ export async function prepareLocalSelection(
   // Gather memory items if requested (Codex & Claude Code).
   const memorySupplements: Supplement[] =
     params.includeMemory && (source === "codex" || source === "claude-code")
-      ? await readLocalMemories(deps, source, signal)
+      ? await readLocalMemories(deps, source, signal, claudeProjects)
       : [];
 
   // For Codex/Claude file inputs, discover project workspaces during preview if rules were requested.

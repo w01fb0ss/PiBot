@@ -1,6 +1,6 @@
 import { win32 } from "node:path";
 import type { LocalToolCall } from "@pibot/agent";
-import type { PolicyResult } from "@pibot/policy";
+import { type PolicyResult, powershellCommandNames } from "@pibot/policy";
 import type { AuditDetail, CapabilityToolRegistry } from "@pibot/protocol-base";
 import { CHAT_SEARCH_TARGET } from "@pibot/protocol-base";
 import type { Redactor } from "@pibot/secrets";
@@ -81,6 +81,7 @@ export function auditProviderName(id: string): string | undefined {
       brave: "Brave",
       tavily: "Tavily",
       keenable: "Keenable",
+      you: "You.com",
       searxng: "SearXNG",
       duckduckgo: "DuckDuckGo",
       bing: "Microsoft Bing",
@@ -94,7 +95,7 @@ export function auditLeaf(value: string, redactor: Pick<Redactor, "redact">) {
 export function auditToolFields(
   call: Pick<LocalToolCall, "tool" | "input">,
   redactor: Pick<Redactor, "redact">,
-  result?: Pick<PolicyResult, "analysis" | "facts" | "path" | "domain" | "url"> & {
+  result?: Pick<PolicyResult, "analysis" | "facts" | "path" | "domain" | "url" | "cwd"> & {
     category?: AuditDetail["category"];
   } & Partial<Pick<PolicyResult, "explanation" | "commandHome" | "videoModel">>,
   registry: CapabilityToolRegistry = { specs: {}, groups: [] },
@@ -177,10 +178,20 @@ export function auditToolFields(
       if (paths.length) detail[field] = paths.map((fact) => auditText(fact.value, redactor, 4096));
     }
     if (input.docker === true) detail.reasonCode = "docker_access";
-    const programs =
+    // The folder the command ran in, masked like commandHome; the log shows only its last part.
+    if (result?.cwd) detail.cwd = auditText(result.cwd, redactor, 4096);
+    let programs =
       result?.analysis?.programs ??
       result?.facts.filter((fact) => fact.kind === "program").map((fact) => fact.value) ??
       [];
+    // Windows lines skip the Bash analyser, so it names no program; read the PowerShell heads
+    // for the title instead (display only, never a policy fact).
+    if (
+      !programs.length &&
+      result?.analysis?.warnings.includes("windows_unisolated") &&
+      typeof input.command === "string"
+    )
+      programs = powershellCommandNames(input.command);
     detail.programs = [
       ...new Set(programs.slice(0, 3).map((name) => auditLeaf(name, redactor))),
     ].filter((name) => /^[\p{L}\p{N}_.+-]+$/u.test(name));

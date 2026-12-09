@@ -17,17 +17,18 @@ const colors = {
 /**
  * The conversation's colour for the chat column: the user bubble plus `--chat-c` (fills,
  * washes, rings) and `--chat-ink` (text on the page) that cards, the composer and the hello state
- * read. A DM takes its Bot's colour; a group is teal, the same as its sidebar row.
+ * read. A DM takes its Bot's colour; a group takes its coordinator's (`avatarColor` is then the
+ * coordinator's), falling back to teal, the same as its sidebar row.
  */
 export function userBubbleStyle(
   avatarColor?: string,
   conversationKind: "dm" | "group" = "dm",
 ): CSSProperties {
   const color =
-    conversationKind === "group"
-      ? "teal"
-      : avatarColor && Object.hasOwn(colors, avatarColor)
-        ? avatarColor
+    avatarColor && Object.hasOwn(colors, avatarColor)
+      ? avatarColor
+      : conversationKind === "group"
+        ? "teal"
         : "violet";
   return {
     "--userBubble": `var(--userBubble-${color})`,

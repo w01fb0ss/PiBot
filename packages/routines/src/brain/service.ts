@@ -173,6 +173,7 @@ export class RoutineService {
         deps.peer.emit("approval.resolved", { id, status: "expired", remembered: false }),
       routine: (id) => this.repo.get(id),
       authorizeRoutine: (routine) => this.authorizationReady(routine),
+      onSettled: (routineRunId) => this.authorization.clearRerunAllowance(routineRunId),
     });
     this.host = new RoutineHostService(this);
     this.authorization = new RoutineAuthorization(deps.local);
@@ -241,8 +242,11 @@ export class RoutineService {
       !draft ||
       draft.notify === "never" ||
       // "Only when it needs me": a successful run notifies only if it marked itself
-      // (routine_flag_attention); failures, timeouts and cancellations always notify.
-      (draft.notify === "on_attention" && run.status === "done" && !run.attentionReason)
+      // (routine_flag_attention) or had blocked approval steps needing user action.
+      (draft.notify === "on_attention" &&
+        run.status === "done" &&
+        !run.attentionReason &&
+        !(run.blockedSteps?.length ?? 0))
     )
       return;
     if (this.deps.host.notify)
@@ -322,6 +326,10 @@ export class RoutineService {
       updatedAt: _updated,
       deletedAt: _deleted,
       authorizationError: _authorizationError,
+      autoApprove: _autoApprove,
+      autoApproveAt: _autoApproveAt,
+      autoApproveWindowsAck: _autoApproveWindowsAck,
+      trialCompletedAt: _trialCompletedAt,
       ...input
     } = merged;
     const retained = retainedPreauth(old, input);

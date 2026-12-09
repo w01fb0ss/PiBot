@@ -13,6 +13,7 @@ import {
   type PlanDelivery,
   SkillContractSchema,
 } from "@pibot/protocol-base";
+import { screenshotEvidenceText } from "./group-verdict-evidence.ts";
 import { isCodeFile } from "./group-verification-facts.ts";
 
 const period = /^\d{4}-(?:\d{2}-\d{2}|W\d{2}|\d{2})(?:-\d{1,3})?$/;
@@ -234,6 +235,41 @@ export async function preparePlanDelivery(
     signal.throwIfAborted();
   }
   for (const issue of fixedNameChecks(steps, completed)) issues.push(issue);
+  // A capture's description is a normal file; the screenshot itself is a recorded
+  // observation. Do not admit an ambiguous mapping from one observation to several captures.
+  steps.forEach((step, index) => {
+    if (completed.has(step.id)) return;
+    const captures = step.acceptance.filter(
+      (item) => item.check === "exists" && screenshotEvidenceText(item.text),
+    );
+    step.acceptance.forEach((item, n) => {
+      const file = step.deliverables.find((entry) => entry.id === item.deliverable);
+      // Reject the known impossible contract only when the plan explicitly selects
+      // computer use for a screenshot. Do not reinterpret ordinary image deliverables.
+      const screenshotFile =
+        !step.images &&
+        item.check === "exists" &&
+        !!file &&
+        /\.png$/iu.test(file.path) &&
+        /computer[-_ ]use|电脑操作|计算机操作/iu.test(step.task) &&
+        /screenshot|截图|截屏/iu.test(`${item.id} ${item.text ?? ""} ${step.task}`);
+      if (!screenshotEvidenceText(item.text) && !screenshotFile) return;
+      if (
+        ((item.check === "exists" && captures.length === 1) || item.check === "verdict") &&
+        file &&
+        /\.md$/iu.test(file.path)
+      )
+        return;
+      issues.push({
+        code: "plan_screenshot_evidence_contract",
+        path: ["steps", index, "acceptance", n],
+        expected:
+          "One screenshot capture criterion with exists and a Markdown description / 每个截图采集步骤用一项 exists 验收及 Markdown 说明",
+        message:
+          "Computer-use screenshots are recorded by the program, not written as PNG files. Use a Markdown description and one exists criterion with text starting Screenshot evidence: (or 截图凭证：). If the user explicitly requires a PNG file, choose a method that can actually export it. / 电脑操作截图由程序记录，不会写入 PNG 文件。交付 Markdown 说明，使用一项 exists 验收且 text 以截图凭证：开头。如果用户明确要求 PNG 文件，请选择确实能导出文件的方法。",
+      });
+    });
+  });
   const key = (stepId: string, id: string) => `${stepId}/${id}`;
   const paths = new Map(
     steps.flatMap((step) =>

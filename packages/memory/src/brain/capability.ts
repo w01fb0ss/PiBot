@@ -4,24 +4,40 @@ import { registerGroupMemoryRpc } from "./group-memory-service.ts";
 import { createImportDistillation } from "./import-distillation.ts";
 import { MemoryDream } from "./memory-dream.ts";
 import { MemoryExtractionQueue } from "./memory-extraction-queue.ts";
+import { registerMemoryGraphActions } from "./memory-graph-actions.ts";
 import { registerMemoryImport } from "./memory-import.ts";
+import { registerMemoryLocalModel } from "./memory-local-model.ts";
 import { registerMemoryStatus } from "./memory-maintenance-status.ts";
 import { registerMemoryManagement } from "./memory-management.ts";
 import { MemoryOrganizationQueue } from "./memory-organization-queue.ts";
 import { proposeScopeMoves } from "./memory-scope-moves.ts";
 import { MemoryService, registerMemoryRpc } from "./memory-service.ts";
 import { executeMemoryReadTool, executeMemoryTool } from "./memory-tools.ts";
+import { MemoryGraphIndex } from "./semantic/graph-index.ts";
+import { SemanticMemory } from "./semantic/semantic-service.ts";
 
-export function memoryCapability(): BrainCapability {
+export function memoryCapability(options?: { embeddingArtifact?: string }): BrainCapability {
   return {
     id: "memory",
     register(ctx) {
-      const memory = new MemoryService(ctx.db, ctx.peer, ctx.redactor, () =>
-        ctx.logger.warn(
-          JSON.stringify({ module: "memory", reasonCode: "memory_usage_write_failed" }),
-        ),
+      const semantic = new SemanticMemory(ctx, options?.embeddingArtifact);
+      const graph = new MemoryGraphIndex(ctx, semantic);
+      const memory = new MemoryService(
+        ctx.db,
+        ctx.peer,
+        ctx.redactor,
+        () =>
+          ctx.logger.warn(
+            JSON.stringify({ module: "memory", reasonCode: "memory_usage_write_failed" }),
+          ),
+        semantic,
       );
+      semantic.register();
+      semantic.start();
+      graph.start();
       registerMemoryRpc(ctx.rpc.handle, memory);
+      registerMemoryGraphActions(ctx, memory);
+      const stopLocalModel = registerMemoryLocalModel(ctx);
       registerMemoryStatus(ctx.rpc.handle, ctx.db, memory);
       const statusChanged = (botId: string) => ctx.peer.emit("memory.status.changed", { botId });
       // Serialize maintenance model calls so their results count toward the shared daily budget
@@ -44,7 +60,7 @@ export function memoryCapability(): BrainCapability {
         memory,
         healthChanged,
         statusChanged,
-        automatic: () => !dream?.enabled(),
+        automatic: () => false,
         isIdle: () =>
           ctx.chat.queue.isIdle() &&
           (extraction?.idle() ?? true) &&
@@ -98,6 +114,8 @@ export function memoryCapability(): BrainCapability {
         interrupt: ctx.sleep.interrupt,
         activity: ctx.host.memoryDreamActivity,
         draftMemories: ctx.agent.draftMemories?.bind(ctx.agent),
+        proposeDreamSkill: (botId, messageId, input) =>
+          ctx.local.skills?.proposeFromMemory?.(botId, messageId, input) ?? false,
         finished: (id) => ctx.peer.emit("memory.dream.finished", { id }),
       });
       const memoryDream = dream;
@@ -140,7 +158,13 @@ export function memoryCapability(): BrainCapability {
         personal: memory,
         extraction,
         importDistillation,
-        group: { prompt: (groupId, botId, request) => memory.groupPrompt(groupId, botId, request) },
+        group: {
+          prompt: (groupId, botId, request) => memory.groupPrompt(groupId, botId, request),
+          recallParts: (groupId, botId, request) =>
+            memory.groupRecallParts(groupId, botId, request),
+          promptParts: (groupId, botId, request) =>
+            memory.groupPromptParts(groupId, botId, request),
+        },
       });
       const releaseTools = (["memory_add", "memory_update", "memory_remove"] as const).map((tool) =>
         ctx.tools.delegateKernel(tool, (context, call, signal, authorization) =>
@@ -148,14 +172,17 @@ export function memoryCapability(): BrainCapability {
         ),
       );
       // Reads never ask, so they take no authorization and stay in this capability.
-      const releaseReads = (["memory_search", "memory_read"] as const).map((tool) =>
+      const releaseReads = (["memory_search", "memory_get"] as const).map((tool) =>
         ctx.tools.delegateKernel(tool, (context, call, signal) =>
           executeMemoryReadTool(memory, ctx.local, context, call, signal),
         ),
       );
       return {
         async stop() {
+          await stopLocalModel();
           releaseDreamWork();
+          await graph.stop();
+          await semantic.stop();
           await memoryDream.stop();
           await organization.stop();
           await extraction?.stop();

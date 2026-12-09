@@ -33,12 +33,21 @@ export function undoableMemory(
       )
     )
       return [];
+    // A Dream comparison retains the original note as an archive, so a non-null after
+    // image is expected. A physical removal still requires the old null-only snapshot.
+    const archivedComparison =
+      proposal.action === "remove" &&
+      snapshot.after?.archivedAt &&
+      snapshot.before?.id === snapshot.after.id &&
+      db
+        .prepare("SELECT 1 FROM memory_dream_comparisons WHERE proposal_id=? AND memory_id=?")
+        .get(proposal.id, targetId);
     if (
       proposal.action === "add"
         ? snapshot.before !== null || proposal.resolvedMemoryId !== snapshot.after?.id
         : proposal.memoryId !== targetId ||
           (proposal.action === "remove"
-            ? snapshot.after !== null
+            ? snapshot.after !== null && !archivedComparison
             : snapshot.before?.id !== snapshot.after?.id)
     )
       return [];

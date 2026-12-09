@@ -75,10 +75,6 @@ export async function resolvePlanLimit(
         conversationId: source.conversationId,
       });
     }
-    // The answer itself never becomes a group message on this path (the choice is stored in the
-    // card's pause), so the continuation prompt has to carry it; otherwise the coordinator's next
-    // turn only sees a generic instruction and reports that the card was never answered.
-    const answered = `用户对上一张选择卡选择了「${option.label}」 / The user answered your last choice card with "${option.label}".`;
     const input: QueueInput = {
       bot,
       groupId: group.id,
@@ -90,11 +86,7 @@ export async function resolvePlanLimit(
       userInitiated: true,
       kind: "chat",
       triggerKey: `group-plan-choice:${messageId}`,
-      text: `${answered}\n${
-        reply.optionId === "extend"
-          ? "用户延长一次计划提交机会。沿原请求继续提交 group_plan，不能自行执行 / The user allowed one more plan submission. Continue the original request with group_plan; do not execute it yourself."
-          : "用户选择由统筹自行完成原请求。仍遵守当前权限和预算，明确未分工 / The user chose solo execution of the original request by the coordinator. Keep current permissions and budget; report that no work was delegated."
-      }`,
+      text: planLimitChoiceText(option.label, reply.optionId),
     };
     // Drain before committing the solo choice: a failed drain must leave a retryable card,
     // never a chosen card with a durable but unpublished continuation.
@@ -111,7 +103,13 @@ export async function resolvePlanLimit(
       )
         throw new RpcError(-32602, "question_changed");
       const decision = reply.optionId;
-      const queued = decision === "end" ? undefined : service.deps.chat.queue.insert(input);
+      const queued =
+        decision === "end"
+          ? undefined
+          : service.wakes.admit(group.id, state.cycleId, "decision", messageId, input, {
+              planLimitMessageId: messageId,
+            });
+      if (!queued) service.wakes.record(group.id, state.cycleId, "decision", messageId);
       service.plans.repo.saveAttemptState(group.id, {
         ...current,
         extensions: current.extensions + (decision === "extend" ? 1 : 0),
@@ -140,6 +138,7 @@ export async function resolvePlanLimit(
     });
     if (reply.optionId === "end") await finishPlanLimit(service, group.id, state.cycleId, "end");
     if (queued) service.deps.chat.queue.publish(queued, input);
+    service.wakes.schedule();
     service.changed(group.id, "updated");
     service.deps.peer.emit("execution.question.answered", {
       botId: bot.id,
@@ -168,4 +167,13 @@ async function finishPlanLimit(
       (run) => run.groupId === groupId && run.cycleId === cycleId,
       "cancelled",
     );
+}
+
+export function planLimitChoiceText(label: string, choice: string) {
+  const answer = `用户对上一张选择卡选择了「${label}」 / The user answered your last choice card with "${label}".`;
+  const instruction =
+    choice === "extend"
+      ? "用户延长一次计划提交机会。沿原请求继续提交 group_plan，不能自行执行 / The user allowed one more plan submission. Continue the original request with group_plan; do not execute it yourself."
+      : "用户选择由统筹自行完成原请求。仍遵守当前权限和预算，明确未分工 / The user chose solo execution of the original request by the coordinator. Keep current permissions and budget; report that no work was delegated.";
+  return `${answer}\n${instruction}`;
 }

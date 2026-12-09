@@ -61,6 +61,7 @@ Click the Bot's name or avatar at the top of the chat to open its profile on the
 - **Automatic actions**: run formatting after writing (still approved per your permissions); notify on completion (no chat text in the notification).
 - **Persona & working norms**: edited separately.
 - **Used folders**: folders this Bot has worked in. Folders belong to topics and are picked at the top of the chat.
+- **Where to find me**: when messaging apps are connected, set a lowercase alias (letters, digits, underscores, such as `xiaoyan`) for `/switch` and quick mentions (see [17 · Messaging apps](17-messaging-apps.md)).
 - **Command log retention**: days to keep and a size cap, per Bot.
 - **Run limits (including the cost cap)**: limits for the next run.
 
@@ -96,7 +97,7 @@ Bots remember your preferences and agreements and use them next time. There are 
 | **Group memory** | Only this group | The group's roles, agreements and work | The **Skills** tab of the group's profile panel |
 | **Project memory** | Every Bot and group working in this folder | The project's conventions, build commands and layout | The folder menu at the top of the chat › **Project memory for this folder** |
 
-Project memory belongs to the working folder: only a project folder you chose has it; a Bot's own folder and folders on a runner don't. It stays on this computer and is never written into the project's files.
+Project memory belongs to the working folder: only a project folder you chose has it; a Bot's own folder and folders on a runner don't. Before a new project note is saved, the Bot asks you on a card (in every memory mode). When you choose **Remember**, it is written into this folder's `AGENTS.md`, in a section marked "Pi Bot 记下的项目背景" (project background noted by Pi Bot), and the rest of the file is left as you wrote it. The note then travels with the project: Bots, groups and other coding tools working in this folder can read it. Lines you add to that section become project notes; to drop a note, delete its line from the file. Personal preferences, secrets and short-lived task progress are never written to project files.
 
 When a Bot saves a memory it picks the kind itself: facts about you go to user memory, project conventions to project memory (only while it works in a project folder), and other work to Bot memory in a direct chat or group memory in a group.
 
@@ -110,7 +111,17 @@ Ways to add memory:
 
 When you mention a lasting fact about yourself in chat (your job, a standing preference), the Bot remembers it on the spot and tells you in its reply what it saved; anything that needs your confirmation is explained in the conversation. You can also correct a Bot directly, for example by saying “Put the conclusion first in future reports.” With extraction on and **Remember** selected, Pi Bot prioritizes corrections and lasting preferences it recognizes. Once saved, **Remembered** appears under the original reply, where you can choose **Undo**. If the model is busy, this may take longer. With **Ask first**, you get a suggestion to confirm.
 
-**When it learns something new** can be **Remember** or **Ask first**. With Ask first, the Bot asks you before it writes a memory. **Sort into place** in About you uses the model to move memories that belong to one Bot's work back to that Bot; the move proposals appear in the Inbox for you to confirm one by one.
+**When it learns something new** can be **Remember** or **Ask first**. With Ask first, the Bot shows a plain-language memory approval card ("Will remember…") spelling out what will be saved and where, waiting for you to click **Remember** or **Deny**. **Sort into place** in About you moves memories that belong to one Bot's work back to that Bot; the move proposals appear in the Inbox for you to confirm one by one.
+
+![Plain-language memory approval card](../images/en/memory-approval.png)
+
+Local memory in 0.2.0 also adds:
+
+- **Organize without a model & semantic search on-device**: you can organize memories without calling a cloud model and search by meaning with the built-in on-device model or Ollama.
+- **Memory graph**: switch About you or the memory panel to the graph view to inspect memories by type (Preference, Fact, Experience, Method, Constraint) and relationship (revised, same source, used together, similar meaning, possible conflict).
+- **Reference-layer spillover**: when memory fills up, older entries spill into the reference layer automatically; imports that exceed the limit split across both layers instead of failing as a batch.
+
+![Local memory graph](../images/en/memory-graph.png)
 
 Memory is stored only on this computer and can be edited or deleted any time. Each run's work receipt lists which memories it used (see [3 · Chatting](03-chatting.md#work-receipts)).
 
@@ -121,7 +132,10 @@ Coding agents already installed on your computer (Codex, Claude Agent, Cursor, O
 - It uses its own sign-in and billing; Pi Bot never reads or stores its tokens.
 - It runs in Pi Bot's sandbox and can only write to the topic's working folder. Windows has no command sandbox, so the card is marked **Runs without sandbox**.
 - It gets the same Pi Bot tools as an ordinary Bot: files, browser, memory, routines and so on. Creating a routine shows a card for you to confirm; Claude Code's own scheduler stays off.
-- Every request it makes is judged by Pi Bot's permission rules, and the commands it runs go into the activity records. To change a file outside the working folder, Pi Bot does it for the agent after you allow it, then tells the agent the result.
+- Every request it makes is judged by Pi Bot's permission rules, every Codex command goes through Pi Bot's approval cards, and the commands it runs go into the activity records. When isolation blocks a command, Pi Bot asks whether to run it once outside the sandbox, or writes files outside the working folder for the agent after you allow it and reports back.
+- The `/` menu also lists Pi Bot's apps, MCP tools and skills; usage reported by the external agent (steps, commands, files changed, approvals — counts only) is recorded in the work receipt.
+
+![External coding agent (Codex) command approval card](../images/en/codex-approval.png)
 - Before you switch it to a mode that stops asking (in its settings, under **Mode**), Pi Bot asks you to confirm: in that mode it edits files and runs commands without asking Pi Bot first, so approval cards can't stop those actions, though its commands and changes are still recorded. On macOS and Linux it stays in the sandbox; Windows has no sandbox, so it acts on this computer's files and programs as you. You can switch back at any time.
 - Sign-in or plan problems show up early: the profile and chat show **Sign in needed** or **Plan limited** with the sign-in command to run in a terminal (**Copy command**). Fix it, then click **Check again**, instead of finding out when a run fails.
 
@@ -134,7 +148,7 @@ Coding agents already installed on your computer (Codex, Claude Agent, Cursor, O
 
 ## Let Pi manage Bots and assign work
 
-The default Pi is your chief of staff. In your direct chat with Pi, say things like "set up someone for the bookkeeping", "make a group with Fin and Dev" or "have the reviewer check the contracts": Pi can create, edit, archive or restore Bots, create groups, add or remove members, archive or restore groups, and hand a task to a Bot or a group.
+The default Pi is your chief of staff. In your direct chat with Pi, describe the Bot you want — or even send Pi a picture or video as reference — and say things like "set up someone for the bookkeeping", "make a group with Fin and Dev" or "have the reviewer check the contracts": Pi builds the matching Bot (with built-in image generation available), edits, archives or restores Bots, creates groups, adds or removes members, archives or restores groups, and hands tasks to a Bot or group.
 
 - When Pi asks you to confirm, the card shows what will change or who gets the task. Ticking **Don't ask again** sets the matching row on Pi's permissions tab to **Always**. auto-approve mode in Pi's topic can skip eligible cards. A row set to **Never** still refuses.
 - Pi's **Permissions** tab starts with **Manage, assign, repair and configure · Pi only**: **Manage Bots and groups**, **Assign work to Bots and groups**, **Check and repair stuck state** and **Change settings** can each be **Never**, **Ask** (default) or **Always**. No other Bot has these rows or the tools behind them.

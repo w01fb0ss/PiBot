@@ -37,6 +37,7 @@ export const SkillLinkListingSchema = z.strictObject({
         fileCount: z.number().int().min(1).max(20_000),
         runtimes: z.array(z.enum(["python", "node", "bash", "powershell"])).max(4),
         selected: z.boolean(),
+        installationTemplate: z.literal(true).optional(),
       }),
     )
     .max(200),

@@ -183,10 +183,62 @@ function gitRead(raw: string[]): GitRead | undefined {
   };
 }
 
-function pathRead(program: string, args: string[]): Read | undefined {
+/** Switches that only change what a listing shows, never what it touches. */
+const listingSwitch = /^-(?:force|directory|file|name|hidden)$/i;
+const errorAction = /^-(?:erroraction|ea)$/i;
+const errorActionValue = /^(?:silentlycontinue|ignore|continue|stop)$/i;
+const propertyName = /^[a-z][a-z0-9_]*$/i;
+
+/**
+ * Operands of one read: a single literal or a comma list of literals (`'C:\a','C:\b'`), which
+ * PowerShell passes as one array argument however the spaces around the commas fall.
+ */
+function literalList(values: string[]) {
+  const parts: string[] = [];
+  let quote = "";
+  let current = "";
+  let gap = false;
+  for (const char of values.join(" ")) {
+    if (quote) {
+      if (char === quote) quote = "";
+    } else if (char === " ") {
+      // Outside quotes a space may only sit next to a comma; `a b` is two arguments (a path and
+      // a filter), not one path.
+      gap = true;
+      continue;
+    } else if (char === ",") {
+      parts.push(current);
+      current = "";
+      gap = false;
+      continue;
+    } else {
+      if (gap && current) return undefined;
+      if (char === "'" || char === '"') quote = char;
+    }
+    gap = false;
+    current += char;
+  }
+  if (quote) return undefined;
+  parts.push(current);
+  const paths = parts.map((part) => (part.startsWith("-") ? undefined : windowsLiteralToken(part)));
+  return paths.every((path): path is string => !!path && windowsLiteralPath(path))
+    ? paths
+    : undefined;
+}
+
+function pathRead(program: string, args: string[]): Read[] | undefined {
   const category = child.test(program) || item.test(program) ? "list_dir" : "read_file";
-  const values = [...args];
   const enumerates = child.test(program);
+  const values: string[] = [];
+  // `-ErrorAction SilentlyContinue` only decides whether a missing path is reported, and the
+  // listing switches only filter what a listing prints, so neither changes what is read.
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] ?? "";
+    if (errorAction.test(arg)) {
+      if (!errorActionValue.test(args[index + 1] ?? "")) return undefined;
+      index++;
+    } else if (!(enumerates && listingSwitch.test(arg))) values.push(arg);
+  }
   const recurse = enumerates && values[0]?.toLowerCase() === "-recurse";
   if (recurse) values.shift();
   const literalPath = values[0]?.toLowerCase() === "-literalpath";
@@ -194,12 +246,29 @@ function pathRead(program: string, args: string[]): Read | undefined {
     values.shift();
     if (!values.length) return undefined;
   }
-  if (!values.length && enumerates) return { path: ".", category, enumerates, recurse };
-  if (values.length !== 1) return undefined;
-  const token = values[0] ?? "";
-  const path = windowsLiteralToken(token);
-  if (!path || token.startsWith("-") || !windowsLiteralPath(path)) return undefined;
-  return { path, category, enumerates, recurse, recurseByName: recurse && !literalPath };
+  if (!values.length && enumerates) return [{ path: ".", category, enumerates, recurse }];
+  if (!values.length || values.some((value) => value.startsWith("-"))) return undefined;
+  const paths = literalList(values);
+  return paths?.map((path) => ({
+    path,
+    category,
+    enumerates,
+    recurse,
+    recurseByName: recurse && !literalPath,
+  }));
+}
+
+/** `| Select-Object FullName` / `-ExpandProperty FullName` / `-First 5`: picks fields to print. */
+function selectsFields(args: string[]) {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] ?? "";
+    if (/^-(?:expandproperty|property)$/i.test(arg)) {
+      if (!propertyName.test(args[++index] ?? "")) return false;
+    } else if (/^-(?:first|last|skip)$/i.test(arg)) {
+      if (!/^\d{1,6}$/.test(args[++index] ?? "")) return false;
+    } else if (!/^-unique$/i.test(arg) && !propertyName.test(arg)) return false;
+  }
+  return true;
 }
 
 /**
@@ -235,12 +304,11 @@ function readSegment(program: string, args: string[], piped: boolean): Read[] | 
       return [];
     if (program === "select-string" && args[0]?.startsWith("-") && namedSelectString(args, true))
       return [];
+    if (/^(?:select-object|select)$/.test(program) && selectsFields(args)) return [];
     return undefined;
   }
-  if (child.test(program) || content.test(program) || item.test(program)) {
-    const read = pathRead(program, args);
-    return read ? [read] : undefined;
-  }
+  if (child.test(program) || content.test(program) || item.test(program))
+    return pathRead(program, args);
   if ((location.test(program) || program === "get-date") && !args.length) return [];
   if (versionProbe(program, args)) return [];
   if (
@@ -265,14 +333,11 @@ function readSegment(program: string, args: string[], piped: boolean): Read[] | 
     args.length === 2 &&
     windowsLiteralToken(args[0] ?? "") &&
     !args[0]?.startsWith("-")
-  ) {
-    const read = pathRead(program, args.slice(1));
-    return read ? [read] : undefined;
-  }
+  )
+    return pathRead(program, args.slice(1));
   if (program === "select-string" && args[0]?.startsWith("-")) {
     const named = namedSelectString(args, false);
-    const read = named?.path === undefined ? undefined : pathRead(program, [named.path]);
-    return read ? [read] : undefined;
+    return named?.path === undefined ? undefined : pathRead(program, [named.path]);
   }
   return undefined;
 }
@@ -301,8 +366,7 @@ function cmdRead(args: string[]): Read[] | undefined {
     return [];
   if (program !== "dir" && program !== "type") return undefined;
   if (operands.some((arg) => /^[/-]/.test(arg))) return undefined;
-  const read = pathRead(program, operands);
-  return read ? [read] : undefined;
+  return pathRead(program, operands);
 }
 
 function withoutNullSink(tokens: string[]) {
@@ -314,9 +378,11 @@ function withoutNullSink(tokens: string[]) {
 export function windowsReadShape(command: string) {
   // PowerShell recognizes smart quotes as delimiters. Treat expansion/call syntax and comments
   // as unknown, including line continuations and cmd expansion, before using the shared lexer.
+  // A comma between two quoted literals is a path list (handled per read); anywhere else it
+  // builds an array the shape does not model.
   if (
     /[\u2018-\u201f\x60#%&<^(){}@!*?[\],]|[/\\]{2}|[^\S \t\r\n]|\p{Cc}/u.test(
-      command.replaceAll(/[\t\r\n]/g, " "),
+      command.replaceAll(/[\t\r\n]/g, " ").replaceAll(/(?<=['"])[ \t]*,[ \t]*(?=['"])/g, " "),
     )
   )
     return undefined;

@@ -28,7 +28,7 @@ Download the package for your system from the [download page](https://pibot.spac
 
 1. Open the `.dmg` and drag **Pi Bot** into the Applications folder.
 2. Open Pi Bot from Applications or Launchpad.
-3. Pi Bot has not been notarized by Apple yet. If macOS says it can't verify Pi Bot, first check that you downloaded it from the official site. If you choose to continue, try opening it once, then find Pi Bot under System Settings › Privacy & Security and click **Open Anyway**. See the [Apple Support instructions](https://support.apple.com/en-us/102445).
+3. Starting with 0.2.0, macOS releases are signed and notarized with an Apple Developer ID and open normally. When upgrading from an earlier build, choose **Always Allow** if macOS prompts for Keychain access, and re-enable Accessibility and Screen Recording in Settings › Computer use. For older unnotarized builds that say macOS can't verify Pi Bot, try opening it once and click **Open Anyway** under System Settings › Privacy & Security (see [Apple Support instructions](https://support.apple.com/en-us/102445)).
 
 Pi Bot normally has no Dock icon. After you close the window you find it in the menu bar (see [Tray and background](#tray-and-background)).
 

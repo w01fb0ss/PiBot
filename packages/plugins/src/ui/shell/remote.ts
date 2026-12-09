@@ -70,6 +70,7 @@ export function connectorError(error: unknown) {
     )
       return "connectors.settingPathOutsideRoot" as const;
     if (error.message === "source_changed") return "connectors.failure.source_changed" as const;
+    if (error.message === "plugin_skill_copy_failed") return "connectors.skillCopyFailed" as const;
     // A skill deleted elsewhere is a changed snapshot, not a bad configuration or preview.
     if (error.code === RpcErrorCodes.connectorStale || error.message === "skill_not_found")
       return "connectors.stale" as const;

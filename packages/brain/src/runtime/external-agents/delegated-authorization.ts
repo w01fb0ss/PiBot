@@ -1,4 +1,6 @@
+import { isAbsolute } from "node:path";
 import type { LocalToolCall } from "@pibot/agent";
+import { isSharedTempItem, type SandboxBlock } from "@pibot/execution";
 import {
   applyWindowsCommandConsent,
   applyYolo,
@@ -15,6 +17,8 @@ import type { ToolRunContext } from "../../core/local-types.ts";
 import { runYolo } from "../../core/yolo.ts";
 import type { LocalService } from "../../local-service.ts";
 import { prepareTool } from "../tools/local-prepare.ts";
+import { SandboxBlockRegistry } from "../tools/outside-sandbox.ts";
+import { markSandboxRerun, recordSandboxNotices } from "../tools/sandbox-notices.ts";
 
 export interface DelegatedDecision {
   allowed: boolean;
@@ -53,6 +57,8 @@ export async function authorizeDelegatedAction(
   options: {
     /** Windows: no sandbox around the agent; a command can never be allowed silently. */
     unisolated: boolean;
+    /** Managed Codex asks for commands even when ordinary read-only calls would pass. */
+    confirmReadOnlyCommand?: boolean;
     signal: AbortSignal;
     title(language: "zh" | "en"): string;
     /** The delegating Bot's run, whose topic shows the card (see `cardScope`). */
@@ -74,6 +80,20 @@ export async function authorizeDelegatedAction(
   };
   const judgeOnce = async (): Promise<PolicyResult> => {
     const prepared = await prepareTool(local, { ...context, signal }, call, signal);
+    if (
+      options.confirmReadOnlyCommand &&
+      !options.unisolated &&
+      call.tool === "run_command" &&
+      prepared.result.decision === "allow" &&
+      prepared.result.reason === "readonly_command"
+    ) {
+      const asks = explainPolicyResult(
+        { ...prepared.result, decision: "ask", reason: "permission_ask" },
+        "level",
+        "permission_ask",
+      );
+      return applyYolo(asks, runYolo(local, context));
+    }
     if (!options.unisolated || call.tool !== "run_command" || prepared.result.decision === "deny")
       return prepared.result;
     if (prepared.result.reason === WINDOWS_READ_ONLY) {
@@ -100,33 +120,47 @@ export async function authorizeDelegatedAction(
       { unisolatedCommands: true },
     );
   };
-  const result = await judge();
-  if (result.decision === "deny") return { allowed: false, reason: result.reason };
-  if (result.decision === "allow") {
-    auditAutoAllow(local, context, call, result);
-    return { allowed: true, reason: result.reason };
-  }
+  const decided = (result: PolicyResult): DelegatedDecision | undefined => {
+    if (result.decision === "deny") return { allowed: false, reason: result.reason };
+    if (result.decision === "allow") {
+      auditAutoAllow(local, context, call, result);
+      return { allowed: true, reason: result.reason };
+    }
+    return undefined;
+  };
+  // Settled without a card: no need to wait behind a card that is open.
+  const settled = decided(await judge());
+  if (settled) return settled;
   let answeredByYolo = false;
   const isolation =
     options.unisolated && call.tool === "run_command" && local.deps.platform === "win32"
       ? { available: false, reason: "windows_unisolated" }
       : { available: !options.unisolated };
-  const status = await local.approvals.request(
-    cardScope(context, options.cardContext, signal),
-    call,
-    options.cardContext ? { ...result, canRemember: false } : result,
-    isolation,
-    judge,
-    undefined,
-    {
-      requested() {},
-      resolved: (_approval, by) => {
-        answeredByYolo = by === "yolo";
+  const scope = cardScope(context, options.cardContext, signal);
+  const status = await queuedCard(local, scope, async () => {
+    // Judged again after the wait: the earlier card's answer (allow this round, a remembered
+    // grant) may already settle this request.
+    const result = await judge();
+    const now = decided(result);
+    if (now) return now;
+    return local.approvals.request(
+      scope,
+      call,
+      options.cardContext ? { ...result, canRemember: false } : result,
+      isolation,
+      judge,
+      undefined,
+      {
+        requested() {},
+        resolved: (_approval, by) => {
+          answeredByYolo = by === "yolo";
+        },
       },
-    },
-    undefined,
-    { title: options.title, facts: requestedFacts(call, result) },
-  );
+      undefined,
+      { title: options.title, facts: requestedFacts(call, result) },
+    );
+  });
+  if (typeof status !== "string") return status;
   if (
     status === "allowed" &&
     options.unisolated &&
@@ -138,21 +172,130 @@ export async function authorizeDelegatedAction(
   return { allowed: status === "allowed", reason: status === "allowed" ? "approved" : status };
 }
 
+export interface DelegatedReach {
+  /** Files the command changes outside the agent's folders. */
+  outsideWrites: readonly string[];
+  /** Websites the command names that the agent's own sandbox does not let through. */
+  domains: readonly string[];
+}
+
+/** The agent sandbox proxy's rule: `*.name` covers subdomains only, anything else one exact host. */
+function agentAllows(host: string, allowlist: readonly string[]) {
+  const name = host.toLowerCase().replace(/\.$/, "");
+  return allowlist.some((entry) => {
+    const allowed = entry.toLowerCase();
+    return allowed.startsWith("*.") ? name.endsWith(allowed.slice(1)) : name === allowed;
+  });
+}
+
 /**
- * Files a command would change outside the agent's folders, as Pi Bot's own command policy sees
- * them. A sandboxed agent's terminal can never write there (its sandbox is fixed at launch), so
- * allowing its request would only let it fail; Pi Bot runs such a command itself instead (owner
- * 2026-12-02). Empty when the command stays inside or policy refuses it outright.
+ * What a command reaches that a sandboxed agent's own terminal cannot, as Pi Bot's own command
+ * policy sees it: files outside the agent's folders, and websites outside the network allowlist
+ * its sandbox was launched with. That sandbox is fixed at launch, so allowing the agent's request
+ * would only let it fail; Pi Bot runs such a command itself instead (owner 2026-12-02). Both are
+ * empty when the command stays inside or policy refuses it outright. A command whose websites
+ * are unknown is not counted: there is nothing to name on a card or to limit the run to.
  */
-export async function delegatedOutsideWrites(
+export async function delegatedCommandReach(
+  local: LocalService,
+  context: ToolRunContext,
+  call: LocalToolCall,
+  /** Undefined: the caller does not know the agent's allowlist, so websites are not counted. */
+  agentNetwork: readonly string[] | undefined,
+  signal: AbortSignal,
+): Promise<DelegatedReach> {
+  if (call.tool !== "run_command") return { outsideWrites: [], domains: [] };
+  const { result } = await prepareTool(local, { ...context, signal }, call, signal);
+  if (result.decision === "deny") return { outsideWrites: [], domains: [] };
+  const domains =
+    agentNetwork && result.analysis?.network
+      ? [...new Set(result.analysis.domains)].filter((domain) => !agentAllows(domain, agentNetwork))
+      : [];
+  return { outsideWrites: result.outsideWrites ?? [], domains };
+}
+
+/**
+ * Whether a file change a sandboxed agent asks for lands outside the agent's folders, where its
+ * own process cannot write whatever a card allows (the sandbox is fixed at launch). False when
+ * policy refuses the change outright: the ordinary gate then refuses it with its own reason.
+ */
+export async function delegatedWriteOutside(
   local: LocalService,
   context: ToolRunContext,
   call: LocalToolCall,
   signal: AbortSignal,
-): Promise<readonly string[]> {
-  if (call.tool !== "run_command") return [];
+): Promise<boolean> {
+  if (call.tool !== "write_file") return false;
+  const { result } = await prepareTool(local, { ...context, signal }, call, signal);
+  return result.decision !== "deny" && !!result.path && !result.path.root;
+}
+
+/** How Pi Bot reruns an agent's command its sandbox refused: outside it, or with these writes. */
+export type DelegatedRerun = { outsideSandbox: true } | { writePaths: string[] };
+
+/**
+ * A sandboxed agent's own command that its sandbox refused while it ran. That sandbox is fixed at
+ * launch and never widens, so (owner 2026-12-05) Pi Bot shows the block in the chat as it does
+ * after a blocked command of its own Bots, and records it for exactly this command and folder in
+ * this run, so that Pi Bot's own rerun of the command (`rerun`) can offer the card a person
+ * confirms for that one run. No rerun when policy refuses the command, the block touches what
+ * stays closed even outside the sandbox (Pi Bot's data, other Bots, protected stores), the strict
+ * sandbox setting is on, or this platform has no run outside the sandbox (Windows runs agents
+ * unisolated). `noticed`: the chat already shows the block.
+ */
+export async function recordDelegatedSandboxBlock(
+  local: LocalService,
+  context: ToolRunContext,
+  call: LocalToolCall,
+  block: SandboxBlock,
+  signal: AbortSignal,
+): Promise<{
+  noticed: boolean;
+  rerun?: DelegatedRerun;
+  /** How Pi Bot's run ended, shown on the agent's step beside its block. */
+  finish?: (outcome: "done" | "failed" | "refused") => void;
+}> {
+  const command = call.input.command;
+  const cwd = call.input.cwd;
+  if (call.tool !== "run_command" || typeof command !== "string" || typeof cwd !== "string")
+    return { noticed: false };
+  context.sandboxBlocks ??= new SandboxBlockRegistry();
   const prepared = await prepareTool(local, { ...context, signal }, call, signal);
-  return prepared.result.decision === "deny" ? [] : (prepared.result.outsideWrites ?? []);
+  if (prepared.result.decision === "deny") return { noticed: false };
+  recordSandboxNotices(local, context, prepared, block);
+  const noticed = !!context.conversationId;
+  if (
+    new SettingsRepo(local.deps.db).get().strictSandbox === true ||
+    (local.deps.platform !== "darwin" && local.deps.platform !== "linux")
+  )
+    return { noticed };
+  const finish = (outcome: "done" | "failed" | "refused") =>
+    markSandboxRerun(local, context, { command, cwd }, prepared.cwd, outcome);
+  // A temp file the command's tool dropped into a temp folder shared with other runs (Apple's
+  // diff in /tmp, a sibling of Pi Bot's own temp folders) cannot be opened on its own. Beside
+  // writes the person can allow it must not turn the rerun into a run outside the sandbox; alone
+  // it stays a plain refusal, offered that way.
+  const routed = block.items.filter((item) => !isSharedTempItem(item));
+  const route: SandboxBlock = routed.some((item) => item.kind === "outside_workplace_write")
+    ? { kinds: [...new Set(routed.map((item) => item.kind))], items: routed }
+    : block;
+  if (context.sandboxBlocks.record({ command, cwd }, prepared.cwd, route))
+    return { noticed, rerun: { outsideSandbox: true }, finish };
+  if (block.kinds.includes("protected_path") || block.kinds.includes("protected_read"))
+    return { noticed };
+  // Only writes outside the agent's folders: Pi Bot's own outside-write card names each path.
+  // Device and process paths are never a place to open (policy cannot even resolve /dev/fd/N).
+  const writes = block.items
+    .filter(
+      (item) =>
+        item.kind === "outside_workplace_write" &&
+        isAbsolute(item.target) &&
+        !/^\/(?:dev|proc)\//.test(item.target),
+    )
+    .map((item) => item.target);
+  return writes.length
+    ? { noticed, rerun: { writePaths: [...new Set(writes)].slice(0, 8) }, finish }
+    : { noticed };
 }
 
 /**
@@ -196,18 +339,31 @@ export async function askForUnmappedAction(
     "boundary",
     reason,
   );
-  const status = await local.approvals.request(
-    cardScope(context, options.cardContext, options.signal),
-    call,
-    result,
-    windowsDirectRun ? { available: false, reason: "windows_unisolated" } : { available: true },
-    async () => result,
-    undefined,
-    undefined,
-    undefined,
-    { title: options.title },
+  const scope = cardScope(context, options.cardContext, options.signal);
+  const status = await queuedCard(local, scope, () =>
+    local.approvals.request(
+      scope,
+      call,
+      result,
+      windowsDirectRun ? { available: false, reason: "windows_unisolated" } : { available: true },
+      async () => result,
+      undefined,
+      undefined,
+      undefined,
+      { title: options.title },
+    ),
   );
   return { allowed: status === "allowed", reason: status === "allowed" ? "approved" : status };
+}
+
+/**
+ * A run shows one pending card at a time (the approvals table allows one per run and topic), and
+ * Pi Bot's own steps wait for theirs in this run's approval queue. An agent's request waits in the
+ * same queue: asked while another card of the run was open (Pi Bot's offer to rerun the agent's
+ * blocked command), creating its card failed and the request was refused without one.
+ */
+function queuedCard<T>(local: LocalService, scope: ToolRunContext, card: () => Promise<T>) {
+  return local.approvals.serial(scope.runId, scope.signal, card);
 }
 
 /**

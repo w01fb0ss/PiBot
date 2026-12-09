@@ -278,7 +278,9 @@ function MessageBody({
             <Text style={[type.body, { color: colors.danger }]}>
               {permissionFailure
                 ? chatPermissionFailureText(message.usage, !!agentFacts, shared)
-                : failureText(message.errorCode, t, shared)}
+                : message.errorCode === "image_unsupported" && agentFacts
+                  ? shared("errors.agentImageUnsupported", { agent: agentFacts.name })
+                  : failureText(message.errorCode, t, shared)}
             </Text>
             {technicalDetails && <ProviderFailureDetails text={technicalDetails} />}
           </View>

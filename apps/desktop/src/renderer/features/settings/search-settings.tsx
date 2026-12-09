@@ -25,10 +25,11 @@ const PROVIDERS = [
   "brave",
   "tavily",
   "keenable",
+  "you",
   "searxng",
 ] as const;
-const keyFree = (provider: SearchProvider): provider is "keyless" | "duckduckgo" | "bing" =>
-  provider === "keyless" || provider === "duckduckgo" || provider === "bing";
+const keyFree = (provider: SearchProvider): provider is "keyless" | "duckduckgo" | "bing" | "you" =>
+  provider === "keyless" || provider === "duckduckgo" || provider === "bing" || provider === "you";
 
 /** One compact link row on Settings › Models; opens the second-level search provider page. */
 export function SearchSettingsEntry({ onOpen }: { onOpen(button: HTMLElement): void }) {
@@ -162,6 +163,7 @@ export function SearchSettings({ embedded = false }: { embedded?: boolean } = {}
     return (await requirePeer(peer).call("search.getConfig", undefined)) ?? cfg;
   };
   const savedHere = config?.configured && config.provider === provider;
+  const keySavedHere = savedHere && (config.provider === "you" ? config.hasApiKey : true);
   const choose = (next: SearchProvider) => {
     setProvider(next);
     setKey("");
@@ -214,7 +216,10 @@ export function SearchSettings({ embedded = false }: { embedded?: boolean } = {}
           ))}
         </fieldset>
       </SettingsRow>
-      {(provider === "brave" || provider === "tavily" || provider === "keenable") && (
+      {(provider === "brave" ||
+        provider === "tavily" ||
+        provider === "keenable" ||
+        provider === "you") && (
         <form
           className={layoutStyles.row}
           onSubmit={(event) => {
@@ -227,13 +232,42 @@ export function SearchSettings({ embedded = false }: { embedded?: boolean } = {}
             aria-label={t("models.apiKey")}
             type="password"
             autoComplete="new-password"
-            placeholder={savedHere ? t("search.keySaved") : t("models.apiKey")}
+            placeholder={keySavedHere ? t("search.keySaved") : t("models.apiKey")}
             value={key}
             disabled={disabled}
             onChange={(e) => setKey(e.target.value)}
             onBlur={commitKey}
           />
         </form>
+      )}
+      {provider === "you" && keySavedHere && (
+        <SettingsLine
+          action={
+            <Button
+              variant="secondary"
+              className={layoutStyles.small}
+              disabled={disabled}
+              aria-label={t("search.clearKey")}
+              onClick={() =>
+                void task.run(async () => {
+                  const cfg = await writeCredential(() =>
+                    requirePeer(peer).call("search.setConfig", {
+                      provider: "you",
+                      clearApiKey: true,
+                    }),
+                  );
+                  const final = await consent(cfg);
+                  if (scope.current.active && scope.current.peer === peer) setConfig(final);
+                  setKey("");
+                })
+              }
+            >
+              {t("search.clearKeyShort")}
+            </Button>
+          }
+        >
+          {t("search.clearKey")}
+        </SettingsLine>
       )}
       {provider === "searxng" && (
         <form

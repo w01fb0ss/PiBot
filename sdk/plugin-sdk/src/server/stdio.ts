@@ -11,6 +11,7 @@ import {
   ConnectorNativeError,
   type ConnectorRemoteTool,
   connectorNativeDiagnostics,
+  type PluginSignInStatus,
 } from "@pibot/protocol-base";
 import { z } from "zod";
 import { openNativeConnection } from "../native/driver.ts";
@@ -21,13 +22,43 @@ export interface PluginSecrets {
   delete(name: string): Promise<void>;
 }
 
+export type PluginAuditEvent =
+  | "runtime_installed"
+  | "runtime_install_failed"
+  | "runtime_tampered"
+  | "runtime_disconnected"
+  | "runtime_operation";
+
+/** Interactive sign-in handler implemented by trusted built-in stdio plugins with `auth: "plugin"`. */
+export interface PluginSignInController {
+  status(signal: AbortSignal): Promise<PluginSignInStatus>;
+  start(input: { force?: boolean }, signal: AbortSignal): Promise<PluginSignInStatus>;
+  poll(signal: AbortSignal): Promise<PluginSignInStatus>;
+  signOut(input: { removeRuntime?: boolean }, signal: AbortSignal): Promise<PluginSignInStatus>;
+}
+
 export interface PluginHost {
   enabledTools(): Promise<string[]>;
   openExternal(url: string): Promise<void>;
   startOAuthCallback(state: string): Promise<{ session: string; redirectUri: string }>;
   waitOAuthCallback(session: string): Promise<{ code: string }>;
   cancelOAuthCallback(): Promise<void>;
+  /** Record a structured, output-free lifecycle or operation audit event on the host. */
+  audit(input: {
+    kind: "changed" | "called";
+    event: PluginAuditEvent;
+    operation?: string;
+    resultCode?: string;
+    durationMs?: number;
+  }): Promise<void>;
 }
+
+const signInParamsSchema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("status") }),
+  z.strictObject({ action: z.literal("start"), force: z.boolean().optional() }),
+  z.strictObject({ action: z.literal("poll") }),
+  z.strictObject({ action: z.literal("signOut"), removeRuntime: z.boolean().optional() }),
+]);
 
 export function createStdioServer(name: string, version = "0.0.1") {
   return {
@@ -92,7 +123,9 @@ export async function serveStdio(input: {
     signal: AbortSignal;
     secrets: PluginSecrets;
     host: PluginHost;
-  }): Promise<import("@pibot/protocol-base").ConnectorConnection>;
+  }): Promise<
+    import("@pibot/protocol-base").ConnectorConnection & { signIn?: PluginSignInController }
+  >;
   native?: {
     app: string;
     tools: readonly ConnectorRemoteTool[];
@@ -169,9 +202,15 @@ export async function serveStdio(input: {
         { signal: lifetime.signal },
       );
     },
+    audit: async (event) => {
+      await server.server.request({ method: "pibot/audit", params: event }, z.object({}), {
+        timeout: 10_000,
+        signal: lifetime.signal,
+      });
+    },
   };
   delete process.env.PIBOT_MCP_TOKEN;
-  let connection: ConnectorConnection | undefined;
+  let connection: (ConnectorConnection & { signIn?: PluginSignInController }) | undefined;
   const closeConnection = () => {
     const current = connection;
     connection = undefined;
@@ -312,6 +351,35 @@ export async function serveStdio(input: {
       pending.delete(work);
     }
   });
+  server.server.setRequestHandler(
+    "pibot/sign-in",
+    { params: signInParamsSchema },
+    async (params, context) => {
+      const work = (async () => {
+        await ready();
+        const signIn = connection?.signIn;
+        if (!signIn) throw new ProtocolError(-32601, "plugin_sign_in_unsupported");
+        const signal = AbortSignal.any([lifetime.signal, context.mcpReq.signal]);
+        signal.throwIfAborted();
+        switch (params.action) {
+          case "status":
+            return await signIn.status(signal);
+          case "start":
+            return await signIn.start({ force: params.force }, signal);
+          case "poll":
+            return await signIn.poll(signal);
+          case "signOut":
+            return await signIn.signOut({ removeRuntime: params.removeRuntime }, signal);
+        }
+      })();
+      pending.add(work);
+      try {
+        return await work;
+      } finally {
+        pending.delete(work);
+      }
+    },
+  );
   let closing: Promise<void> | undefined;
   const close = () => {
     lifetime.abort();

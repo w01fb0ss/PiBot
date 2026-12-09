@@ -1,5 +1,13 @@
 // Desktop clients and the import worker share a content-free preview and progress contract.
-import { IdSchema, MemoryCategorySchema, MemorySchema } from "@pibot/protocol-base";
+import {
+  IdSchema,
+  MemoryCategorySchema,
+  type MemoryLayer,
+  MemoryLayerSchema,
+  MemorySchema,
+  type MemoryTier,
+  MemoryTierSchema,
+} from "@pibot/protocol-base";
 import { z } from "zod";
 
 export const ImportSourceSchema = z.enum([
@@ -25,6 +33,8 @@ export const LocalImportSourceSchema = z.enum([
 export type LocalImportSource = z.infer<typeof LocalImportSourceSchema>;
 
 export const MAX_IMPORT_SELECTION = 50;
+/** Memories one review can carry; reference space lets a whole notebook come in at once. */
+export const MAX_IMPORT_MEMORIES = 500;
 
 const count = z.number().int().nonnegative().safe();
 const memoryScope = z.enum(["user", "bot", "persona"]);
@@ -81,15 +91,40 @@ const preview = ImportCountsSchema.extend({
 });
 export type ImportPreview = z.infer<typeof preview>;
 
-/** "user" is 关于你 (every Bot can use it); a Bot id keeps the memory for that Bot only. */
-export const ImportMemoryTargetSchema = z.union([z.literal("user"), IdSchema]);
+const PROJECT_TARGET = "project:";
+/**
+ * The project memory of a source project imported in the same batch, named by its project key:
+ * the brain resolves that project's work folder when it writes, so no path crosses the boundary.
+ */
+export const ImportProjectTargetSchema = z
+  .string()
+  .regex(/^project:[\s\S]{1,160}$/u) as z.ZodType<`project:${string}`>;
+/**
+ * "user" is 关于你 (every Bot can use it); a Bot id keeps the memory for that Bot only; a project
+ * target keeps it for every Bot working in that project's folder.
+ */
+export const ImportMemoryTargetSchema = z.union([
+  z.literal("user"),
+  IdSchema,
+  ImportProjectTargetSchema,
+]);
 export type ImportMemoryTarget = z.infer<typeof ImportMemoryTargetSchema>;
+export const importProjectTarget = (key: string): `project:${string}` => `${PROJECT_TARGET}${key}`;
+/** The project key of a project target, or undefined for 关于你 and Bot targets. */
+export const importTargetProject = (target: string) =>
+  target.startsWith(PROJECT_TARGET) ? target.slice(PROJECT_TARGET.length) : undefined;
 const planMemory = z.strictObject({
   id: IdSchema,
   text: MemorySchema.shape.text,
   /** Preferences and personal facts default to 关于你, ways of working to the responsible Bot. */
   kind: z.enum(["preference", "method"]),
   project: ImportProjectKeySchema.optional(),
+  /** Where the program rules put it before space is counted; the review can switch it. */
+  layer: MemoryLayerSchema.optional(),
+  /** Fill order for resident space (hard rules, then preferences, then ways of working). */
+  tier: MemoryTierSchema.optional(),
+  /** Higher is newer; the same order the import uses to keep the newest when space runs out. */
+  order: z.number().int().nonnegative().optional(),
   /** Destinations that already know this memory; any other destination would add it. */
   known: z
     .array(
@@ -114,9 +149,28 @@ export const ImportFolderTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("home") }),
 ]);
 export type ImportFolderTarget = z.infer<typeof ImportFolderTargetSchema>;
+const layerSpace = z.strictObject({
+  entries: count,
+  chars: count,
+});
+export type ImportLayerSpace = {
+  resident: z.infer<typeof layerSpace>;
+  reference: z.infer<typeof layerSpace>;
+};
 const plan = z.strictObject({
   reviewId: IdSchema,
-  memories: z.array(planMemory).max(100),
+  memories: z.array(planMemory).max(MAX_IMPORT_MEMORIES),
+  /** Room left in each destination at review time; the import counts again when it writes. */
+  space: z
+    .array(
+      z.strictObject({
+        target: ImportMemoryTargetSchema,
+        resident: layerSpace,
+        reference: layerSpace,
+      }),
+    )
+    .max(201)
+    .optional(),
   omitted: count,
   /** A short excerpt of the custom instructions; the role comparison shows the full text. */
   instructions: z.string().max(400).optional(),
@@ -181,6 +235,10 @@ export const ImportStatusSchema = ImportCountsSchema.extend({
     })
     .optional(),
   memories: count.optional(),
+  /** Of `memories`, the ones saved as reference notes. */
+  referenceMemories: count.optional(),
+  /** Reviewed memories that did not fit even the reference space and were not saved. */
+  skippedMemories: count.optional(),
   persona: z.literal(true).optional(),
   /** AGENTS.md files the batch wrote. */
   projectFiles: count.optional(),
@@ -360,8 +418,15 @@ export const ImportMethods = {
         .strictObject({
           reviewId: IdSchema,
           items: z
-            .array(z.strictObject({ id: IdSchema, target: ImportMemoryTargetSchema }))
-            .max(100),
+            .array(
+              z.strictObject({
+                id: IdSchema,
+                target: ImportMemoryTargetSchema,
+                /** The layer shown in the review; resident still falls back to reference when full. */
+                layer: MemoryLayerSchema.optional(),
+              }),
+            )
+            .max(MAX_IMPORT_MEMORIES),
         })
         .optional(),
       /** The compared role (import.reviewMemories, scope "persona") for that Bot. */
@@ -386,3 +451,65 @@ export const ImportMethods = {
 } as const;
 
 export const ImportEvents = { "import.progress": ImportStatusSchema } as const;
+
+const tierRank: Record<MemoryTier, number> = {
+  constraint: 0,
+  preference: 1,
+  procedural: 2,
+  reference: 3,
+};
+export type LayerCandidate = {
+  id: string;
+  /** Characters, counted like the database counts note length. */
+  chars: number;
+  layer: MemoryLayer;
+  tier: MemoryTier;
+  order: number;
+};
+export type LayerPlan = {
+  layers: Map<string, MemoryLayer | "skipped">;
+  /** Asked for resident but there was no room left. */
+  overflow: Set<string>;
+};
+
+/**
+ * Places candidates for one destination (program rules only, the same in the review and when the
+ * import writes): resident requests fill the resident room in tier order, newer then shorter first;
+ * what does not fit goes to reference; reference keeps the newest and skips the rest.
+ */
+export function planMemoryLayers(
+  items: readonly LayerCandidate[],
+  space: ImportLayerSpace,
+): LayerPlan {
+  const layers = new Map<string, MemoryLayer | "skipped">();
+  const overflow = new Set<string>();
+  const resident = { ...space.resident };
+  const wanted = items
+    .filter((item) => item.layer === "resident")
+    .sort(
+      (a, b) =>
+        tierRank[a.tier] - tierRank[b.tier] ||
+        b.order - a.order ||
+        a.chars - b.chars ||
+        (a.id < b.id ? -1 : 1),
+    );
+  for (const item of wanted) {
+    if (resident.entries > 0 && item.chars <= resident.chars) {
+      resident.entries--;
+      resident.chars -= item.chars;
+      layers.set(item.id, "resident");
+    } else overflow.add(item.id);
+  }
+  const reference = { ...space.reference };
+  const rest = items
+    .filter((item) => !layers.has(item.id))
+    .sort((a, b) => b.order - a.order || (a.id < b.id ? -1 : 1));
+  for (const item of rest) {
+    if (reference.entries > 0 && item.chars <= reference.chars) {
+      reference.entries--;
+      reference.chars -= item.chars;
+      layers.set(item.id, "reference");
+    } else layers.set(item.id, "skipped");
+  }
+  return { layers, overflow };
+}

@@ -1,8 +1,16 @@
-import { auditFactRows, auditGroup, auditResult, auditSummary } from "@pibot/client-core";
+import {
+  auditFactRows,
+  auditGroup,
+  auditResult,
+  auditSummary,
+  runOriginFacts,
+  storedRunOrigin,
+} from "@pibot/client-core";
 import type { AuditEntry } from "@pibot/protocol";
 import { useAction, useNavigation, useRpc, useSettings } from "@pibot/renderer-kit";
 import { Button, Chip, Icon } from "@pibot/ui";
 import { useEffect, useState } from "react";
+import { useRunReceipt } from "../receipt/receipt-store.ts";
 import { RunLogButton } from "../run-log/Viewer.tsx";
 import styles from "./audit.module.css";
 import { auditCommandSource, locateAuditConversation } from "./links.ts";
@@ -51,7 +59,17 @@ export function AuditDetails({
   }, [peer, entry, loadedSource, revision]);
   const detail = { ...context.source?.detail, ...entry.detail };
   const enriched = { ...entry, detail };
-  const facts = auditFactRows(enriched, t, botName);
+  const receipt = useRunReceipt(peer, entry.runId ?? undefined).data;
+  const facts = [
+    ...runOriginFacts(
+      {
+        origin: storedRunOrigin(entry.detail, entry.detail.originDeviceName),
+        runnerDevice: receipt?.runnerDevice,
+      },
+      t,
+    ),
+    ...auditFactRows(enriched, t, botName),
+  ];
   const content = auditSummary(enriched, t, { botName });
   const group = auditGroup(entry);
   const result = auditResult(entry, t);
@@ -86,9 +104,11 @@ export function AuditDetails({
         <Chip tone={activityMark(group).tone}>
           {t(group === "identity" ? "audit.kind.oauth.changed" : `activity.kind.${group}`)}
         </Chip>
-        <span className={styles.result} data-tone={result.tone}>
-          {result.text}
-        </span>
+        {result.text && (
+          <span className={styles.result} data-tone={result.tone}>
+            {result.text}
+          </span>
+        )}
       </div>
       <pre>{content}</pre>
       <dl className={styles.facts}>

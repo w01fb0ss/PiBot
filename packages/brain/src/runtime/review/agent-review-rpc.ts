@@ -22,7 +22,7 @@ export function registerAgentReviewRpc(
   handle("deliveryEvidence.list", ({ botId, conversationId, ...page }) =>
     evidence.list({ botId, conversationId }, page, signal()),
   );
-  handle("deliveryEvidence.get", ({ botId, conversationId, id }) =>
-    evidence.get({ botId, conversationId }, id, signal()),
+  handle("deliveryEvidence.get", ({ botId, conversationId, id, includeCommand }) =>
+    evidence.get({ botId, conversationId }, id, signal(), includeCommand),
   );
 }

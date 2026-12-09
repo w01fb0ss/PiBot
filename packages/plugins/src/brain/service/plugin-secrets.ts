@@ -55,17 +55,66 @@ export function createPluginSecrets(store: SecretStore, registerSecret?: (value:
   };
 }
 
-/** Consume only the private request method; secret responses never enter MCP tool results. */
+/**
+ * Multiplexes private `pibot/*` JSON-RPC calls alongside MCP on a trusted stdio stream:
+ * - plugin -> host callbacks (`pibot/secrets`, `pibot/oauth-loopback`, `pibot/enabled-tools`,
+ *   `pibot/open-external`, `pibot/audit`) never reach the MCP client
+ * - host -> plugin requests (such as `pibot/sign-in`) use distinct `pibot-host-*` ids whose
+ *   responses are intercepted before the MCP client sees them.
+ */
 export function pluginSecretStream(
   stream: ConnectorStream,
   handle: (input: unknown) => Promise<unknown>,
   signal: AbortSignal,
-): ConnectorStream {
+): ConnectorStream & {
+  request(method: string, params: unknown, requestSignal: AbortSignal): Promise<unknown>;
+} {
+  let seq = 0;
+  const pending = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+  const failAll = (reason: string) => {
+    for (const [id, entry] of pending) {
+      pending.delete(id);
+      entry.reject(new Error(reason));
+    }
+  };
+  stream.onClose(() => failAll("plugin_stream_closed"));
   return {
     ...stream,
     write: stream.write.bind(stream),
     close: stream.close.bind(stream),
     onClose: stream.onClose.bind(stream),
+    request(method, params, requestSignal) {
+      if (requestSignal.aborted) return Promise.reject(new Error("aborted"));
+      const id = `pibot-host-${++seq}`;
+      return new Promise((resolve, reject) => {
+        const onAbort = () => {
+          pending.delete(id);
+          reject(new Error("aborted"));
+        };
+        requestSignal.addEventListener("abort", onAbort, { once: true });
+        pending.set(id, {
+          resolve: (value) => {
+            requestSignal.removeEventListener("abort", onAbort);
+            resolve(value);
+          },
+          reject: (error) => {
+            requestSignal.removeEventListener("abort", onAbort);
+            reject(error);
+          },
+        });
+        void stream
+          .write(JSON.stringify({ jsonrpc: "2.0", id, method, params }), requestSignal)
+          .catch((error) => {
+            const entry = pending.get(id);
+            if (!entry) return;
+            pending.delete(id);
+            entry.reject(error instanceof Error ? error : new Error("plugin_request_failed"));
+          });
+      });
+    },
     onMessage(listener) {
       return stream.onMessage((message) => {
         let parsed: Record<string, unknown>;
@@ -76,11 +125,30 @@ export function pluginSecretStream(
           return;
         }
         if (
+          typeof parsed?.id === "string" &&
+          parsed.method === undefined &&
+          pending.has(parsed.id)
+        ) {
+          const entry = pending.get(parsed.id);
+          pending.delete(parsed.id);
+          if ("error" in parsed && parsed.error && typeof parsed.error === "object") {
+            const msg =
+              typeof (parsed.error as { message?: unknown }).message === "string"
+                ? (parsed.error as { message: string }).message
+                : "plugin_request_failed";
+            entry?.reject(new Error(msg));
+          } else {
+            entry?.resolve(parsed.result);
+          }
+          return;
+        }
+        if (
           ![
             "pibot/secrets",
             "pibot/oauth-loopback",
             "pibot/enabled-tools",
             "pibot/open-external",
+            "pibot/audit",
           ].includes(String(parsed?.method))
         ) {
           listener(message);

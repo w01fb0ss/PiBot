@@ -115,7 +115,12 @@ export async function resumeRun(
   if (persisted && !workflow)
     throw new RpcError(RpcErrorCodes.invalidParams, "resume_workflow_unavailable");
   const journal = local.toolJournal.repo;
-  const goal = run.sessionFile ? "" : savedGoal(service, run);
+  const eventText = run.sessionFile ? undefined : service.eventRecoveryText?.(run);
+  const goal = run.sessionFile
+    ? ""
+    : eventText
+      ? savedGoalPrompt(local.deps.redactor.redact(eventText).slice(0, 16_000))
+      : savedGoal(service, run);
   const plan: ResumePlan = {
     root,
     note: resumeNote(journal.uncertain(run.id, RESUME_NOTE_CALLS), journal.uncertainCount(run.id)),
