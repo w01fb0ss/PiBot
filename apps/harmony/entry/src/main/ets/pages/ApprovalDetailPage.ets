@@ -30,6 +30,13 @@ struct ApprovalDetailPage {
     return resolveColors(this.colorMode);
   }
 
+  // Offline: nothing was sent, so say so instead of a generic permission error.
+  private failureNotice(): string {
+    const path = PiBotStore.get().connectionPath;
+    const online = path === 'lan' || path === 'punched' || path === 'direct' || path === 'relay';
+    return online ? t('denied') : t('approvalsOffline');
+  }
+
   aboutToAppear(): void {
     const params = router.getParams() as ApprovalParams | undefined;
     if (params) {
@@ -262,8 +269,12 @@ struct ApprovalDetailPage {
                     .fontColor(this.colors().danger)
                     .onClick(async () => {
                       if (this.card) {
-                        await PiBotStore.get().decideApproval(this.card, 'deny');
-                        router.back();
+                        const ok = await PiBotStore.get().decideApproval(this.card, 'deny');
+                        if (ok) {
+                          router.back();
+                        } else {
+                          this.statusNotice = this.failureNotice();
+                        }
                       }
                     })
                   Button(this.card.riskLevel === 'dangerous' ? t('faceConfirm') : t('allow'))
@@ -282,7 +293,7 @@ struct ApprovalDetailPage {
                         if (ok) {
                           router.back();
                         } else {
-                          this.statusNotice = t('denied');
+                          this.statusNotice = this.failureNotice();
                         }
                       }
                     })
@@ -299,8 +310,12 @@ struct ApprovalDetailPage {
                     .fontColor(this.colors().accent)
                     .onClick(async () => {
                       if (this.card) {
-                        await PiBotStore.get().decideApproval(this.card, 'allow_remember');
-                        router.back();
+                        const ok = await PiBotStore.get().decideApproval(this.card, 'allow_remember');
+                        if (ok) {
+                          router.back();
+                        } else {
+                          this.statusNotice = this.failureNotice();
+                        }
                       }
                     })
                 }

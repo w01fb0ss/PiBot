@@ -1441,12 +1441,6 @@ importers:
 
   packages/mobile-core:
     dependencies:
-      '@pibot/client-core':
-        specifier: workspace:0.0.0
-        version: link:../client-core
-      '@pibot/i18n':
-        specifier: workspace:0.0.0
-        version: link:../i18n
       '@pibot/link':
         specifier: workspace:0.0.0
         version: link:../link

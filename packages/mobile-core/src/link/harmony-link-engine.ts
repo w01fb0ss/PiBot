@@ -34,16 +34,28 @@ import {
   rtcCandidateType,
   rtcPathStats,
   type SocketConstructor,
+  type SocketEvent,
   type SocketLike,
   safetyCode,
   sharedSecret,
   unbase64,
 } from "@pibot/link";
-import { LAN_PROLOGUE, lanPathSession, signalingWire } from "@pibot/link/lan";
-import { lanSocket } from "@pibot/link/lan-socket";
 import { Events, Methods } from "@pibot/protocol";
 import { createPeer, type Port } from "@pibot/protocol-base";
 import { z } from "zod";
+import { createLenient, lenientEvents, lenientMethods } from "./lenient.ts";
+
+// Stored credential written at pairing time; parsed at the boundary before any key material is used.
+const StoredCredentialSchema = z.object({
+  seed: z.string().min(1).max(128),
+  roomKey: z.string().min(1).max(128),
+  publicKey: z.string().min(1).max(128),
+  relay: z
+    .string()
+    .regex(/^wss?:\/\//)
+    .max(512),
+  lanAddresses: z.array(z.string().max(256)).max(12).optional(),
+});
 
 // Minimal polyfills for HarmonyOS ArkCompiler JS engine if any Web standard global is absent.
 function ensureGlobals(randomBytes?: RandomBytes): void {
@@ -215,7 +227,7 @@ function makeSocketConstructor(factory: HarmonySocketFactory): SocketConstructor
     readyState = 0;
     bufferedAmount = 0;
     private readonly raw: HarmonyRawSocket;
-    private readonly listeners = new Map<string, Set<(event: unknown) => void>>();
+    private readonly listeners = new Map<string, Set<(event: SocketEvent) => void>>();
 
     constructor(url: string) {
       this.raw = factory(url);
@@ -248,7 +260,7 @@ function makeSocketConstructor(factory: HarmonySocketFactory): SocketConstructor
       this.raw.close(code, reason);
     }
 
-    addEventListener(type: string, listener: (event: unknown) => void): void {
+    addEventListener(type: string, listener: (event: SocketEvent) => void): void {
       let set = this.listeners.get(type);
       if (!set) {
         set = new Set();
@@ -257,14 +269,14 @@ function makeSocketConstructor(factory: HarmonySocketFactory): SocketConstructor
       set.add(listener);
     }
 
-    removeEventListener(type: string, listener: (event: unknown) => void): void {
+    removeEventListener(type: string, listener: (event: SocketEvent) => void): void {
       this.listeners.get(type)?.delete(listener);
     }
 
     private dispatch(type: string, event: unknown): void {
       const set = this.listeners.get(type);
       if (!set) return;
-      for (const fn of [...set]) fn(event);
+      for (const fn of [...set]) fn(event as SocketEvent);
     }
   } as unknown as SocketConstructor;
 }
@@ -811,190 +823,6 @@ function sanitizeLanUrls(raw: unknown): string[] {
   return out;
 }
 
-async function openLanAddress(
-  WebSocket: SocketConstructor,
-  url: string,
-  credSeedB64: string,
-  remoteStatic: Uint8Array,
-  randomBytes: RandomBytes,
-  createRtcPeer: RtcPeerFactory,
-  signal: AbortSignal,
-  onLog?: (msg: string) => void,
-): Promise<{ port: Port; closed: AbortSignal; close(): void }> {
-  const socket = new WebSocket(url);
-  let lastWsErr = "";
-  const onErr = (ev: unknown) => {
-    const msg = (ev as { message?: string } | null)?.message ?? "";
-    if (msg) lastWsErr = msg;
-  };
-  socket.addEventListener("error", onErr);
-  const wire = lanSocket(socket, signal, () => {});
-  const seed = unbase64(credSeedB64, 32);
-  const keys = endpointKeys(seed);
-  seed.fill(0);
-  let stage = "ws_open";
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const stop = () => {
-        cleanup();
-        reject(new Error(lastWsErr ? `ws_err:${lastWsErr}` : "lan_socket_closed"));
-      };
-      const open = () => {
-        cleanup();
-        resolve();
-      };
-      const cleanup = () => {
-        socket.removeEventListener("open", open);
-        socket.removeEventListener("error", onErr);
-        wire.transport.closed.removeEventListener("abort", stop);
-      };
-      socket.addEventListener("open", open);
-      wire.transport.closed.addEventListener("abort", stop, { once: true });
-      if (wire.transport.closed.aborted) stop();
-    });
-    stage = "noise";
-    const channel = await establishNoise(wire.transport, {
-      role: "initiator",
-      staticSecret: keys.dhSecret,
-      remoteStatic,
-      random: randomBytes,
-      prologue: LAN_PROLOGUE,
-      signal,
-      timeoutMs: 4_000,
-    });
-    stage = "lan_session";
-    const encPort = encryptedPort(channel, wire.transport, { signal });
-    const session = await lanPathSession({
-      relay: signalingWire({
-        port: encPort,
-        closed: wire.transport.closed,
-        close: async () => {
-          encPort.dispose?.();
-          await wire.close().catch(() => {});
-        },
-      }),
-      role: "initiator",
-      signal,
-      reconnect: async () => {
-        throw new Error("lan_signaling_closed");
-      },
-      async direct(sigPort: Port, active: AbortSignal): Promise<LinkWire> {
-        stage = "webrtc_negotiate";
-        onLog?.("lan.stage=webrtc_negotiate");
-        const data = await negotiateDirect({
-          port: sigPort,
-          createPeer: createRtcPeer,
-          role: "initiator",
-          signal: active,
-        });
-        stage = "direct_noise";
-        onLog?.("lan.stage=direct_noise");
-        const directSeed = unbase64(credSeedB64, 32);
-        const identity = endpointKeys(directSeed);
-        directSeed.fill(0);
-        try {
-          const { channel: directChannel, transport } = await establishDirectNoise(data, {
-            role: "initiator",
-            staticSecret: identity.dhSecret,
-            remoteStatic,
-            random: randomBytes,
-            signal: active,
-          });
-          const encrypted = encryptedPort(directChannel, transport, { signal: active });
-          return {
-            port: encrypted,
-            closed: transport.closed,
-            pathKind: data.pathKind,
-            close: async () => {
-              encrypted.dispose?.();
-            },
-          };
-        } finally {
-          destroyEndpoint(identity);
-        }
-      },
-    });
-    const current = session.current();
-    return {
-      port: current.port,
-      closed: session.closed,
-      close: () => {
-        void session.close("closed");
-      },
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    await wire.close().catch(() => {});
-    throw new Error(`${stage}:${msg}`);
-  } finally {
-    destroyEndpoint(keys);
-  }
-}
-
-async function tryConnectLan(
-  WebSocket: SocketConstructor,
-  urls: string[],
-  credSeedB64: string,
-  remoteStatic: Uint8Array,
-  randomBytes: RandomBytes,
-  createRtcPeer: RtcPeerFactory,
-  onLog?: (msg: string) => void,
-): Promise<{ port: Port; closed: AbortSignal; close(): void } | null> {
-  if (urls.length === 0) return null;
-  const raceUrls = urls.slice(0, 4);
-  onLog?.(`lan.try count=${raceUrls.length} first=${raceUrls[0].split("/link/")[0]}`);
-  const controllers = raceUrls.map(() => new AbortController());
-  return await new Promise((resolve) => {
-    let settled = false;
-    let remaining = raceUrls.length;
-    const deadline = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      onLog?.("lan.timeout");
-      for (const c of controllers) c.abort();
-      resolve(null);
-    }, 5_000);
-
-    for (let i = 0; i < raceUrls.length; i++) {
-      const idx = i;
-      const url = raceUrls[idx];
-      openLanAddress(
-        WebSocket,
-        url,
-        credSeedB64,
-        remoteStatic,
-        randomBytes,
-        createRtcPeer,
-        controllers[idx].signal,
-        onLog,
-      )
-        .then((conn) => {
-          if (settled) {
-            conn.close();
-            return;
-          }
-          settled = true;
-          clearTimeout(deadline);
-          for (let j = 0; j < controllers.length; j++) {
-            if (j !== idx) controllers[j].abort();
-          }
-          onLog?.(`lan.ok host=${url.split("/link/")[0]}`);
-          resolve(conn);
-        })
-        .catch((err: unknown) => {
-          const msg = err instanceof Error ? err.message : String(err);
-          onLog?.(`lan.err host=${url.split("/link/")[0]} err=${msg}`);
-          remaining--;
-          if (!settled && remaining <= 0) {
-            settled = true;
-            clearTimeout(deadline);
-            resolve(null);
-          }
-        });
-    }
-  });
-}
-
 export async function connectEncryptedSession(
   credentialJson: string,
   createSocket: HarmonySocketFactory,
@@ -1006,13 +834,7 @@ export async function connectEncryptedSession(
   onPathChange?: (path: "lan" | "punched" | "direct" | "relay") => void,
 ): Promise<EncryptedSessionHandle> {
   ensureGlobals(randomBytes);
-  const cred = JSON.parse(credentialJson) as {
-    seed: string;
-    roomKey: string;
-    publicKey: string;
-    relay: string;
-    lanAddresses?: unknown;
-  };
+  const cred = StoredCredentialSchema.parse(JSON.parse(credentialJson));
   const seed = unbase64(cred.seed, 32);
   const keys = endpointKeys(seed);
   seed.fill(0);
@@ -1086,18 +908,37 @@ export async function connectEncryptedSession(
     }
   };
 
-  const initialRelay = await openRelayWire(sessionAbort.signal);
+  // Any failure before the handle is returned must wipe key material and release the relay.
+  let initialRelay: LinkWire | undefined;
+  const failSetup = (err: unknown): never => {
+    sessionAbort.abort();
+    try {
+      if (pathSession) void pathSession.close("user");
+      else if (initialRelay) void initialRelay.close();
+    } finally {
+      destroyEndpoint(keys);
+      key.fill(0);
+    }
+    throw err;
+  };
+  try {
+    initialRelay = await openRelayWire(sessionAbort.signal);
+  } catch (err) {
+    return failSetup(err);
+  }
+  const relayWire: LinkWire = initialRelay;
 
   let directFailures = 0;
 
   if (rtcPeerFactory) {
     pathSession = new PathSession({
-      relay: initialRelay,
+      relay: relayWire,
       reconnect: (active: AbortSignal, period?: number) => openRelayWire(active, period),
       signal: sessionAbort.signal,
       role: "initiator",
       onEvent: (ev) => {
-        onLog?.(`path.${ev.event}:${ev.path ?? ""}${ev.reason ? `(${ev.reason})` : ""}`);
+        const info = ev as { event: string; path?: string; reason?: string };
+        onLog?.(`path.${info.event}:${info.path ?? ""}${info.reason ? `(${info.reason})` : ""}`);
       },
       async direct(sigPort: Port, active: AbortSignal): Promise<LinkWire> {
         if (directFailures >= 2) {
@@ -1152,31 +993,24 @@ export async function connectEncryptedSession(
     closeTransport = () => {
       detachActive?.();
       sessionAbort.abort();
-      void pathSession?.close("closed");
+      void pathSession?.close("user");
     };
   } else {
-    bindPort(initialRelay.port);
-    closedSignal = initialRelay.closed;
+    bindPort(relayWire.port);
+    closedSignal = relayWire.closed;
     closeTransport = () => {
       detachActive?.();
       sessionAbort.abort();
-      void initialRelay.close();
+      void relayWire.close();
     };
   }
 
-  // Accept extra fields from newer/older desktop builds instead of failing strict Zod validation.
-  const lenientMethods: Record<string, { params: z.ZodTypeAny; result: z.ZodTypeAny }> = {};
-  for (const [name, def] of Object.entries(Methods)) {
-    lenientMethods[name] = { params: def.params, result: z.any() };
-  }
-  const lenientEvents: Record<string, z.ZodTypeAny> = {};
-  for (const name of Object.keys(Events)) {
-    lenientEvents[name] = z.any();
-  }
-  const peer = createPeer(switchingPort, { methods: lenientMethods, events: lenientEvents });
-
-  closedSignal.addEventListener("abort", () => {
-    onClosed("disconnected");
+  // Same reading rules as apps/mobile: unknown keys from a newer desktop are stripped, known
+  // fields keep their schema checks; requests the phone sends stay strict.
+  const lenient = createLenient();
+  const peer = createPeer(switchingPort, {
+    methods: lenientMethods(Methods, lenient),
+    events: lenientEvents(Events, lenient),
   });
 
   // Forward key real-time desktop events to ArkTS UI.
@@ -1203,27 +1037,29 @@ export async function connectEncryptedSession(
     }
   }
 
-  const self = (await (
-    peer as unknown as {
-      call(
-        m: string,
-        p?: unknown,
-        s?: AbortSignal,
-      ): Promise<{
-        desktopId?: string;
-        desktopName?: string;
-        lanAddresses?: unknown;
-        linkKeepalive?: boolean;
-        direct?: { stunUrl?: string };
-      }>;
-    }
-  ).call("devices.self", undefined, AbortSignal.timeout(8_000))) as {
+  type SelfInfo = {
     desktopId?: string;
     desktopName?: string;
     lanAddresses?: unknown;
     linkKeepalive?: boolean;
     direct?: { stunUrl?: string };
   };
+  let self: SelfInfo;
+  try {
+    self = (await (
+      peer as unknown as {
+        call(m: string, p?: unknown, s?: AbortSignal): Promise<SelfInfo>;
+      }
+    ).call("devices.self", undefined, AbortSignal.timeout(8_000))) as SelfInfo;
+  } catch (err) {
+    detachActive?.();
+    return failSetup(err);
+  }
+
+  // Only report closure once the handle exists; a setup failure is reported by the thrown error.
+  closedSignal.addEventListener("abort", () => {
+    onClosed("disconnected");
+  });
 
   if (self.direct?.stunUrl && typeof self.direct.stunUrl === "string") {
     stunUrl = self.direct.stunUrl;

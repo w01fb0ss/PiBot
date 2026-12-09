@@ -582,9 +582,8 @@ interface RawRetryPreviewResult {
 
 interface SessionUpdateRpcParams {
   foreground: boolean;
-  pushToken: string;
+  pushToken?: string | null;
   language: 'zh' | 'en';
-  directSkip: 'lan_only';
 }
 
 interface RawPersonalTodo {
@@ -745,12 +744,6 @@ interface StoredOfflineCred {
   headers?: Record<string, string>;
 }
 
-interface PhoneDataStateRpcParams {
-  platform: 'ios' | 'android';
-  media: boolean;
-  smsCode: boolean;
-}
-
 interface OpenAiChatMsg {
   role: string;
   content: string;
@@ -836,6 +829,7 @@ export class PiBotStore {
   private backgroundTimer: number = -1;
   private suspendDelayId: number = -1;
   private isForeground: boolean = true;
+  private pushToken: string | null = null;
   private connectSeq: number = 0;
   private reconnectTimer: number = -1;
   private reconnectAttempt: number = 0;
@@ -908,14 +902,20 @@ export class PiBotStore {
   }
 
   private notify(): void {
-    for (const fn of this.listeners) fn();
+    // Copy so a listener that unsubscribes during the callback does not skip the next one.
+    for (const fn of [...this.listeners]) fn();
   }
 
   async bootstrap(): Promise<void> {
     await this.sqlite.open();
     const rawComputers = await this.sqlite.get(KEY_COMPUTERS);
     if (rawComputers) {
-      this.computers = JSON.parse(rawComputers) as Array<PairedComputerView>;
+      try {
+        this.computers = JSON.parse(rawComputers) as Array<PairedComputerView>;
+      } catch {
+        // A corrupted cache must not crash startup; the pairings can be redone.
+        this.computers = [];
+      }
     }
     const storedActive = await this.sqlite.get(KEY_ACTIVE_COMPUTER);
     this.activeComputerId = storedActive ?? (this.computers[0]?.id ?? null);
@@ -946,7 +946,12 @@ export class PiBotStore {
 
     const rawTodos = await this.sqlite.get(KEY_TODOS);
     if (rawTodos) {
-      this.todos = JSON.parse(rawTodos) as Array<TodoView>;
+      try {
+        this.todos = JSON.parse(rawTodos) as Array<TodoView>;
+      } catch {
+        // Corrupted local copy; the desktop list is fetched again on connect.
+        this.todos = [];
+      }
     }
 
     const rawOffline = await this.sqlite.get(KEY_OFFLINE_MANIFEST);
@@ -1164,7 +1169,6 @@ export class PiBotStore {
       this.notify();
       // Register push in background so it never delays conversation list loading.
       this.registerHarmonyPush();
-      this.reportPhoneDataState();
       this.refreshOfflineManifest();
       this.drainQueuedMessages();
       await this.refreshDesktopState();
@@ -1817,32 +1821,53 @@ export class PiBotStore {
     }
   }
 
+  /**
+   * Tells the desktop whether this phone is on screen and which push token (if any) to use.
+   * With notifications off the token is cleared (`null`) so the desktop stops pushing here.
+   */
+  private async sendSessionUpdate(foreground: boolean): Promise<boolean> {
+    if (!this.session) return false;
+    const params: SessionUpdateRpcParams = {
+      foreground,
+      language: getLanguage(),
+    };
+    if (!this.notificationsEnabled) {
+      params.pushToken = null;
+    } else if (this.pushToken) {
+      params.pushToken = this.pushToken;
+    }
+    try {
+      await this.session.callJson('remote.session.update', JSON.stringify(params));
+      return true;
+    } catch (err) {
+      hilog.warn(0x0000, 'PiBotLink', 'session.update.failed %{public}s', String(err));
+      return false;
+    }
+  }
+
   private async registerHarmonyPush(): Promise<void> {
-    if (!this.session || !this.notificationsEnabled) {
+    if (!this.session) {
+      this.pushRegistered = false;
+      this.notify();
+      return;
+    }
+    if (!this.notificationsEnabled) {
+      await this.sendSessionUpdate(this.isForeground);
       this.pushRegistered = false;
       this.notify();
       return;
     }
     const token = await this.pushLiveView.getPushToken();
+    this.pushToken = token;
     if (!token) {
       this.pushAvailability = 'unconfigured';
       this.pushRegistered = false;
+      await this.sendSessionUpdate(this.isForeground);
       this.notify();
       return;
     }
     this.pushAvailability = 'ready';
-    const params: SessionUpdateRpcParams = {
-      foreground: true,
-      pushToken: token,
-      language: getLanguage(),
-      directSkip: 'lan_only',
-    };
-    try {
-      await this.session.callJson('remote.session.update', JSON.stringify(params));
-      this.pushRegistered = true;
-    } catch {
-      this.pushRegistered = false;
-    }
+    this.pushRegistered = await this.sendSessionUpdate(this.isForeground);
     this.notify();
   }
 
@@ -1852,6 +1877,8 @@ export class PiBotStore {
     if (enabled) {
       await this.registerHarmonyPush();
     } else {
+      // Clear the token on the desktop too, not only the local switch.
+      await this.sendSessionUpdate(this.isForeground);
       this.pushRegistered = false;
       this.notify();
     }
@@ -1930,24 +1957,75 @@ export class PiBotStore {
   }
 
   async unpairComputer(computerId: string): Promise<void> {
-    if (this.activeComputerId === computerId && this.session) {
+    const wasActive = this.activeComputerId === computerId;
+    if (wasActive && this.session) {
       this.session.close();
       this.session = null;
     }
     await this.secureStore.remove(`${SECRET_CRED_PREFIX}${computerId}`);
     await this.sqlite.remove(`${KEY_PHONE_PHOTOS_PREFIX}${computerId}`);
-    await this.sqlite.remove(KEY_CONVERSATIONS);
+    await this.clearOfflineSecrets();
+    if (wasActive) {
+      // Everything cached below came from this computer.
+      await this.sqlite.remove(KEY_CONVERSATIONS);
+      await this.sqlite.remove(KEY_OUTBOX);
+      await this.sqlite.remove(KEY_TODOS);
+      await this.sqlite.removePrefix(KEY_HISTORY_PREFIX);
+      this.messagesByConv.clear();
+      this.controlsByConv.clear();
+      this.activeRunIdByConv.clear();
+      this.todos = [];
+      this.heldPlans = [];
+      this.tasks = [];
+    }
     await this.mediaFiles.clearCache();
 
     this.computers = this.computers.filter((c) => c.id !== computerId);
     await this.sqlite.put(KEY_COMPUTERS, JSON.stringify(this.computers));
-    if (this.activeComputerId === computerId) {
+    if (wasActive) {
       this.activeComputerId = this.computers[0]?.id ?? null;
+      if (this.activeComputerId) {
+        await this.sqlite.put(KEY_ACTIVE_COMPUTER, this.activeComputerId);
+      } else {
+        await this.sqlite.remove(KEY_ACTIVE_COMPUTER);
+      }
       this.connectionPath = 'offline';
       this.conversations = [];
       this.approvals = [];
     }
     this.notify();
+  }
+
+  /**
+   * Removes every delivered offline model key from the asset store together with the offline
+   * manifest and prompts. The next connection re-delivers what the computer still allows.
+   */
+  private async clearOfflineSecrets(): Promise<void> {
+    const rawIdx = await this.sqlite.get(KEY_OFFLINE_KEY_INDEX);
+    if (rawIdx) {
+      try {
+        const entries = JSON.parse(rawIdx) as Array<OfflineKeyIndexEntry>;
+        if (Array.isArray(entries)) {
+          for (const entry of entries) {
+            if (entry && entry.grantId) {
+              await this.secureStore.remove(`${SECRET_OFFLINE_KEY_PREFIX}${entry.grantId}`);
+            }
+          }
+        }
+      } catch (err) {
+        hilog.warn(0x0000, 'PiBotLink', 'offline.keys.clear_failed %{public}s', String(err));
+      }
+    }
+    // Also covers keys whose index entry was lost: every grant the manifest still names.
+    if (this.offlineManifest) {
+      for (const m of this.offlineManifest.models) {
+        await this.secureStore.remove(`${SECRET_OFFLINE_KEY_PREFIX}${m.grantId}`);
+      }
+    }
+    await this.sqlite.remove(KEY_OFFLINE_KEY_INDEX);
+    await this.sqlite.remove(KEY_OFFLINE_MANIFEST);
+    await this.sqlite.removePrefix(KEY_OFFLINE_PROMPT_PREFIX);
+    this.offlineManifest = null;
   }
 
   private async uploadAttachment(att: PickedAttachment): Promise<string | null> {
@@ -2793,6 +2871,8 @@ export class PiBotStore {
     decision: 'allow' | 'allow_remember' | 'deny',
   ): Promise<boolean> {
     if (approval.desktopOnly) return false;
+    // Without a live session nothing reaches the computer: keep the card and report failure.
+    if (!this.session) return false;
     if (decision !== 'deny' && approval.riskLevel === 'dangerous') {
       const auth = await this.userAuth.authenticate(`验证身份以允许 ${approval.botName} 执行操作`);
       if (!auth.verified) return false;
@@ -3043,6 +3123,8 @@ export class PiBotStore {
             date: t.date,
             time: t.time,
             endDate: t.endDate,
+            color: t.color,
+            sticker: t.sticker,
             completed: nextCompleted,
             syncState: this.session ? 'synced' : 'pending_sync',
             updatedAt: new Date().toISOString(),
@@ -3184,26 +3266,10 @@ export class PiBotStore {
   async setPhotosEnabled(computerId: string, enabled: boolean): Promise<void> {
     await this.sqlite.put(`${KEY_PHONE_PHOTOS_PREFIX}${computerId}`, enabled ? '1' : '0');
     this.notify();
-    if (computerId === this.activeComputerId) {
-      await this.reportPhoneDataState();
-    }
   }
 
-  async reportPhoneDataState(): Promise<void> {
-    if (!this.session || !this.activeComputerId) return;
-    try {
-      const media = await this.isPhotosEnabled(this.activeComputerId);
-      const params: PhoneDataStateRpcParams = {
-        platform: 'ios',
-        media,
-        smsCode: false,
-      };
-      await this.session.callJson('remote.phoneData.state', JSON.stringify(params));
-      hilog.info(0x0000, 'PiBotLink', 'phoneData.state.reported media=%{public}s', String(media));
-    } catch (err) {
-      hilog.warn(0x0000, 'PiBotLink', 'phoneData.state.failed %{public}s', String(err));
-    }
-  }
+  // Phone data (photos / SMS) is not reported to the desktop: this client has no handler for
+  // the desktop's read requests yet, and the protocol has no HarmonyOS platform value.
 
   async refreshOfflineManifest(): Promise<void> {
     if (!this.session) return;
@@ -3534,6 +3600,9 @@ export class PiBotStore {
     this.cancelBackgroundSuspendDelay();
     if (this.activeComputerId && (!this.session || this.connectionPath === 'offline')) {
       this.connectActive();
+    } else if (this.session) {
+      // The link survived a short trip to the background: say we are on screen again.
+      this.sendSessionUpdate(true);
     }
   }
 
@@ -3542,6 +3611,8 @@ export class PiBotStore {
     this.cancelReconnect();
     this.cancelBackgroundSuspendDelay();
     if (!this.session) return;
+    // Tell the desktop right away so replies and finished tasks are pushed while the link lingers.
+    this.sendSessionUpdate(false);
     // Use HarmonyOS BackgroundTasksKit transient task (`requestSuspendDelay`) so quick app switches
     // keep the live link seamlessly, while the OS callback cleanly disconnects right before freeze
     // (avoiding ghost presence in the relay room or missed push notifications).

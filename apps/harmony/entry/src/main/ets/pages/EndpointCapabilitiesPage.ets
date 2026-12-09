@@ -152,7 +152,7 @@ struct EndpointCapabilitiesPage {
     try {
       const raw = await store.callRpcJson(
         'endpoints.list',
-        JSON.stringify({ endpointId: device.id, limit: 20 }),
+        JSON.stringify({ endpointId: device.id, limit: 10 }),
       );
       if (!raw) {
         this.errorMsg = this.tr('endpointsNoCache');

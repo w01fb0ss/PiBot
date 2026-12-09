@@ -109,7 +109,11 @@ struct PhoneDataPage {
                       .fontSize(15)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(this.colors().textPrimary)
-                    Text(this.tr('phoneDataMediaHint'))
+                    Text(
+                      this.uiLang === 'en'
+                        ? 'Not yet supported on HarmonyOS: the computer cannot read photos from this phone.'
+                        : '鸿蒙版暂不支持：电脑无法读取这台手机的相册。',
+                    )
                       .fontSize(12.5)
                       .lineHeight(17)
                       .fontColor(this.colors().textSecondary)
@@ -117,14 +121,8 @@ struct PhoneDataPage {
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
 
-                  Toggle({ type: ToggleType.Switch, isOn: this.photosEnabled })
-                    .onChange((isOn: boolean) => {
-                      this.photosEnabled = isOn;
-                      const store = PiBotStore.get();
-                      if (store.activeComputerId) {
-                        store.setPhotosEnabled(store.activeComputerId, isOn);
-                      }
-                    })
+                  Toggle({ type: ToggleType.Switch, isOn: false })
+                    .enabled(false)
                 }
                 .width('100%')
                 .padding({ left: 14, right: 14, top: 12, bottom: 12 })
@@ -137,7 +135,11 @@ struct PhoneDataPage {
                       .fontSize(15)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(this.colors().textPrimary)
-                    Text(this.tr('phoneDataSmsIos'))
+                    Text(
+                      this.uiLang === 'en'
+                        ? 'HarmonyOS does not let apps read SMS verification codes.'
+                        : '鸿蒙系统不允许应用读取短信验证码。',
+                    )
                       .fontSize(12.5)
                       .lineHeight(17)
                       .fontColor(this.colors().textSecondary)

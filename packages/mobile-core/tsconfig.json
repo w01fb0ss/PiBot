@@ -16,12 +16,6 @@
   "include": ["src/**/*.ts"],
   "references": [
     {
-      "path": "../client-core"
-    },
-    {
-      "path": "../i18n"
-    },
-    {
       "path": "../link"
     },
     {
