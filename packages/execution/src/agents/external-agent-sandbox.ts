@@ -159,11 +159,15 @@ function bridgeAllowance(
 async function bridgeRelayReads(bridge: AgentBridgeEndpoint | undefined, resourcesDir?: string) {
   if (!bridge?.relay?.length) return [];
   const resources = resourcesDir ? await realpath(resourcesDir) : undefined;
+  // Development (`pnpm dev`) prepares native resources under `native-resources/dev-<platform>-<arch>`
+  // while the relay script and the PATH Node live in the workspace / system, not in that folder.
+  // The packaged app never matches this pattern, so its stricter check is unchanged.
+  const devResources = resources?.includes(`${sep}native-resources${sep}dev-`) ?? false;
   const folders: string[] = [];
   for (const file of bridge.relay) {
     if (!isAbsolute(file)) throw new ExecError("invalid_input");
     const real = await realpath(file);
-    if (resources && !within(resources, real)) throw new ExecError("invalid_input");
+    if (resources && !devResources && !within(resources, real)) throw new ExecError("invalid_input");
     folders.push(dirname(real));
   }
   return [...new Set(folders)];
