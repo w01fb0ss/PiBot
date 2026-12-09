@@ -60,6 +60,59 @@ const StoredCredentialSchema = z.object({
 // Minimal polyfills for HarmonyOS ArkCompiler JS engine if any Web standard global is absent.
 function ensureGlobals(randomBytes?: RandomBytes): void {
   const g = globalThis as Record<string, unknown>;
+  if (typeof g.URL === "undefined") {
+    g.URL = class {
+      protocol: string;
+      username: string;
+      password: string;
+      hostname: string;
+      port: string;
+      host: string;
+      origin: string;
+      pathname: string;
+      search: string;
+      hash: string;
+      href: string;
+
+      constructor(input: string, base?: string) {
+        const raw = base
+          ? `${base.replace(/\/+$/, "")}/${input.replace(/^\/+/, "")}`
+          : String(input);
+        const match =
+          /^([A-Za-z][A-Za-z0-9+.-]*:)\/\/(?:([^/@:]+)(?::([^/@]*))?@)?(\[[0-9A-Fa-f:.]+\]|[^/?#:]+)(?::([0-9]{1,5}))?(\/[^?#]*)?(\?[^#]*)?(#.*)?$/.exec(
+            raw.trim(),
+          );
+        if (!match) throw new TypeError(`Invalid URL: ${raw}`);
+        const [, proto, user, pass, hostName, portStr, path, query, frag] = match;
+        if (!proto || !hostName) throw new TypeError(`Invalid URL: ${raw}`);
+        if (portStr !== undefined) {
+          const portNum = Number(portStr);
+          if (!Number.isInteger(portNum) || portNum < 0 || portNum > 65535) {
+            throw new TypeError(`Invalid URL port: ${raw}`);
+          }
+        }
+        this.protocol = proto.toLowerCase();
+        this.username = user ?? "";
+        this.password = pass ?? "";
+        this.hostname = hostName.toLowerCase();
+        this.port = portStr ?? "";
+        this.host = this.port ? `${this.hostname}:${this.port}` : this.hostname;
+        this.origin = `${this.protocol}//${this.host}`;
+        this.pathname = path || "/";
+        this.search = query ?? "";
+        this.hash = frag ?? "";
+        const auth =
+          this.username || this.password
+            ? `${this.username}${this.password ? `:${this.password}` : ""}@`
+            : "";
+        this.href = `${this.protocol}//${auth}${this.host}${this.pathname}${this.search}${this.hash}`;
+      }
+
+      toString(): string {
+        return this.href;
+      }
+    };
+  }
   if (typeof g.queueMicrotask !== "function") {
     g.queueMicrotask = (fn: () => void) => {
       void Promise.resolve().then(fn);
@@ -1008,8 +1061,39 @@ export async function connectEncryptedSession(
   // Same reading rules as apps/mobile: unknown keys from a newer desktop are stripped, known
   // fields keep their schema checks; requests the phone sends stay strict.
   const lenient = createLenient();
+  const baseMethods = lenientMethods(Methods, lenient);
+  const methodsWithDiag = new Proxy(baseMethods, {
+    get(target, prop, receiver) {
+      const entry = Reflect.get(target, prop, receiver) as
+        | { params: z.ZodType; result: z.ZodType }
+        | undefined;
+      if (!entry || typeof prop !== "string") return entry;
+      const origResult = entry.result;
+      return {
+        ...entry,
+        result: new Proxy(origResult, {
+          get(rTarget, rProp, rReceiver) {
+            if (rProp === "safeParse") {
+              return (val: unknown) => {
+                const parsed = origResult.safeParse(val);
+                if (!parsed.success) {
+                  const summary = parsed.error.issues
+                    .slice(0, 6)
+                    .map((i) => `${i.path.join(".")}:${i.code}:${i.message}`)
+                    .join(" | ");
+                  onLog?.(`rpc.result_invalid method=${prop} ${summary}`);
+                }
+                return parsed;
+              };
+            }
+            return Reflect.get(rTarget, rProp, rReceiver);
+          },
+        }),
+      };
+    },
+  });
   const peer = createPeer(switchingPort, {
-    methods: lenientMethods(Methods, lenient),
+    methods: methodsWithDiag,
     events: lenientEvents(Events, lenient),
   });
 
