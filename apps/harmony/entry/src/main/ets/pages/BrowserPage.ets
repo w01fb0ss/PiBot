@@ -1,5 +1,6 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
+import { getLanguage, t } from '../core/I18n';
 import { PiBotStore } from '../core/PiBotStore';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 import { PiBotIcon } from '../components/PiBotIcon';
@@ -77,7 +78,8 @@ struct BrowserPage {
     ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
   @StorageProp('statusBarHeightVp') statusBarHeight: number = 38;
   @State botId: string = '';
-  @State botName: string = 'Bot 浏览器';
+  @State uiLang: 'zh' | 'en' = getLanguage();
+  @State botName: string = t('browserDefaultTitle');
   @State topicId: string = '';
   @State tabId: string = '';
   @State frameSeq: number = 0;
@@ -89,7 +91,7 @@ struct BrowserPage {
   @State urlDraft: string = '';
   @State inputDraft: string = '';
   @State busy: boolean = false;
-  @State statusText: string = '正在连接远程浏览器…';
+  @State statusText: string = t('browserLoading');
 
   private alive: boolean = false;
   private viewWidth: number = 360;
@@ -99,11 +101,18 @@ struct BrowserPage {
     return resolveColors(this.colorMode);
   }
 
+  private tr(key: string): string {
+    return t(key, this.uiLang);
+  }
+
   aboutToAppear(): void {
+    this.uiLang = getLanguage();
+    this.botName = this.tr('browserDefaultTitle');
+    this.statusText = this.tr('browserLoading');
     const params = router.getParams() as BrowserPageParams | undefined;
     if (params) {
       this.botId = params.botId;
-      if (params.botName) this.botName = `${params.botName} · 浏览器`;
+      if (params.botName) this.botName = `${params.botName} · ${this.tr('browserDefaultTitle')}`;
       if (params.topicId) this.topicId = params.topicId;
     }
     this.alive = true;
@@ -126,7 +135,7 @@ struct BrowserPage {
         const raw = await store.callRpcJson('remote.browser.frame', JSON.stringify(params));
         if (!this.alive) break;
         if (!raw) {
-          this.statusText = '电脑未连接';
+          this.statusText = this.tr('offline');
           await new Promise<void>((resolve) => setTimeout(resolve, 1500));
           continue;
         }
@@ -148,11 +157,11 @@ struct BrowserPage {
           this.frameDataUrl = b64.startsWith('data:') ? b64 : `data:${mime};base64,${b64}`;
           this.statusText = '';
         } else if (res.none && !this.frameDataUrl) {
-          this.statusText = '等待浏览器画面…';
+          this.statusText = this.tr('browserWaitingFrame');
         }
       } catch {
         if (!this.alive) break;
-        this.statusText = '等待浏览器画面刷新…';
+        this.statusText = this.tr('browserWaitingRefresh');
         await new Promise<void>((resolve) => setTimeout(resolve, 1200));
       }
     }
@@ -193,9 +202,32 @@ struct BrowserPage {
   }
 
   private async sendClick(localX: number, localY: number): Promise<void> {
-    if (!this.takenOver || !this.tabId || this.viewWidth <= 0 || this.viewHeight <= 0) return;
-    const x = Math.round((localX / this.viewWidth) * this.frameWidth);
-    const y = Math.round((localY / this.viewHeight) * this.frameHeight);
+    if (
+      !this.takenOver ||
+      !this.tabId ||
+      this.viewWidth <= 0 ||
+      this.viewHeight <= 0 ||
+      this.frameWidth <= 0 ||
+      this.frameHeight <= 0
+    ) {
+      return;
+    }
+    // Image uses ImageFit.Contain: subtract centered letterbox bars before mapping to frame coords.
+    const scale = Math.min(this.viewWidth / this.frameWidth, this.viewHeight / this.frameHeight);
+    const drawW = this.frameWidth * scale;
+    const drawH = this.frameHeight * scale;
+    const offsetX = (this.viewWidth - drawW) / 2;
+    const offsetY = (this.viewHeight - drawH) / 2;
+    if (
+      localX < offsetX ||
+      localX > offsetX + drawW ||
+      localY < offsetY ||
+      localY > offsetY + drawH
+    ) {
+      return;
+    }
+    const x = Math.max(0, Math.min(this.frameWidth, Math.round((localX - offsetX) / scale)));
+    const y = Math.max(0, Math.min(this.frameHeight, Math.round((localY - offsetY) / scale)));
     const params: BrowserInputRpcParams = {
       botId: this.botId,
       tabId: this.tabId,
@@ -256,7 +288,7 @@ struct BrowserPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
 
-        Button(this.takenOver ? '归还控制' : '接管操作')
+        Button(this.takenOver ? this.tr('browserRelease') : this.tr('browserTakeover'))
           .height(32)
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
@@ -264,7 +296,7 @@ struct BrowserPage {
           .backgroundColor(
             this.takenOver ? this.colors().approvalsTint.fill : this.colors().accent,
           )
-          .fontColor('#FFFFFF')
+          .fontColor(this.colors().onTone)
           .borderRadius(16)
           .padding({ left: 12, right: 12 })
           .onClick(() => {
@@ -297,7 +329,7 @@ struct BrowserPage {
         }
 
         TextInput({
-          placeholder: '输入网址或观看 Bot 浏览页面',
+          placeholder: this.tr('browserAddressPlaceholder'),
           text: this.takenOver ? this.urlDraft : this.frameUrl,
         })
           .height(36)
@@ -352,7 +384,7 @@ struct BrowserPage {
       }
       .width('100%')
       .layoutWeight(1)
-      .backgroundColor('#101014')
+      .backgroundColor(this.colors().canvasBg)
 
       // Takeover input & scroll bar
       if (this.takenOver) {
@@ -373,7 +405,7 @@ struct BrowserPage {
             .fontColor(this.colors().textPrimary)
             .borderRadius(17)
             .onClick(() => this.sendScroll(320))
-          TextInput({ placeholder: '向远程网页输入文字…', text: this.inputDraft })
+          TextInput({ placeholder: this.tr('browserInputPlaceholder'), text: this.inputDraft })
             .height(36)
             .fontSize(14)
             .backgroundColor(this.colors().bubble)
@@ -384,11 +416,11 @@ struct BrowserPage {
             .onChange((val: string) => {
               this.inputDraft = val;
             })
-          Button('输入')
+          Button(this.tr('browserSend'))
             .height(36)
             .fontSize(13)
             .backgroundColor(this.colors().accent)
-            .fontColor('#FFFFFF')
+            .fontColor(this.colors().onTone)
             .borderRadius(18)
             .padding({ left: 14, right: 14 })
             .onClick(() => this.sendText())

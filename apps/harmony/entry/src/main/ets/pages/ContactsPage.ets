@@ -2,7 +2,7 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { ConversationView, PiBotStore } from '../core/PiBotStore';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
-import { getLanguage, t } from '../core/I18n';
+import { getLanguage, t, t1 } from '../core/I18n';
 import { ConversationAvatarView } from '../components/PiBotAvatar';
 import { PiBotIcon } from '../components/PiBotIcon';
 
@@ -353,7 +353,7 @@ struct ContactsPage {
           Column()
             .width('100%')
             .height('100%')
-            .backgroundColor('#66000000')
+            .backgroundColor(this.colors().scrim)
             .onClick(() => {
               this.selectedContact = null;
             })
@@ -380,9 +380,9 @@ struct ContactsPage {
                   .fontColor(this.colors().textPrimary)
                 Text(
                   this.selectedContact.kind === 'group'
-                    ? `${this.selectedContact.memberCount} 位成员`
+                    ? t1('memberCountFmt', 'count', this.selectedContact.memberCount, this.uiLang)
                     : this.selectedContact.isMain
-                      ? '主 Bot'
+                      ? this.tr('mainBotLabel')
                       : 'Bot',
                 )
                   .fontSize(12.5)
@@ -408,7 +408,7 @@ struct ContactsPage {
               }
               if (this.selectedProfile.model) {
                 Row() {
-                  Text('模型')
+                  Text(this.tr('modelLabel'))
                     .fontSize(13.5)
                     .fontColor(this.colors().textSecondary)
                   Blank()
@@ -428,7 +428,7 @@ struct ContactsPage {
               }
             }
 
-            Button('进入对话')
+            Button(this.tr('enterChat'))
               .width('100%')
               .height(44)
               .fontSize(15)
@@ -457,7 +457,7 @@ struct ContactsPage {
           Column()
             .width('100%')
             .height('100%')
-            .backgroundColor('#66000000')
+            .backgroundColor(this.colors().scrim)
             .onClick(() => {
               this.showCreateGroup = false;
             })
@@ -475,7 +475,7 @@ struct ContactsPage {
               .fontColor(this.colors().textPrimary)
               .width('100%')
 
-            TextInput({ placeholder: '输入群聊名称', text: this.newGroupName })
+            TextInput({ placeholder: this.tr('groupNamePlaceholder'), text: this.newGroupName })
               .height(44)
               .borderRadius(12)
               .backgroundColor(this.colors().bubble)
@@ -486,7 +486,7 @@ struct ContactsPage {
                 this.newGroupName = val;
               })
 
-            Text(`选择成员 (${this.selectedBotIds.length})`)
+            Text(t1('selectMembersCount', 'count', this.selectedBotIds.length, this.uiLang))
               .fontSize(13)
               .fontColor(this.colors().textSecondary)
               .width('100%')
@@ -553,7 +553,7 @@ struct ContactsPage {
                 .onClick(() => {
                   this.showCreateGroup = false;
                 })
-              Button(this.creatingGroup ? '创建中…' : '创建群聊')
+              Button(this.creatingGroup ? this.tr('creatingGroup') : this.tr('createGroup'))
                 .layoutWeight(1)
                 .height(42)
                 .enabled(

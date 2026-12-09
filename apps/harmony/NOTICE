@@ -1,0 +1,11 @@
+Pi Bot HarmonyOS NEXT Client — Third-Party Notices
+
+This client includes the following native HarmonyOS (OHPM) third-party dependency:
+
+1. @ohos/webrtc (version 1.0.5)
+   - Registry: https://ohpm.openharmony.cn/ohpm/@ohos/webrtc/-/webrtc-1.0.5.har
+   - Contains prebuilt native library: libohos_webrtc.so
+   - License: Apache License 2.0 (OpenHarmony adapter) and BSD-3-Clause with
+     Google Additional IP Rights Grant (upstream WebRTC).
+   - Purpose: Direct peer-to-peer WebRTC DataChannel transport between the
+     HarmonyOS client and a paired Pi Bot desktop.

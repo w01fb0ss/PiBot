@@ -44,19 +44,19 @@ struct TaskDetailPage {
   private statusLabel(status: string): string {
     switch (status) {
       case 'running':
-        return '运行中';
+        return this.tr('taskStatusRunning');
       case 'queued':
-        return '排队中';
+        return this.tr('taskStatusQueued');
       case 'waiting_approval':
-        return '等待审批';
+        return this.tr('taskStatusWaiting');
       case 'completed':
-        return '已完成';
+        return this.tr('taskStatusCompleted');
       case 'failed':
-        return '失败';
+        return this.tr('taskStatusFailed');
       case 'stopped':
-        return '已停止';
+        return this.tr('taskStatusStopped');
       case 'paused':
-        return '已暂停';
+        return this.tr('taskStatusPaused');
       default:
         return status;
     }
@@ -124,7 +124,7 @@ struct TaskDetailPage {
             router.back();
           })
 
-          Text('任务详情')
+          Text(this.tr('taskDetailTitle'))
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
@@ -143,7 +143,7 @@ struct TaskDetailPage {
           .backgroundColor(Color.Transparent)
           .onClick(() => {
             PiBotStore.get().refreshTasks();
-            this.showToast('已刷新');
+            this.showToast(this.tr('toastRefreshed'));
           })
         }
         .width('100%')
@@ -153,7 +153,7 @@ struct TaskDetailPage {
 
         if (!this.run) {
           Column() {
-            Text('未找到该任务记录')
+            Text(this.tr('taskNotFound'))
               .fontSize(14)
               .fontColor(this.colors().textSecondary)
           }
@@ -167,7 +167,7 @@ struct TaskDetailPage {
               // Summary card
               Column({ space: 10 }) {
                 Row({ space: 8 }) {
-                  Text(this.run.title || '定时任务')
+                  Text(this.run.title || this.tr('routineTaskFallback'))
                     .fontSize(18)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.colors().textPrimary)
@@ -185,7 +185,7 @@ struct TaskDetailPage {
                 Divider().color(this.colors().border)
 
                 Row() {
-                  Text('执行 Bot')
+                  Text(this.tr('taskBotLabel'))
                     .fontSize(14)
                     .fontColor(this.colors().textSecondary)
                   Blank()
@@ -197,7 +197,7 @@ struct TaskDetailPage {
                 .width('100%')
 
                 Row() {
-                  Text('开始时间')
+                  Text(this.tr('taskStartLabel'))
                     .fontSize(14)
                     .fontColor(this.colors().textSecondary)
                   Blank()
@@ -209,7 +209,7 @@ struct TaskDetailPage {
 
                 if (this.run.finishedAt) {
                   Row() {
-                    Text('结束时间')
+                    Text(this.tr('taskEndLabel'))
                       .fontSize(14)
                       .fontColor(this.colors().textSecondary)
                     Blank()
@@ -228,7 +228,7 @@ struct TaskDetailPage {
 
               if (this.run.progressText.length > 0) {
                 Column({ space: 6 }) {
-                  Text('运行输出 / 详情')
+                  Text(this.tr('taskOutputLabel'))
                     .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.colors().textSecondary)
@@ -254,7 +254,7 @@ struct TaskDetailPage {
               // Action buttons
               Column({ space: 10 }) {
                 if (this.run.status === 'running' || this.run.status === 'queued') {
-                  Button(this.busy ? '正在停止…' : '停止任务')
+                  Button(this.busy ? this.tr('taskStopping') : this.tr('taskStopBtn'))
                     .width('100%')
                     .height(44)
                     .fontSize(15)
@@ -268,31 +268,31 @@ struct TaskDetailPage {
                       this.busy = true;
                       const ok = await PiBotStore.get().abortTaskRun(this.run.id);
                       this.busy = false;
-                      this.showToast(ok ? '已发送停止指令' : '停止失败');
+                      this.showToast(ok ? this.tr('taskStopSent') : this.tr('taskStopFailed'));
                     })
                 }
 
                 if (this.run.routineId) {
-                  Button(this.busy ? '正在触发…' : this.tr('runNow'))
+                  Button(this.busy ? this.tr('taskTriggering') : this.tr('runNow'))
                     .width('100%')
                     .height(44)
                     .fontSize(15)
                     .fontWeight(FontWeight.Medium)
                     .enabled(!this.busy)
                     .backgroundColor(this.colors().tasksTint.fill)
-                    .fontColor('#FFFFFF')
+                    .fontColor(this.colors().onTone)
                     .borderRadius(22)
                     .onClick(async () => {
                       if (!this.run?.routineId || this.busy) return;
                       this.busy = true;
                       await PiBotStore.get().runRoutineNow(this.run.routineId);
                       this.busy = false;
-                      this.showToast('已触发立即运行');
+                      this.showToast(this.tr('taskTriggered'));
                     })
                 }
 
                 if (this.matchingBot()) {
-                  Button('打开对应 Bot 对话')
+                  Button(this.tr('taskOpenBotChat'))
                     .width('100%')
                     .height(44)
                     .fontSize(15)
@@ -332,8 +332,8 @@ struct TaskDetailPage {
       if (this.toastText.length > 0) {
         Text(this.toastText)
           .fontSize(13)
-          .fontColor('#FFFFFF')
-          .backgroundColor('#CC141414')
+          .fontColor(this.colors().onTone)
+          .backgroundColor(this.colors().toastBg)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .borderRadius(18)
           .margin({ top: 104 })

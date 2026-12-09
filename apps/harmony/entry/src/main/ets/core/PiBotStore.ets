@@ -21,7 +21,7 @@ import {
   pairWithDesktop,
   PairWithDesktopResult,
 } from './pibot_link_bundle';
-import { getLanguage, setLanguage, t } from './I18n';
+import { getLanguage, setLanguage, t, t1 } from './I18n';
 
 export interface PairedComputerView {
   id: string;
@@ -696,6 +696,7 @@ interface OfflineModelManifestItem {
 interface OfflineBotManifestItem {
   id: string;
   name: string;
+  kind?: string;
   offline: boolean;
   grantId?: string | null;
   modelId?: string | null;
@@ -783,13 +784,81 @@ interface AnthropicMsgResp {
   content?: Array<AnthropicContentBlock>;
 }
 
+interface QueuedTodoOp {
+  op: 'create' | 'update' | 'setStatus' | 'delete';
+  id: string;
+  title?: string;
+  dueAt?: string | null;
+  endAt?: string | null;
+  color?: string;
+  sticker?: string | null;
+  status?: 'open' | 'done';
+}
+
+export interface OfflineLedgerEntry {
+  id: string;
+  at: string;
+  botId: string;
+  botName: string;
+  providerId: string;
+  modelId: string;
+  messageCount: number;
+  synced: boolean;
+}
+
+interface OfflineUploadMsgPayload {
+  clientId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  status: 'done' | 'error' | 'aborted';
+  createdAt: string;
+}
+
+interface OfflineUploadEgressPayload {
+  clientId: string;
+  at: string;
+  providerId: string;
+  modelId: string;
+  messageCount: number;
+}
+
+interface PendingOfflineTurn {
+  localTopicId: string;
+  botId: string;
+  topicId?: string;
+  grantId: string;
+  providerId: string;
+  modelId: string;
+  ledgerId: string;
+  messages: Array<OfflineUploadMsgPayload>;
+  egress: OfflineUploadEgressPayload;
+}
+
+interface OfflineUploadRpcParams {
+  localTopicId: string;
+  botId: string;
+  topicId?: string;
+  grantId: string;
+  providerId: string;
+  modelId: string;
+  part: number;
+  final: boolean;
+  messages: Array<OfflineUploadMsgPayload>;
+  audit: Array<Object>;
+  memory: Array<Object>;
+  egress: Array<OfflineUploadEgressPayload>;
+}
+
 const KEY_COMPUTERS = 'pibot:computers';
 const KEY_ACTIVE_COMPUTER = 'pibot:active_computer';
 const KEY_TODOS = 'pibot:todos';
+const KEY_TODO_QUEUE = 'pibot:todo_queue';
 const KEY_CONVERSATIONS = 'pibot:conversations';
 const KEY_OUTBOX = 'pibot:queued_outbox';
 const KEY_OFFLINE_MANIFEST = 'pibot:offline_manifest';
 const KEY_OFFLINE_KEY_INDEX = 'pibot:offline_key_index';
+const KEY_OFFLINE_LEDGER = 'pibot:offline_ledger';
+const KEY_OFFLINE_UPLOADS = 'pibot:offline_uploads';
 const KEY_OFFLINE_PROMPT_PREFIX = 'pibot:offline_prompt:';
 const SECRET_OFFLINE_KEY_PREFIX = 'pibot_offline_key_';
 const KEY_NOTIFY_ENABLED = 'pibot:notify_enabled';
@@ -864,6 +933,9 @@ export class PiBotStore {
   appearancePref: 'system' | 'light' | 'dark' = 'system';
   pendingShare: SharedIncomingPayload | null = null;
   offlineManifest: OfflineManifestData | null = null;
+  offlineLedger: Array<OfflineLedgerEntry> = [];
+  private todoQueue: Array<QueuedTodoOp> = [];
+  private pendingOfflineUploads: Array<PendingOfflineTurn> = [];
 
   private constructor(context: common.UIAbilityContext) {
     this.appContext = context;
@@ -960,6 +1032,36 @@ export class PiBotStore {
         this.offlineManifest = JSON.parse(rawOffline) as OfflineManifestData;
       } catch {
         // Ignore corrupted offline manifest cache.
+      }
+    }
+
+    const rawTodoQueue = await this.sqlite.get(KEY_TODO_QUEUE);
+    if (rawTodoQueue) {
+      try {
+        const parsed = JSON.parse(rawTodoQueue) as Array<QueuedTodoOp>;
+        if (Array.isArray(parsed)) this.todoQueue = parsed;
+      } catch {
+        this.todoQueue = [];
+      }
+    }
+
+    const rawLedger = await this.sqlite.get(KEY_OFFLINE_LEDGER);
+    if (rawLedger) {
+      try {
+        const parsed = JSON.parse(rawLedger) as Array<OfflineLedgerEntry>;
+        if (Array.isArray(parsed)) this.offlineLedger = parsed;
+      } catch {
+        this.offlineLedger = [];
+      }
+    }
+
+    const rawUploads = await this.sqlite.get(KEY_OFFLINE_UPLOADS);
+    if (rawUploads) {
+      try {
+        const parsed = JSON.parse(rawUploads) as Array<PendingOfflineTurn>;
+        if (Array.isArray(parsed)) this.pendingOfflineUploads = parsed;
+      } catch {
+        this.pendingOfflineUploads = [];
       }
     }
 
@@ -1170,6 +1272,8 @@ export class PiBotStore {
       // Register push in background so it never delays conversation list loading.
       this.registerHarmonyPush();
       this.refreshOfflineManifest();
+      await this.uploadPendingOfflineChats();
+      await this.drainQueuedTodos();
       this.drainQueuedMessages();
       await this.refreshDesktopState();
       // Background prefetch top conversations' histories (aligned with BackgroundSync / conversation-sync.ts)
@@ -1276,7 +1380,7 @@ export class PiBotStore {
             convs.push({
               id: g.id,
               kind: 'group',
-              name: g.name ?? '群聊',
+              name: g.name ?? t('groupChat'),
               topicId: g.conversationId ?? g.defaultTopicId,
               looks: groupLooks,
               memberIds: sortedMembers.map((m) => m.botId),
@@ -1375,7 +1479,7 @@ export class PiBotStore {
             botId: a.botId,
             botName: a.botName ?? matchedBot?.name ?? 'Pi',
             conversationId: a.conversationId,
-            actionTitle: a.title ?? a.toolName ?? '请求执行操作',
+            actionTitle: a.title ?? a.toolName ?? t('actionRequestFallback'),
             summary: a.summary ?? a.command ?? factSummary,
             directory: a.cwd,
             riskLevel: a.risk === 'danger' ? 'dangerous' : 'standard',
@@ -1407,7 +1511,7 @@ export class PiBotStore {
 
   private toPreviewLine(raw: string): string {
     const cleaned = raw
-      .replace(/```[\s\S]*?```/g, '[代码]')
+      .replace(/```[\s\S]*?```/g, t('codePlaceholder'))
       .replace(/[#>*`_~]/g, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -1457,7 +1561,7 @@ export class PiBotStore {
               isMain: conv.isMain,
               pinned: conv.pinned,
               pinOrder: conv.pinOrder,
-              lastMessagePreview: preview || '[消息]',
+              lastMessagePreview: preview || t('messagePlaceholder'),
               updatedAt,
               unreadCount: conv.unreadCount,
               offlineReplyEnabled: conv.offlineReplyEnabled,
@@ -1557,8 +1661,14 @@ export class PiBotStore {
         id: m.id ?? this.crypto.randomUuid(),
         conversationId,
         role: m.role === 'user' ? 'user' : m.role === 'system' ? 'system' : 'assistant',
-        senderName: m.senderName ?? (m.role === 'user' ? '我' : convName),
-        text: text || (tools.length > 0 || question ? '' : attachments.length > 0 ? '[附件]' : '[消息]'),
+        senderName: m.senderName ?? (m.role === 'user' ? t('meLabel') : convName),
+        text:
+          text ||
+          (tools.length > 0 || question
+            ? ''
+            : attachments.length > 0
+              ? t('attachmentPlaceholder')
+              : t('messagePlaceholder')),
         createdAt: m.createdAt ?? new Date().toISOString(),
         status: mappedStatus,
         runId: m.runId,
@@ -1970,7 +2080,9 @@ export class PiBotStore {
       await this.sqlite.remove(KEY_CONVERSATIONS);
       await this.sqlite.remove(KEY_OUTBOX);
       await this.sqlite.remove(KEY_TODOS);
+      await this.sqlite.remove(KEY_TODO_QUEUE);
       await this.sqlite.removePrefix(KEY_HISTORY_PREFIX);
+      this.todoQueue = [];
       this.messagesByConv.clear();
       this.controlsByConv.clear();
       this.activeRunIdByConv.clear();
@@ -2024,8 +2136,12 @@ export class PiBotStore {
     }
     await this.sqlite.remove(KEY_OFFLINE_KEY_INDEX);
     await this.sqlite.remove(KEY_OFFLINE_MANIFEST);
+    await this.sqlite.remove(KEY_OFFLINE_LEDGER);
+    await this.sqlite.remove(KEY_OFFLINE_UPLOADS);
     await this.sqlite.removePrefix(KEY_OFFLINE_PROMPT_PREFIX);
     this.offlineManifest = null;
+    this.offlineLedger = [];
+    this.pendingOfflineUploads = [];
   }
 
   private async uploadAttachment(att: PickedAttachment): Promise<string | null> {
@@ -2072,8 +2188,8 @@ export class PiBotStore {
       id: this.crypto.randomUuid(),
       conversationId,
       role: 'user',
-      senderName: '我',
-      text: trimmed || (msgAttachments.length > 0 ? '[附件]' : ''),
+      senderName: t('meLabel'),
+      text: trimmed || (msgAttachments.length > 0 ? t('attachmentPlaceholder') : ''),
       createdAt: new Date().toISOString(),
       status: this.session ? 'sent' : 'queued',
       attachments: msgAttachments.length > 0 ? msgAttachments : undefined,
@@ -2286,10 +2402,10 @@ export class PiBotStore {
             const grp = this.conversations.find((c) => c.id === item.groupId);
             out.push({
               groupId: item.groupId,
-              groupName: item.groupName ?? grp?.name ?? '群聊',
+              groupName: item.groupName ?? grp?.name ?? t('groupChat'),
               workflowRunId: prog.workflowRunId ?? item.card.id,
-              goal: item.card.goal ?? item.card.title ?? '协作计划',
-              reason: prog.reason ?? '等待你决定是否继续',
+              goal: item.card.goal ?? item.card.title ?? t('collabPlanFallback'),
+              reason: prog.reason ?? t('heldPlanReasonFallback'),
               doneSteps: typeof prog.done === 'number' ? prog.done : 0,
               totalSteps: typeof prog.total === 'number' ? prog.total : 0,
             });
@@ -2874,7 +2990,7 @@ export class PiBotStore {
     // Without a live session nothing reaches the computer: keep the card and report failure.
     if (!this.session) return false;
     if (decision !== 'deny' && approval.riskLevel === 'dangerous') {
-      const auth = await this.userAuth.authenticate(`验证身份以允许 ${approval.botName} 执行操作`);
+      const auth = await this.userAuth.authenticate(t1('authAllowBotPrompt', 'bot', approval.botName));
       if (!auth.verified) return false;
     }
     if (this.session) {
@@ -3000,6 +3116,99 @@ export class PiBotStore {
     }
   }
 
+  private async enqueueTodoOp(op: QueuedTodoOp): Promise<void> {
+    if (op.op === 'delete') {
+      const hadUnsyncedCreate = this.todoQueue.some((q) => q.op === 'create' && q.id === op.id);
+      this.todoQueue = this.todoQueue.filter((q) => q.id !== op.id);
+      if (!hadUnsyncedCreate) {
+        this.todoQueue.push(op);
+      }
+    } else if (op.op === 'update') {
+      const existingCreate = this.todoQueue.find((q) => q.op === 'create' && q.id === op.id);
+      if (existingCreate) {
+        existingCreate.title = op.title;
+        existingCreate.dueAt = op.dueAt;
+        existingCreate.endAt = op.endAt;
+        existingCreate.color = op.color;
+        existingCreate.sticker = op.sticker;
+      } else {
+        this.todoQueue = this.todoQueue.filter((q) => !(q.op === 'update' && q.id === op.id));
+        this.todoQueue.push(op);
+      }
+    } else if (op.op === 'setStatus') {
+      this.todoQueue = this.todoQueue.filter((q) => !(q.op === 'setStatus' && q.id === op.id));
+      this.todoQueue.push(op);
+    } else {
+      this.todoQueue.push(op);
+    }
+    await this.sqlite.put(KEY_TODO_QUEUE, JSON.stringify(this.todoQueue));
+  }
+
+  private async drainQueuedTodos(): Promise<void> {
+    if (!this.session || this.todoQueue.length === 0) return;
+    const session = this.session;
+    const remaining: Array<QueuedTodoOp> = [];
+    const idMap: Map<string, string> = new Map();
+    for (let i = 0; i < this.todoQueue.length; i++) {
+      if (this.session !== session) {
+        for (let j = i; j < this.todoQueue.length; j++) remaining.push(this.todoQueue[j]);
+        break;
+      }
+      const item = this.todoQueue[i];
+      const resolvedId = idMap.get(item.id) ?? item.id;
+      try {
+        if (item.op === 'create') {
+          const params: PersonalTodosCreateParams = {
+            requestId: item.id,
+            title: item.title ?? '',
+            dueAt: item.dueAt ?? null,
+            endAt: item.endAt ?? null,
+            color: item.color ?? 'apricot',
+            sticker: item.sticker ?? null,
+          };
+          const raw = await session.callJson('personalTodos.create', JSON.stringify(params));
+          const created = JSON.parse(raw) as RawPersonalTodo;
+          if (created && created.id) {
+            idMap.set(item.id, created.id);
+            const mapped = this.mapRawTodo(created);
+            this.todos = this.todos.map((t) => (t.id === item.id ? mapped : t));
+          }
+        } else if (item.op === 'update') {
+          const params: PersonalTodosUpdateParams = {
+            id: resolvedId,
+            title: item.title ?? '',
+            dueAt: item.dueAt ?? null,
+            endAt: item.endAt ?? null,
+            color: item.color ?? 'apricot',
+            sticker: item.sticker ?? null,
+          };
+          const raw = await session.callJson('personalTodos.update', JSON.stringify(params));
+          const updated = JSON.parse(raw) as RawPersonalTodo;
+          if (updated && updated.id) {
+            const mapped = this.mapRawTodo(updated);
+            this.todos = this.todos.map((t) => (t.id === resolvedId ? mapped : t));
+          }
+        } else if (item.op === 'setStatus') {
+          const params: PersonalTodosStatusParams = {
+            id: resolvedId,
+            status: item.status ?? 'open',
+          };
+          await session.callJson('personalTodos.setStatus', JSON.stringify(params));
+        } else if (item.op === 'delete') {
+          const params: PersonalTodosDeleteParams = { id: resolvedId, confirmed: true };
+          await session.callJson('personalTodos.delete', JSON.stringify(params));
+        }
+      } catch (err) {
+        hilog.warn(0x0000, 'PiBotLink', 'todos.drain.failed op=%{public}s err=%{public}s', item.op, String(err));
+        remaining.push(item);
+      }
+    }
+    this.todoQueue = remaining;
+    await this.sqlite.put(KEY_TODO_QUEUE, JSON.stringify(this.todoQueue));
+    await this.sqlite.put(KEY_TODOS, JSON.stringify(this.todos));
+    this.notify();
+  }
+
   async addTodo(
     title: string,
     date: string,
@@ -3013,14 +3222,18 @@ export class PiBotStore {
     const reqId = this.crypto.randomUuid();
     const cleanDate = date.trim();
     const cleanEnd = cleanDate && endDate && endDate.trim() >= cleanDate ? endDate.trim() : '';
+    const dueAt = this.buildDueAt(cleanDate, time);
+    const endAt = cleanEnd ? cleanEnd : null;
+    const finalColor = color || 'apricot';
+    const finalSticker = sticker ? sticker : null;
     const item: TodoView = {
       id: reqId,
       title: trimmed,
       date: cleanDate,
       time: cleanDate ? (time?.trim() || undefined) : undefined,
       endDate: cleanEnd || undefined,
-      color: color || 'apricot',
-      sticker: sticker || undefined,
+      color: finalColor,
+      sticker: finalSticker || undefined,
       completed: false,
       syncState: 'pending_sync',
       updatedAt: new Date().toISOString(),
@@ -3033,10 +3246,10 @@ export class PiBotStore {
       const params: PersonalTodosCreateParams = {
         requestId: reqId,
         title: trimmed,
-        dueAt: this.buildDueAt(cleanDate, time),
-        endAt: cleanEnd ? cleanEnd : null,
-        color: color || 'apricot',
-        sticker: sticker ? sticker : null,
+        dueAt,
+        endAt,
+        color: finalColor,
+        sticker: finalSticker,
       };
       try {
         const raw = await this.session.callJson('personalTodos.create', JSON.stringify(params));
@@ -3047,11 +3260,21 @@ export class PiBotStore {
           this.todosSyncedAt = new Date().toISOString();
           await this.sqlite.put(KEY_TODOS, JSON.stringify(this.todos));
           this.notify();
+          return;
         }
       } catch (err) {
         hilog.warn(0x0000, 'PiBotLink', 'todos.create.failed %{public}s', String(err));
       }
     }
+    await this.enqueueTodoOp({
+      op: 'create',
+      id: reqId,
+      title: trimmed,
+      dueAt,
+      endAt,
+      color: finalColor,
+      sticker: finalSticker,
+    });
   }
 
   async updateTodo(
@@ -3067,6 +3290,10 @@ export class PiBotStore {
     if (!trimmed) return;
     const cleanDate = date.trim();
     const cleanEnd = cleanDate && endDate && endDate.trim() >= cleanDate ? endDate.trim() : '';
+    const dueAt = this.buildDueAt(cleanDate, time);
+    const endAt = cleanEnd ? cleanEnd : null;
+    const finalColor = color || 'apricot';
+    const finalSticker = sticker ? sticker : null;
     this.todos = this.todos.map((t) =>
       t.id === id
         ? {
@@ -3090,10 +3317,10 @@ export class PiBotStore {
       const params: PersonalTodosUpdateParams = {
         id,
         title: trimmed,
-        dueAt: this.buildDueAt(cleanDate, time),
-        endAt: cleanEnd ? cleanEnd : null,
-        color: color || 'apricot',
-        sticker: sticker ? sticker : null,
+        dueAt,
+        endAt,
+        color: finalColor,
+        sticker: finalSticker,
       };
       try {
         const raw = await this.session.callJson('personalTodos.update', JSON.stringify(params));
@@ -3104,17 +3331,28 @@ export class PiBotStore {
           this.todosSyncedAt = new Date().toISOString();
           await this.sqlite.put(KEY_TODOS, JSON.stringify(this.todos));
           this.notify();
+          return;
         }
       } catch (err) {
         hilog.warn(0x0000, 'PiBotLink', 'todos.update.failed %{public}s', String(err));
       }
     }
+    await this.enqueueTodoOp({
+      op: 'update',
+      id,
+      title: trimmed,
+      dueAt,
+      endAt,
+      color: finalColor,
+      sticker: finalSticker,
+    });
   }
 
   async toggleTodo(id: string): Promise<void> {
     const target = this.todos.find((t) => t.id === id);
     if (!target) return;
     const nextCompleted = !target.completed;
+    const nextStatus: 'open' | 'done' = nextCompleted ? 'done' : 'open';
     this.todos = this.todos.map((t) =>
       t.id === id
         ? {
@@ -3137,16 +3375,18 @@ export class PiBotStore {
     if (this.session) {
       const params: PersonalTodosStatusParams = {
         id,
-        status: nextCompleted ? 'done' : 'open',
+        status: nextStatus,
       };
       try {
         await this.session.callJson('personalTodos.setStatus', JSON.stringify(params));
         this.todosSyncedAt = new Date().toISOString();
         this.notify();
+        return;
       } catch (err) {
         hilog.warn(0x0000, 'PiBotLink', 'todos.setStatus.failed %{public}s', String(err));
       }
     }
+    await this.enqueueTodoOp({ op: 'setStatus', id, status: nextStatus });
   }
 
   async deleteTodo(id: string): Promise<void> {
@@ -3160,10 +3400,12 @@ export class PiBotStore {
         await this.session.callJson('personalTodos.delete', JSON.stringify(params));
         this.todosSyncedAt = new Date().toISOString();
         this.notify();
+        return;
       } catch (err) {
         hilog.warn(0x0000, 'PiBotLink', 'todos.delete.failed %{public}s', String(err));
       }
     }
+    await this.enqueueTodoOp({ op: 'delete', id });
   }
 
   private mapRoutineStatus(
@@ -3436,8 +3678,8 @@ export class PiBotStore {
       id: replyId,
       conversationId,
       role: 'assistant',
-      senderName: `${conv?.name ?? bot.name} · 离线直连`,
-      text: '正在通过手机直连模型回复…',
+      senderName: `${conv?.name ?? bot.name} · ${t('offlineTag')}`,
+      text: t('offlineReplying'),
       createdAt: new Date().toISOString(),
       status: 'streaming',
     };
@@ -3488,7 +3730,7 @@ export class PiBotStore {
               .trim();
           }
         } else {
-          replyText = `离线直连请求失败（HTTP ${resp.responseCode}）`;
+          replyText = t1('offlineHttpFailed', 'code', resp.responseCode);
         }
       } else {
         const url = cleanBase.endsWith('/chat/completions')
@@ -3524,17 +3766,18 @@ export class PiBotStore {
           const parsed = JSON.parse(respStr) as OpenAiChatResp;
           replyText = parsed?.choices?.[0]?.message?.content?.trim() ?? '';
         } else {
-          replyText = `离线直连请求失败（HTTP ${resp.responseCode}）`;
+          replyText = t1('offlineHttpFailed', 'code', resp.responseCode);
         }
       }
 
+      const finalAt = new Date().toISOString();
       const finalMsg: MessageView = {
         id: replyId,
         conversationId,
         role: 'assistant',
-        senderName: `${conv?.name ?? bot.name} · 离线直连`,
-        text: replyText || '（模型未返回内容）',
-        createdAt: new Date().toISOString(),
+        senderName: `${conv?.name ?? bot.name} · ${t('offlineTag')}`,
+        text: replyText || t('offlineEmptyReply'),
+        createdAt: finalAt,
         status: 'sent',
       };
       const curList = this.messagesByConv.get(conversationId) ?? [];
@@ -3544,14 +3787,28 @@ export class PiBotStore {
         `${KEY_HISTORY_PREFIX}${conversationId}`,
         JSON.stringify(updated.slice(-MAX_CACHED_HISTORY)),
       );
+      await this.recordOfflineTurn(
+        conversationId,
+        conv?.name ?? bot.name,
+        conv?.topicId,
+        model.grantId,
+        model.providerId,
+        model.modelId,
+        userText,
+        replyText || t('offlineEmptyReply'),
+        'done',
+        recentMsgs.length,
+        finalAt,
+      );
       this.notify();
     } catch (err) {
+      const failText = `${t('offlineRequestFailed')}: ${err instanceof Error ? err.message : String(err)}`;
       const failedMsg: MessageView = {
         id: replyId,
         conversationId,
         role: 'assistant',
-        senderName: `${conv?.name ?? bot.name} · 离线直连`,
-        text: `离线直连失败：${err instanceof Error ? err.message : String(err)}`,
+        senderName: `${conv?.name ?? bot.name} · ${t('offlineTag')}`,
+        text: failText,
         createdAt: new Date().toISOString(),
         status: 'failed',
       };
@@ -3563,6 +3820,172 @@ export class PiBotStore {
       this.notify();
     } finally {
       client.destroy();
+    }
+  }
+
+  private async recordOfflineTurn(
+    botId: string,
+    botName: string,
+    topicId: string | undefined,
+    grantId: string,
+    providerId: string,
+    modelId: string,
+    userText: string,
+    assistantText: string,
+    assistantStatus: 'done' | 'error',
+    messageCount: number,
+    at: string,
+  ): Promise<void> {
+    const ledgerId = this.crypto.randomUuid();
+    const userClientId = this.crypto.randomUuid();
+    const assistantClientId = this.crypto.randomUuid();
+    const localTopicId = this.crypto.randomUuid();
+    const egressId = this.crypto.randomUuid();
+    const entry: OfflineLedgerEntry = {
+      id: ledgerId,
+      at,
+      botId,
+      botName,
+      providerId,
+      modelId,
+      messageCount,
+      synced: false,
+    };
+    this.offlineLedger = [entry, ...this.offlineLedger].slice(0, 100);
+    await this.sqlite.put(KEY_OFFLINE_LEDGER, JSON.stringify(this.offlineLedger));
+
+    const turn: PendingOfflineTurn = {
+      localTopicId,
+      botId,
+      topicId,
+      grantId,
+      providerId,
+      modelId,
+      ledgerId,
+      messages: [
+        {
+          clientId: userClientId,
+          role: 'user',
+          content: userText.slice(0, 16000),
+          status: 'done',
+          createdAt: at,
+        },
+        {
+          clientId: assistantClientId,
+          role: 'assistant',
+          content: assistantText.slice(0, 16000),
+          status: assistantStatus,
+          createdAt: at,
+        },
+      ],
+      egress: {
+        clientId: egressId,
+        at,
+        providerId,
+        modelId,
+        messageCount,
+      },
+    };
+    this.pendingOfflineUploads.push(turn);
+    await this.sqlite.put(KEY_OFFLINE_UPLOADS, JSON.stringify(this.pendingOfflineUploads));
+  }
+
+  private async uploadPendingOfflineChats(): Promise<void> {
+    if (!this.session || this.pendingOfflineUploads.length === 0) return;
+    const session = this.session;
+    const remaining: Array<PendingOfflineTurn> = [];
+    for (let i = 0; i < this.pendingOfflineUploads.length; i++) {
+      if (this.session !== session) {
+        for (let j = i; j < this.pendingOfflineUploads.length; j++) {
+          remaining.push(this.pendingOfflineUploads[j]);
+        }
+        break;
+      }
+      const turn = this.pendingOfflineUploads[i];
+      const payload: OfflineUploadRpcParams = {
+        localTopicId: turn.localTopicId,
+        botId: turn.botId,
+        topicId: turn.topicId,
+        grantId: turn.grantId,
+        providerId: turn.providerId,
+        modelId: turn.modelId,
+        part: 0,
+        final: true,
+        messages: turn.messages,
+        audit: [],
+        memory: [],
+        egress: [turn.egress],
+      };
+      let uploaded = false;
+      try {
+        await session.callJson('remote.offline.upload', JSON.stringify(payload));
+        uploaded = true;
+      } catch (err) {
+        if (turn.topicId) {
+          // Older desktop may reject topicId as an unknown key; retry without it.
+          const fallbackPayload: OfflineUploadRpcParams = {
+            localTopicId: turn.localTopicId,
+            botId: turn.botId,
+            grantId: turn.grantId,
+            providerId: turn.providerId,
+            modelId: turn.modelId,
+            part: 0,
+            final: true,
+            messages: turn.messages,
+            audit: [],
+            memory: [],
+            egress: [turn.egress],
+          };
+          try {
+            await session.callJson('remote.offline.upload', JSON.stringify(fallbackPayload));
+            uploaded = true;
+          } catch (fallbackErr) {
+            hilog.warn(0x0000, 'PiBotLink', 'offline.upload.failed %{public}s', String(fallbackErr));
+          }
+        } else {
+          hilog.warn(0x0000, 'PiBotLink', 'offline.upload.failed %{public}s', String(err));
+        }
+      }
+      if (uploaded) {
+        this.offlineLedger = this.offlineLedger.map((e) =>
+          e.id === turn.ledgerId
+            ? {
+                id: e.id,
+                at: e.at,
+                botId: e.botId,
+                botName: e.botName,
+                providerId: e.providerId,
+                modelId: e.modelId,
+                messageCount: e.messageCount,
+                synced: true,
+              }
+            : e,
+        );
+      } else {
+        remaining.push(turn);
+      }
+    }
+    this.pendingOfflineUploads = remaining;
+    await this.sqlite.put(KEY_OFFLINE_UPLOADS, JSON.stringify(this.pendingOfflineUploads));
+    await this.sqlite.put(KEY_OFFLINE_LEDGER, JSON.stringify(this.offlineLedger));
+    this.notify();
+  }
+
+  dispose(): void {
+    this.cancelReconnect();
+    this.cancelBackgroundSuspendDelay();
+    if (this.netCon) {
+      const con = this.netCon;
+      this.netCon = null;
+      try {
+        con.unregister(() => {});
+      } catch {
+        // Ignore if network monitor already unregistered.
+      }
+    }
+    if (this.session) {
+      this.session.close();
+      this.session = null;
     }
   }
 

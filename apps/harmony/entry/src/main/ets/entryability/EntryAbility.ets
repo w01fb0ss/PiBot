@@ -76,6 +76,10 @@ export default class EntryAbility extends UIAbility {
     PiBotStore.get().onBackground();
   }
 
+  onDestroy(): void {
+    PiBotStore.get().dispose();
+  }
+
   private captureIncomingShare(want: Want, store: PiBotStore): boolean {
     if (want.action !== 'ohos.want.action.sendData') {
       return false;

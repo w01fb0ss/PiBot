@@ -21,7 +21,7 @@ import {
 } from '../core/PiBotStore';
 import { PickedAttachment } from '../adapters/MediaFileShareAdapter';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
-import { formatClockTime, t } from '../core/I18n';
+import { formatClockTime, t, t1, t2 } from '../core/I18n';
 import { BotAvatarView, ConversationAvatarView } from '../components/PiBotAvatar';
 import { PiBotIcon } from '../components/PiBotIcon';
 import { MarkdownText } from '../components/MarkdownText';
@@ -90,7 +90,7 @@ struct ConversationPage {
     ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
   @StorageProp('statusBarHeightVp') statusBarHeight: number = 38;
   @State conversationId: string = '';
-  @State title: string = '对话';
+  @State title: string = t('chatTitleFallback');
   @State kind: 'bot' | 'group' = 'bot';
   @State conv: ConversationView | null = null;
   @State connectionPath: string = 'offline';
@@ -181,18 +181,18 @@ struct ConversationPage {
       statusLabel = t('replying');
     } else if (this.kind === 'group') {
       const count = this.conv?.memberCount ?? this.conv?.looks.length ?? 0;
-      statusLabel = count > 0 ? `${count} 位成员` : '群聊';
+      statusLabel = count > 0 ? t1('memberCountFmt', 'count', count) : t('groupChat');
     } else {
-      statusLabel = '空闲';
+      statusLabel = t('statusIdle');
     }
     return `${topicLabel} · ${statusLabel}`;
   }
 
   private folderChipLabel(): string {
     if (this.controls.isHomeFolder) {
-      return this.controls.folderName || 'Bot 专属目录';
+      return this.controls.folderName || t('botFolderDefault');
     }
-    return this.controls.folderName || '工作目录';
+    return this.controls.folderName || t('workFolderLabel');
   }
 
   private showToast(msg: string): void {
@@ -222,9 +222,9 @@ struct ConversationPage {
     try {
       const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
       pasteboard.getSystemPasteboard().setDataSync(data);
-      this.showToast('已复制');
+      this.showToast(t('toastCopied'));
     } catch {
-      this.showToast('复制失败');
+      this.showToast(t('toastCopyFailed'));
     }
   }
 
@@ -334,7 +334,7 @@ struct ConversationPage {
     this.stopping = true;
     try {
       const ok = await PiBotStore.get().stopRun(this.conversationId);
-      if (ok) this.showToast('已停止');
+      if (ok) this.showToast(t('toastStopped'));
     } finally {
       this.stopping = false;
     }
@@ -399,7 +399,7 @@ struct ConversationPage {
     this.previewData = null;
     this.previewError = '';
     if (!att.id) {
-      this.previewError = '该附件暂不支持手机端预览';
+      this.previewError = t('previewUnsupported');
       return;
     }
     this.previewLoading = true;
@@ -408,7 +408,7 @@ struct ConversationPage {
       if (data) {
         this.previewData = data;
       } else {
-        this.previewError = '无法加载该附件预览（可能文件过大或仅支持电脑端查看）';
+        this.previewError = t('previewLoadFailed');
       }
     } finally {
       this.previewLoading = false;
@@ -450,7 +450,7 @@ struct ConversationPage {
             iconSize: 15,
             iconStrokeWidth: 2.2,
           })
-          Text(`已选择：${this.answeredQuestions[msgId]}`)
+          Text(t1('selectedAnswerFmt', 'label', this.answeredQuestions[msgId]))
             .fontSize(13)
             .fontColor(this.colors().ok)
         }
@@ -488,7 +488,7 @@ struct ConversationPage {
                 }
                 updated[msgId] = opt.label;
                 this.answeredQuestions = updated;
-                this.showToast(`已回复：${opt.label}`);
+                this.showToast(t1('repliedAnswerFmt', 'label', opt.label));
               }
             })
           },
@@ -523,7 +523,7 @@ struct ConversationPage {
           .layoutWeight(1)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(approval.riskLevel === 'dangerous' ? '高风险' : '待审批')
+        Text(approval.riskLevel === 'dangerous' ? t('highRiskBadge') : t('pendingApprovalBadge'))
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor(
@@ -550,13 +550,13 @@ struct ConversationPage {
       }
 
       if (approval.desktopOnly) {
-        Text('该操作仅支持在电脑端确认')
+        Text(t('desktopOnlyActionHint'))
           .fontSize(12)
           .fontColor(this.colors().textSecondary)
           .width('100%')
       } else {
         Row({ space: 8 }) {
-          Button('拒绝')
+          Button(t('denyBtn'))
             .layoutWeight(1)
             .height(34)
             .fontSize(13)
@@ -565,21 +565,21 @@ struct ConversationPage {
             .borderRadius(17)
             .onClick(async () => {
               const ok = await PiBotStore.get().decideApproval(approval, 'deny');
-              if (ok) this.showToast('已拒绝');
+              if (ok) this.showToast(t('toastDenied'));
             })
-          Button('允许')
+          Button(t('allowBtn'))
             .layoutWeight(1)
             .height(34)
             .fontSize(13)
             .backgroundColor(this.colors().ok)
-            .fontColor('#FFFFFF')
+            .fontColor(this.colors().onTone)
             .borderRadius(17)
             .onClick(async () => {
               const ok = await PiBotStore.get().decideApproval(approval, 'allow');
-              if (ok) this.showToast('已允许');
+              if (ok) this.showToast(t('toastAllowed'));
             })
           if (approval.rememberable) {
-            Button('总是允许')
+            Button(t('alwaysAllowBtn'))
               .layoutWeight(1)
               .height(34)
               .fontSize(12.5)
@@ -588,7 +588,7 @@ struct ConversationPage {
               .borderRadius(17)
               .onClick(async () => {
                 const ok = await PiBotStore.get().decideApproval(approval, 'allow_remember');
-                if (ok) this.showToast('已总是允许');
+                if (ok) this.showToast(t('toastAlwaysAllowed'));
               })
           }
         }
@@ -731,7 +731,7 @@ struct ConversationPage {
               iconSize: 14,
               iconStrokeWidth: 1.7,
             })
-            Text(`计划 ${this.planDoneCount()}/${this.controls.planItems.length}`)
+            Text(t2('planProgressChip', 'done', this.planDoneCount(), 'total', this.controls.planItems.length))
               .fontSize(12.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.botAccent())
@@ -755,8 +755,8 @@ struct ConversationPage {
           })
           Text(
             this.controls.changesFiles.length > 0
-              ? `${this.controls.changesFiles.length} 处改动`
-              : '改动',
+              ? t1('changesCountChip', 'count', this.controls.changesFiles.length)
+              : t('changesChip'),
           )
             .fontSize(12.5)
             .fontColor(
@@ -787,7 +787,7 @@ struct ConversationPage {
               iconSize: 14,
               iconStrokeWidth: 1.7,
             })
-            Text(this.controls.browserTakeover ? '浏览器·接管中' : '浏览器')
+            Text(this.controls.browserTakeover ? t('browserTakeoverChip') : t('browserChip'))
               .fontSize(12.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(
@@ -824,7 +824,7 @@ struct ConversationPage {
 
         if (this.kind === 'bot') {
           Row({ space: 5 }) {
-            Text(this.controls.yoloEnabled ? 'YOLO 开' : 'YOLO 关')
+            Text(this.controls.yoloEnabled ? t('yoloOnChip') : t('yoloOffChip'))
               .fontSize(12.5)
               .fontWeight(this.controls.yoloEnabled ? FontWeight.Medium : FontWeight.Normal)
               .fontColor(
@@ -870,8 +870,8 @@ struct ConversationPage {
         })
         Text(
           tools.some((item) => item.status === 'running' || item.status === 'pending')
-            ? `正在执行工具 (${tools.length})`
-            : `已执行 ${tools.length} 个工具`,
+            ? t1('toolsRunningFmt', 'count', tools.length)
+            : t1('toolsDoneFmt', 'count', tools.length),
         )
           .fontSize(12.5)
           .fontColor(this.colors().textSecondary)
@@ -1114,7 +1114,7 @@ struct ConversationPage {
                 .fontColor(this.botAccent())
             }
           } else if (msg.status === 'failed') {
-            Text('回复失败')
+            Text(t('replyFailedLabel'))
               .fontSize(11.5)
               .fontColor(this.colors().danger)
           } else if (msg.runId && this.isOnline()) {
@@ -1125,7 +1125,7 @@ struct ConversationPage {
                 iconSize: 12,
                 iconStrokeWidth: 1.7,
               })
-              Text('执行回执')
+              Text(t('receiptLabel'))
                 .fontSize(11.5)
                 .fontColor(this.colors().textSecondary)
             }
@@ -1153,7 +1153,7 @@ struct ConversationPage {
     Column({ space: 6 }) {
       if (this.mentionMatches().length > 0) {
         Column({ space: 2 }) {
-          Text('提及成员')
+          Text(t('mentionMemberLabel'))
             .fontSize(11.5)
             .fontColor(this.colors().textSecondary)
             .width('100%')
@@ -1256,7 +1256,7 @@ struct ConversationPage {
 
         TextArea({
           placeholder: !this.isOnline()
-            ? '电脑离线，消息将暂存后发送'
+            ? t('offlineQueuePlaceholder')
             : this.kind === 'group'
               ? t('placeholderGroup')
               : t('placeholder'),
@@ -1276,7 +1276,7 @@ struct ConversationPage {
 
         if (this.kind === 'bot') {
           Row() {
-            Text(this.controls.mode === 'plan' ? '计划' : '执行')
+            Text(this.controls.mode === 'plan' ? t('modePlanShort') : t('modeExecShort'))
               .fontSize(12.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(
@@ -1363,12 +1363,12 @@ struct ConversationPage {
 
         if (this.activeSheet === 'topics') {
           Row() {
-            Text('话题')
+            Text(t('topicsTitle'))
               .fontSize(17)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.colors().textPrimary)
             Blank()
-            Button('+ 新建话题')
+            Button(t('newTopicBtn'))
               .height(32)
               .fontSize(13)
               .backgroundColor(this.botAccent())
@@ -1378,13 +1378,13 @@ struct ConversationPage {
               .onClick(async () => {
                 this.activeSheet = 'none';
                 const ok = await PiBotStore.get().createTopic(this.conversationId);
-                if (ok) this.showToast('已新建话题');
+                if (ok) this.showToast(t('toastTopicCreated'));
               })
           }
           .width('100%')
 
           if (this.controls.topics.length === 0) {
-            Text('暂无其他话题')
+            Text(t('noOtherTopics'))
               .fontSize(13.5)
               .fontColor(this.colors().textSecondary)
               .padding({ top: 16, bottom: 16 })
@@ -1419,7 +1419,7 @@ struct ConversationPage {
                       this.activeSheet = 'none';
                       if (!topic.isCurrent) {
                         const ok = await PiBotStore.get().switchTopic(this.conversationId, topic.id);
-                        if (ok) this.showToast('已切换话题');
+                        if (ok) this.showToast(t('toastTopicSwitched'));
                       }
                     })
                   },
@@ -1431,25 +1431,25 @@ struct ConversationPage {
             .width('100%')
           }
         } else if (this.activeSheet === 'more') {
-          Text('更多操作')
+          Text(t('moreActionsTitle'))
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
             .width('100%')
 
-          this.sheetActionRow('refresh', '刷新消息', () => {
+          this.sheetActionRow('refresh', t('refreshMessagesAction'), () => {
             this.activeSheet = 'none';
             PiBotStore.get().loadHistory(this.conversationId);
             PiBotStore.get().loadChatControls(this.conversationId);
-            this.showToast('已刷新');
+            this.showToast(t('toastRefreshed'));
           })
 
-          this.sheetActionRow('message', '切换话题', () => {
+          this.sheetActionRow('message', t('switchTopicAction'), () => {
             this.activeSheet = 'topics';
           })
 
           if (this.kind === 'group') {
-            this.sheetActionRow('settings', '群聊设置', () => {
+            this.sheetActionRow('settings', t('groupSettings'), () => {
               this.activeSheet = 'none';
               router.pushUrl({
                 url: 'pages/GroupSettingsPage',
@@ -1462,7 +1462,7 @@ struct ConversationPage {
           }
 
           if (this.kind === 'bot') {
-            this.sheetActionRow('settings', 'Bot 设置', () => {
+            this.sheetActionRow('settings', t('botSettings'), () => {
               this.activeSheet = 'none';
               router.pushUrl({
                 url: 'pages/BotSettingsPage',
@@ -1472,15 +1472,15 @@ struct ConversationPage {
                 },
               });
             })
-            this.sheetActionRow('archive', '压缩上下文', async () => {
+            this.sheetActionRow('archive', t('compactContextAction'), async () => {
               this.activeSheet = 'none';
-              this.showToast('正在压缩上下文…');
+              this.showToast(t('toastCompacting'));
               const ok = await PiBotStore.get().compactTopic(this.conversationId);
-              this.showToast(ok ? '已压缩上下文' : '压缩失败');
+              this.showToast(ok ? t('toastCompacted') : t('toastCompactFailed'));
             })
           }
         } else if (this.activeSheet === 'folder') {
-          Text('工作目录')
+          Text(t('workFolderLabel'))
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
@@ -1495,7 +1495,7 @@ struct ConversationPage {
                   iconSize: 18,
                   iconStrokeWidth: 1.8,
                 })
-                Text('Bot 专属目录')
+                Text(t('botFolderDefault'))
                   .fontSize(15)
                   .fontWeight(this.controls.isHomeFolder ? FontWeight.Bold : FontWeight.Normal)
                   .fontColor(this.colors().textPrimary)
@@ -1516,7 +1516,7 @@ struct ConversationPage {
               .onClick(async () => {
                 this.activeSheet = 'none';
                 const ok = await PiBotStore.get().setWorkplaceFolder(this.conversationId, 'home');
-                if (ok) this.showToast('已切换到 Bot 专属目录');
+                if (ok) this.showToast(t('toastSwitchedBotFolder'));
               })
 
               ForEach(
@@ -1566,7 +1566,7 @@ struct ConversationPage {
                   .onClick(async () => {
                     this.activeSheet = 'none';
                     const ok = await PiBotStore.get().setWorkplaceFolder(this.conversationId, folder.id);
-                    if (ok) this.showToast(`已切换到 ${folder.name}`);
+                    if (ok) this.showToast(t1('toastSwitchedFolder', 'name', folder.name));
                   })
                 },
                 (folder: WorkplaceFolderView) => folder.id,
@@ -1576,14 +1576,14 @@ struct ConversationPage {
           .constraintSize({ maxHeight: 300 })
           .width('100%')
         } else if (this.activeSheet === 'plan') {
-          Text(`计划进度 (${this.planDoneCount()}/${this.controls.planItems.length})`)
+          Text(t2('planProgressTitle', 'done', this.planDoneCount(), 'total', this.controls.planItems.length))
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
             .width('100%')
 
           if (this.controls.planItems.length === 0) {
-            Text('当前话题暂无计划步骤')
+            Text(t('noPlanSteps'))
               .fontSize(13.5)
               .fontColor(this.colors().textSecondary)
               .padding({ top: 14, bottom: 14 })
@@ -1633,26 +1633,26 @@ struct ConversationPage {
             .width('100%')
           }
         } else if (this.activeSheet === 'receipt') {
-          Text('执行回执')
+          Text(t('receiptLabel'))
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
             .width('100%')
 
           if (this.loadingReceipt) {
-            Text('正在读取执行回执…')
+            Text(t('loadingReceipt'))
               .fontSize(13.5)
               .fontColor(this.colors().textSecondary)
               .padding({ top: 16, bottom: 16 })
           } else if (!this.activeReceipt) {
-            Text('暂无可查看的执行回执')
+            Text(t('noReceiptAvailable'))
               .fontSize(13.5)
               .fontColor(this.colors().textSecondary)
               .padding({ top: 16, bottom: 16 })
           } else {
             Column({ space: 8 }) {
               Row() {
-                Text('状态')
+                Text(t('statusFieldLabel'))
                   .fontSize(14)
                   .fontColor(this.colors().textSecondary)
                 Blank()
@@ -1665,7 +1665,7 @@ struct ConversationPage {
 
               if (this.activeReceipt.durationMs > 0) {
                 Row() {
-                  Text('耗时')
+                  Text(t('durationFieldLabel'))
                     .fontSize(14)
                     .fontColor(this.colors().textSecondary)
                   Blank()
@@ -1677,22 +1677,22 @@ struct ConversationPage {
               }
 
               Row() {
-                Text('工具调用')
+                Text(t('toolCallsFieldLabel'))
                   .fontSize(14)
                   .fontColor(this.colors().textSecondary)
                 Blank()
-                Text(`${this.activeReceipt.toolCount} 次`)
+                Text(t1('toolCallsCountFmt', 'count', this.activeReceipt.toolCount))
                   .fontSize(14)
                   .fontColor(this.colors().textPrimary)
               }
               .width('100%')
 
               Row() {
-                Text('改动文件')
+                Text(t('changedFilesFieldLabel'))
                   .fontSize(14)
                   .fontColor(this.colors().textSecondary)
                 Blank()
-                Text(`${this.activeReceipt.filesChanged} 个`)
+                Text(t1('changedFilesCountFmt', 'count', this.activeReceipt.filesChanged))
                   .fontSize(14)
                   .fontColor(this.colors().textPrimary)
               }
@@ -1700,7 +1700,7 @@ struct ConversationPage {
 
               if (this.activeReceipt.tokens > 0) {
                 Row() {
-                  Text('Token 用量')
+                  Text(t('tokenUsageFieldLabel'))
                     .fontSize(14)
                     .fontColor(this.colors().textSecondary)
                   Blank()
@@ -1726,14 +1726,14 @@ struct ConversationPage {
             .backgroundColor(this.colors().bubble)
           }
         } else if (this.activeSheet === 'changes') {
-          Text('本轮文件改动')
+          Text(t('turnFileChangesTitle'))
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
             .width('100%')
 
           if (this.controls.changesFiles.length === 0) {
-            Text('当前对话本轮暂无文件改动')
+            Text(t('noTurnFileChanges'))
               .fontSize(13.5)
               .fontColor(this.colors().textSecondary)
               .padding({ top: 14, bottom: 14 })
@@ -1775,12 +1775,12 @@ struct ConversationPage {
 
                       if (this.diffFilePath === file.path) {
                         if (this.loadingDiff) {
-                          Text('正在加载 Diff…')
+                          Text(t('loadingDiff'))
                             .fontSize(12)
                             .fontColor(this.colors().textSecondary)
                             .width('100%')
                         } else if (this.diffLines.length === 0) {
-                          Text('暂无可展示的 Diff 内容')
+                          Text(t('noDiffContent'))
                             .fontSize(12)
                             .fontColor(this.colors().textSecondary)
                             .width('100%')
@@ -1831,11 +1831,11 @@ struct ConversationPage {
         } else if (this.activeSheet === 'yolo') {
           Row() {
             Column({ space: 4 }) {
-              Text('YOLO 模式')
+              Text(t('yoloModeTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
-              Text('开启后，当前话题中的常规工具调用将自动放行，减少中断确认。')
+              Text(t('yoloModeDesc'))
                 .fontSize(13)
                 .lineHeight(18)
                 .fontColor(this.colors().textSecondary)
@@ -1848,27 +1848,27 @@ struct ConversationPage {
               .onChange(async (isOn: boolean) => {
                 if (isOn !== this.controls.yoloEnabled) {
                   await PiBotStore.get().setYoloEnabled(this.conversationId, isOn);
-                  this.showToast(isOn ? '已开启 YOLO' : '已关闭 YOLO');
+                  this.showToast(isOn ? t('toastYoloOn') : t('toastYoloOff'));
                 }
               })
           }
           .width('100%')
           .padding({ top: 4, bottom: 8 })
         } else if (this.activeSheet === 'plus') {
-          Text('添加附件')
+          Text(t('addAttachmentTitle'))
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
             .width('100%')
 
-          this.sheetActionRow('image', '照片和视频', () => {
+          this.sheetActionRow('image', t('photosAndVideosAction'), () => {
             this.pickPhotos();
           })
-          this.sheetActionRow('file', '选择文件', () => {
+          this.sheetActionRow('file', t('pickFileAction'), () => {
             this.pickFiles();
           })
         } else if (this.activeSheet === 'mode') {
-          Text('发送模式')
+          Text(t('sendModeTitle'))
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
@@ -1876,36 +1876,36 @@ struct ConversationPage {
 
           this.modeOptionRow(
             'execute',
-            '执行模式',
-            '直接执行任务、编辑文件并运行工具。',
+            t('execModeLabel'),
+            t('chatExecModeDesc'),
             this.controls.mode === 'execute',
           )
           this.modeOptionRow(
             'plan',
-            '计划模式',
-            '先分析需求并输出方案，不直接改动文件。',
+            t('planModeLabel'),
+            t('chatPlanModeDesc'),
             this.controls.mode === 'plan',
           )
         } else if (this.activeSheet === 'message' && this.selectedMessage) {
-          Text('消息操作')
+          Text(t('messageActionsTitle'))
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
             .width('100%')
 
-          this.sheetActionRow('copy', '复制全文', () => {
+          this.sheetActionRow('copy', t('copyFullTextAction'), () => {
             const txt = this.selectedMessage?.text ?? '';
             this.activeSheet = 'none';
             if (txt) this.copyTextToClipboard(txt);
           })
 
           if (this.kind === 'bot' && this.selectedMessage.role === 'user' && this.isOnline()) {
-            this.sheetActionRow('refresh', '从此消息重试', async () => {
+            this.sheetActionRow('refresh', t('retryFromMessageAction'), async () => {
               const targetId = this.selectedMessage?.id ?? '';
               this.activeSheet = 'none';
               if (targetId) {
                 const ok = await PiBotStore.get().retryFromMessage(this.conversationId, targetId);
-                this.showToast(ok ? '已重新发送' : '当前消息暂不支持重试');
+                this.showToast(ok ? t('toastResent') : t('toastRetryUnsupported'));
               }
             })
           }
@@ -1979,7 +1979,7 @@ struct ConversationPage {
       this.activeSheet = 'none';
       if (!selected) {
         const ok = await PiBotStore.get().setExecutionMode(this.conversationId, mode);
-        if (ok) this.showToast(mode === 'plan' ? '已切换为计划模式' : '已切换为执行模式');
+        if (ok) this.showToast(mode === 'plan' ? t('toastSwitchedToPlan') : t('toastSwitchedToExec'));
       }
     })
   }
@@ -2012,7 +2012,7 @@ struct ConversationPage {
             if (this.hasMoreHistory) {
               ListItem() {
                 Row() {
-                  Button(this.loadingOlder ? '正在加载…' : '加载更早消息')
+                  Button(this.loadingOlder ? t('loadingOlderBtn') : t('loadOlderBtn'))
                     .height(30)
                     .fontSize(12)
                     .backgroundColor(this.colors().bubble)
@@ -2063,7 +2063,7 @@ struct ConversationPage {
               iconSize: 13,
               iconStrokeWidth: 1.8,
             })
-            Text('电脑离线 · 当前由手机直连已授权离线模型回复')
+            Text(t('offlineBannerText'))
               .fontSize(12)
               .fontColor(this.colors().accent)
           }
@@ -2082,7 +2082,7 @@ struct ConversationPage {
       if (this.toastText.length > 0) {
         Text(this.toastText)
           .fontSize(13)
-          .fontColor('#FFFFFF')
+          .fontColor(this.colors().onTone)
           .backgroundColor('#CC141414')
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .borderRadius(18)
@@ -2134,7 +2134,7 @@ struct ConversationPage {
             .width('100%')
 
             if (this.previewLoading) {
-              Text('正在加载预览…')
+              Text(t('loadingPreview'))
                 .fontSize(13.5)
                 .fontColor(this.colors().textSecondary)
                 .padding({ top: 32, bottom: 32 })
@@ -2167,7 +2167,7 @@ struct ConversationPage {
                 .borderRadius(10)
                 .backgroundColor(this.colors().bubble)
 
-                Button('复制内容')
+                Button(t('copyContentBtn'))
                   .width('100%')
                   .height(38)
                   .fontSize(13.5)

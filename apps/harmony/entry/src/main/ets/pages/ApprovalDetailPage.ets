@@ -132,7 +132,7 @@ struct ApprovalDetailPage {
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.colors().textPrimary)
                   Text(
-                    this.card.riskLevel === 'dangerous' ? t('dangerOp') : '请求执行操作',
+                    this.card.riskLevel === 'dangerous' ? t('dangerOp') : t('actionRequestFallback'),
                   )
                     .fontSize(12)
                     .fontColor(
@@ -154,7 +154,7 @@ struct ApprovalDetailPage {
                     iconSize: 13,
                     iconStrokeWidth: 2,
                   })
-                  Text(this.card.riskLevel === 'dangerous' ? t('dangerOp') : '待审批')
+                  Text(this.card.riskLevel === 'dangerous' ? t('dangerOp') : t('pendingApprovalBadge'))
                     .fontSize(11.5)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(
@@ -286,7 +286,7 @@ struct ApprovalDetailPage {
                         ? this.colors().danger
                         : this.colors().ok,
                     )
-                    .fontColor('#FFFFFF')
+                    .fontColor(this.colors().onTone)
                     .onClick(async () => {
                       if (this.card) {
                         const ok = await PiBotStore.get().decideApproval(this.card, 'allow');

@@ -24,12 +24,18 @@ export interface PiBotColors {
   accentBg: string;
   ok: string;
   okBg: string;
+  warning: string;
   danger: string;
   dangerBg: string;
   textPrimary: string;
   textSecondary: string;
   border: string;
   shadowColor: string;
+  scrim: string;
+  toastBg: string;
+  canvasBg: string;
+  qrFrameBg: string;
+  qrGlyph: string;
   onTone: string;
   tealPrimary: string;
   chatTint: TabTintTokens;
@@ -52,12 +58,18 @@ export const LIGHT_COLORS: PiBotColors = {
   accentBg: '#171084FE',
   ok: '#00673A',
   okBg: '#1700C972',
+  warning: '#B45309',
   danger: '#C21D2E',
   dangerBg: '#17FF263C',
   textPrimary: '#141414',
   textSecondary: '#666970',
   border: '#1A141414',
   shadowColor: '#18000000',
+  scrim: '#66000000',
+  toastBg: '#CC141414',
+  canvasBg: '#101014',
+  qrFrameBg: '#0B0B0D',
+  qrGlyph: '#55555A',
   onTone: '#FFFFFF',
   tealPrimary: '#00695D',
   chatTint: { washTop: '#249159FE', ink: '#6939C6', fill: '#9159FE', onFill: '#FFFFFF' },
@@ -80,12 +92,18 @@ export const DARK_COLORS: PiBotColors = {
   accentBg: '#244DA3FF',
   ok: '#34D399',
   okBg: '#2434D399',
+  warning: '#FBBF24',
   danger: '#FF5C6C',
   dangerBg: '#24FF5C6C',
   textPrimary: '#F5F5F7',
   textSecondary: '#A1A1AA',
   border: '#26FFFFFF',
   shadowColor: '#40000000',
+  scrim: '#80000000',
+  toastBg: '#E627272C',
+  canvasBg: '#101014',
+  qrFrameBg: '#1C1C20',
+  qrGlyph: '#8E8E93',
   onTone: '#FFFFFF',
   tealPrimary: '#00897B',
   chatTint: { washTop: '#459159FE', ink: '#C4A6FF', fill: '#9159FE', onFill: '#FFFFFF' },

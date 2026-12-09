@@ -2,7 +2,7 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { AvatarLookView, ConversationView, PiBotStore } from '../core/PiBotStore';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
-import { getLanguage, t } from '../core/I18n';
+import { getLanguage, t, t1 } from '../core/I18n';
 import { BotAvatarView } from '../components/PiBotAvatar';
 import { PiBotIcon } from '../components/PiBotIcon';
 
@@ -107,7 +107,7 @@ struct BotSettingsPage {
   @StorageProp('statusBarHeightVp') statusBarHeight: number = 38;
   @State uiLang: 'zh' | 'en' = getLanguage();
   @State botId: string = '';
-  @State botName: string = 'Bot 设置';
+  @State botName: string = t('botSettings');
   @State botDesc: string = '';
   @State currentModelId: string = '';
   @State currentProvider: string = '';
@@ -142,7 +142,7 @@ struct BotSettingsPage {
   }
 
   private modelLabel(): string {
-    if (!this.currentModelId) return '默认模型';
+    if (!this.currentModelId) return this.tr('defaultModel');
     const found = this.models.find((m) => m.id === this.currentModelId);
     if (found) {
       return found.provider ? `${found.provider} / ${found.name ?? found.id}` : (found.name ?? found.id);
@@ -235,10 +235,10 @@ struct BotSettingsPage {
       await PiBotStore.get().callRpcJson('bots.update', JSON.stringify(p));
       this.botName = next;
       this.activeSheet = 'none';
-      this.showToast('已更新名称');
+      this.showToast(this.tr('toastNameUpdated'));
       PiBotStore.get().refreshDesktopState();
     } catch {
-      this.showToast('更新名称失败');
+      this.showToast(this.tr('toastNameUpdateFailed'));
     } finally {
       this.busy = false;
     }
@@ -252,9 +252,9 @@ struct BotSettingsPage {
       await PiBotStore.get().callRpcJson('bots.update', JSON.stringify(p));
       this.botDesc = this.textDraft.trim();
       this.activeSheet = 'none';
-      this.showToast('已更新简介');
+      this.showToast(this.tr('toastDescUpdated'));
     } catch {
-      this.showToast('更新简介失败');
+      this.showToast(this.tr('toastDescUpdateFailed'));
     } finally {
       this.busy = false;
     }
@@ -268,9 +268,9 @@ struct BotSettingsPage {
       await PiBotStore.get().callRpcJson('bots.update', JSON.stringify(p));
       this.currentModelId = modelId;
       this.activeSheet = 'none';
-      this.showToast('已切换模型');
+      this.showToast(this.tr('toastModelSwitched'));
     } catch {
-      this.showToast('切换模型失败');
+      this.showToast(this.tr('toastModelSwitchFailed'));
     } finally {
       this.busy = false;
     }
@@ -294,9 +294,9 @@ struct BotSettingsPage {
             }
           : item,
       );
-      this.showToast(enabled ? '已开启定时任务' : '已暂停定时任务');
+      this.showToast(enabled ? this.tr('toastRoutineEnabled') : this.tr('toastRoutinePaused'));
     } catch {
-      this.showToast('操作失败');
+      this.showToast(this.tr('toastOpFailed'));
     } finally {
       this.busy = false;
     }
@@ -308,9 +308,9 @@ struct BotSettingsPage {
     try {
       const p: RoutineIdParam = { id: r.id };
       await PiBotStore.get().callRpcJson('routines.runNow', JSON.stringify(p));
-      this.showToast('已触发立即运行');
+      this.showToast(this.tr('taskTriggered'));
     } catch {
-      this.showToast('触发失败');
+      this.showToast(this.tr('toastTriggerFailed'));
     } finally {
       this.busy = false;
     }
@@ -321,7 +321,7 @@ struct BotSettingsPage {
     this.busy = true;
     try {
       const store = PiBotStore.get();
-      const ok = await store.authenticateUser('验证身份以删除 Bot 记忆');
+      const ok = await store.authenticateUser(this.tr('authDeleteBotMemory'));
       if (!ok) {
         this.busy = false;
         return;
@@ -329,9 +329,9 @@ struct BotSettingsPage {
       const p: MemoryRemoveParam = { botId: this.botId, id: item.id, confirmed: true };
       await store.callRpcJson('memory.remove', JSON.stringify(p));
       this.memories = this.memories.filter((m) => m.id !== item.id);
-      this.showToast('已删除记忆');
+      this.showToast(this.tr('toastMemoryDeleted'));
     } catch {
-      this.showToast('删除记忆失败');
+      this.showToast(this.tr('toastMemoryDeleteFailed'));
     } finally {
       this.busy = false;
     }
@@ -381,13 +381,13 @@ struct BotSettingsPage {
             router.back();
           })
 
-          Text('Bot 设置')
+          Text(this.tr('botSettings'))
             .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
             .layoutWeight(1)
 
-          Button('进入对话')
+          Button(this.tr('enterChat'))
             .height(32)
             .fontSize(13)
             .backgroundColor(this.colors().bubble)
@@ -433,17 +433,17 @@ struct BotSettingsPage {
 
             // Profile & Model card
             Column() {
-              this.settingRow('名称', this.botName, () => {
+              this.settingRow(this.tr('nameLabel'), this.botName, () => {
                 this.textDraft = this.botName;
                 this.activeSheet = 'rename';
               })
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
-              this.settingRow('简介', this.botDesc || '未填写', () => {
+              this.settingRow(this.tr('descLabel'), this.botDesc || this.tr('notFilled'), () => {
                 this.textDraft = this.botDesc;
                 this.activeSheet = 'desc';
               })
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
-              this.settingRow('模型', this.modelLabel(), () => {
+              this.settingRow(this.tr('modelLabel'), this.modelLabel(), () => {
                 this.activeSheet = 'model';
               })
             }
@@ -454,15 +454,15 @@ struct BotSettingsPage {
 
             // Capabilities & Resources card
             Column() {
-              this.settingRow('技能', `${this.skills.length} 项`, () => {
+              this.settingRow(this.tr('skillsLabel'), t1('countItemsFmt', 'count', this.skills.length, this.uiLang), () => {
                 this.activeSheet = 'skills';
               })
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
-              this.settingRow('定时任务', `${this.routines.length} 项`, () => {
+              this.settingRow(this.tr('routinesLabel'), t1('countItemsFmt', 'count', this.routines.length, this.uiLang), () => {
                 this.activeSheet = 'routines';
               })
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
-              this.settingRow('记忆', `${this.memories.length} 条`, () => {
+              this.settingRow(this.tr('memoryLabel'), t1('countEntriesFmt', 'count', this.memories.length, this.uiLang), () => {
                 this.activeSheet = 'memory';
               })
             }
@@ -492,8 +492,8 @@ struct BotSettingsPage {
       if (this.toastText.length > 0) {
         Text(this.toastText)
           .fontSize(13)
-          .fontColor('#FFFFFF')
-          .backgroundColor('#CC141414')
+          .fontColor(this.colors().onTone)
+          .backgroundColor(this.colors().toastBg)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .borderRadius(18)
           .margin({ top: 104 })
@@ -504,7 +504,7 @@ struct BotSettingsPage {
           Column()
             .width('100%')
             .height('100%')
-            .backgroundColor('#66000000')
+            .backgroundColor(this.colors().scrim)
             .onClick(() => {
               this.activeSheet = 'none';
             })
@@ -517,13 +517,13 @@ struct BotSettingsPage {
               .backgroundColor(this.colors().border)
 
             if (this.activeSheet === 'rename' || this.activeSheet === 'desc') {
-              Text(this.activeSheet === 'rename' ? '修改名称' : '修改简介')
+              Text(this.activeSheet === 'rename' ? this.tr('editNameTitle') : this.tr('editDescTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
                 .width('100%')
               TextArea({
-                placeholder: this.activeSheet === 'rename' ? '输入名称' : '输入 Bot 简介或角色说明',
+                placeholder: this.activeSheet === 'rename' ? this.tr('inputNamePlaceholder') : this.tr('inputDescPlaceholder'),
                 text: this.textDraft,
               })
                 .constraintSize({ minHeight: this.activeSheet === 'rename' ? 44 : 88, maxHeight: 160 })
@@ -544,7 +544,7 @@ struct BotSettingsPage {
                   .onClick(() => {
                     this.activeSheet = 'none';
                   })
-                Button('保存')
+                Button(this.tr('saveBtn'))
                   .layoutWeight(1)
                   .height(42)
                   .enabled(!this.busy && (this.activeSheet === 'desc' || this.textDraft.trim().length > 0))
@@ -558,13 +558,13 @@ struct BotSettingsPage {
               }
               .width('100%')
             } else if (this.activeSheet === 'model') {
-              Text('选择模型')
+              Text(this.tr('selectModelTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
                 .width('100%')
               if (this.models.length === 0) {
-                Text('暂无可用模型列表')
+                Text(this.tr('noModelsAvailable'))
                   .fontSize(13.5)
                   .fontColor(this.colors().textSecondary)
                   .padding({ top: 14, bottom: 14 })
@@ -615,13 +615,13 @@ struct BotSettingsPage {
                 .width('100%')
               }
             } else if (this.activeSheet === 'skills') {
-              Text('已配置技能')
+              Text(this.tr('configuredSkillsTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
                 .width('100%')
               if (this.skills.length === 0) {
-                Text('当前 Bot 暂无技能')
+                Text(this.tr('noBotSkills'))
                   .fontSize(13.5)
                   .fontColor(this.colors().textSecondary)
                   .padding({ top: 14, bottom: 14 })
@@ -659,13 +659,13 @@ struct BotSettingsPage {
                 .width('100%')
               }
             } else if (this.activeSheet === 'routines') {
-              Text('定时任务')
+              Text(this.tr('routinesLabel'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
                 .width('100%')
               if (this.routines.length === 0) {
-                Text('当前 Bot 暂无定时任务')
+                Text(this.tr('noBotRoutines'))
                   .fontSize(13.5)
                   .fontColor(this.colors().textSecondary)
                   .padding({ top: 14, bottom: 14 })
@@ -678,7 +678,7 @@ struct BotSettingsPage {
                         Column({ space: 8 }) {
                           Row({ space: 10 }) {
                             Column({ space: 2 }) {
-                              Text(r.name ?? r.title ?? '定时任务')
+                              Text(r.name ?? r.title ?? this.tr('routineTaskFallback'))
                                 .fontSize(14.5)
                                 .fontWeight(FontWeight.Medium)
                                 .fontColor(this.colors().textPrimary)
@@ -699,7 +699,7 @@ struct BotSettingsPage {
                           }
                           .width('100%')
 
-                          Button('立即运行')
+                          Button(this.tr('runNow'))
                             .height(32)
                             .fontSize(12.5)
                             .backgroundColor(this.colors().card)
@@ -725,13 +725,13 @@ struct BotSettingsPage {
                 .width('100%')
               }
             } else if (this.activeSheet === 'memory') {
-              Text('记忆')
+              Text(this.tr('memoryLabel'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
                 .width('100%')
               if (this.memories.length === 0) {
-                Text('当前 Bot 暂无记忆条目')
+                Text(this.tr('noBotMemories'))
                   .fontSize(13.5)
                   .fontColor(this.colors().textSecondary)
                   .padding({ top: 14, bottom: 14 })

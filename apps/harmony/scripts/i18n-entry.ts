@@ -1,10 +1,8 @@
-import {
-  en,
-  formatText,
-  type MobileKey,
-  type TextVars,
-  zh,
-} from "../../mobile/src/i18n/messages.ts";
+import { harmonyExtraEn, harmonyExtraZh } from "./i18n/harmony-extra.ts";
+import { en, formatText, type TextVars, zh } from "./i18n/messages.ts";
+
+const mergedEn: Record<string, string> = { ...en, ...harmonyExtraEn };
+const mergedZh: Record<string, string> = { ...zh, ...harmonyExtraZh };
 
 let currentLang: "zh" | "en" = "zh";
 
@@ -18,8 +16,8 @@ export function getI18nLanguage(): "zh" | "en" {
 
 export function translateKey(key: string, varsJson?: string, lang?: string): string {
   const effectiveLang = lang === "en" || lang === "zh" ? lang : currentLang;
-  const catalog = effectiveLang === "en" ? en : zh;
-  const raw = Object.hasOwn(catalog, key) ? catalog[key as MobileKey] : key;
+  const catalog = effectiveLang === "en" ? mergedEn : mergedZh;
+  const raw = Object.hasOwn(catalog, key) ? catalog[key] : key;
   if (!varsJson) return raw;
   try {
     const vars = JSON.parse(varsJson) as TextVars;

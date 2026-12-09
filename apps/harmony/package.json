@@ -1,6 +1,6 @@
 {
   "name": "@pibot/harmony",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "pibot": {
@@ -12,5 +12,8 @@
   "dependencies": {
     "@pibot/mobile-core": "workspace:0.0.0",
     "@pibot/ui": "workspace:0.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

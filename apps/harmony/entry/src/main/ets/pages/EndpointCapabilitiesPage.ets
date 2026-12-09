@@ -420,11 +420,11 @@ struct EndpointCapabilitiesPage {
                             .height(34)
                             .borderRadius(17)
                             .backgroundColor(
-                              device.online ? this.colors().devicesTint.fill : '#666970',
+                              device.online ? this.colors().devicesTint.fill : this.colors().textSecondary,
                             )
                           PiBotIcon({
                             name: this.deviceIcon(device.kind),
-                            iconColor: '#FFFFFF',
+                            iconColor: this.colors().onTone,
                             iconSize: 17,
                             iconStrokeWidth: 1.8,
                           })
@@ -480,11 +480,11 @@ struct EndpointCapabilitiesPage {
                     iconStrokeWidth: 1.8,
                   })
                   Column({ space: 2 }) {
-                    Text(this.selectedDevice.online ? '执行端已连接并受主电脑授权管理' : '执行端当前离线')
+                    Text(this.selectedDevice.online ? this.tr('endpointOnlineDesc') : this.tr('endpointOfflineDesc'))
                       .fontSize(13.5)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(this.colors().textPrimary)
-                    Text('在下方调整该执行端的能力开关与可用范围，改动会实时同步到主电脑。')
+                    Text(this.tr('endpointToggleHint'))
                       .fontSize(12)
                       .lineHeight(17)
                       .fontColor(this.colors().textSecondary)
@@ -606,7 +606,7 @@ struct EndpointCapabilitiesPage {
           Column()
             .width('100%')
             .height('100%')
-            .backgroundColor('#66000000')
+            .backgroundColor(this.colors().scrim)
             .onClick(() => {
               this.pendingConfirm = null;
               if (this.selectedDevice) {
@@ -792,7 +792,7 @@ struct EndpointCapabilitiesPage {
                 .height(42)
                 .fontSize(14)
                 .backgroundColor(this.colors().tealPrimary)
-                .fontColor('#FFFFFF')
+                .fontColor(this.colors().onTone)
                 .borderRadius(21)
                 .onClick(() => {
                   if (this.pendingConfirm) {

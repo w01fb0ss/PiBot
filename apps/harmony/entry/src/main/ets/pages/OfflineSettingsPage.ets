@@ -2,7 +2,7 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { PiBotIcon } from '../components/PiBotIcon';
 import { getLanguage, t, t1 } from '../core/I18n';
-import { PiBotStore } from '../core/PiBotStore';
+import { OfflineLedgerEntry, PiBotStore } from '../core/PiBotStore';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 
 interface OfflineModelItem {
@@ -43,6 +43,7 @@ struct OfflineSettingsPage {
   @State manifestLoaded: boolean = false;
   @State models: Array<OfflineModelItem> = [];
   @State bots: Array<OfflineBotItem> = [];
+  @State ledger: Array<OfflineLedgerEntry> = [];
 
   private colors(): PiBotColors {
     return resolveColors(this.colorMode);
@@ -66,32 +67,47 @@ struct OfflineSettingsPage {
     }
   }
 
+  private syncFromStore(): void {
+    const store = PiBotStore.get();
+    this.ledger = [...store.offlineLedger];
+    const manifest = store.offlineManifest;
+    if (!manifest) return;
+    this.manifestLoaded = true;
+    const allModels = Array.isArray(manifest.models) ? manifest.models : [];
+    const allBots = Array.isArray(manifest.bots) ? manifest.bots : [];
+    const usedGrants = new Set<string>();
+    for (const b of allBots) {
+      if (b.offline && b.grantId) {
+        usedGrants.add(b.grantId);
+      }
+    }
+    this.models = allModels
+      .filter((m) => m.delivered && (usedGrants.size === 0 || usedGrants.has(m.grantId)))
+      .map((m): OfflineModelItem => ({
+        grantId: m.grantId,
+        providerId: m.providerId,
+        providerName: m.providerName,
+        modelName: m.modelName,
+        delivered: m.delivered,
+      }));
+    this.bots = allBots.map((b): OfflineBotItem => ({
+      id: b.id,
+      name: b.name,
+      kind: b.kind,
+      offline: b.offline,
+      grantId: b.grantId ?? undefined,
+    }));
+  }
+
   private async loadManifest(): Promise<void> {
     const store = PiBotStore.get();
+    this.syncFromStore();
     this.loading = true;
     try {
-      const raw = await store.callRpcJson('remote.offline.manifest', JSON.stringify({ keys: [] }));
-      if (raw) {
-        const parsed = JSON.parse(raw) as OfflineManifestResponse;
-        const manifest = parsed.manifest;
-        if (manifest) {
-          this.manifestLoaded = true;
-          const allModels = Array.isArray(manifest.models) ? manifest.models : [];
-          const allBots = Array.isArray(manifest.bots) ? manifest.bots : [];
-          const usedGrants = new Set<string>();
-          for (const b of allBots) {
-            if (b.offline && b.grantId) {
-              usedGrants.add(b.grantId);
-            }
-          }
-          this.models = allModels.filter(
-            (m) => m.delivered && (usedGrants.size === 0 || usedGrants.has(m.grantId)),
-          );
-          this.bots = allBots;
-        }
-      }
+      await store.refreshOfflineManifest();
+      this.syncFromStore();
     } catch {
-      // Offline or older desktop: keep not-synced footnote.
+      // Offline or older desktop: keep cached manifest & ledger.
     } finally {
       this.loading = false;
     }
@@ -234,7 +250,7 @@ struct OfflineSettingsPage {
                     this.bots,
                     (bot: OfflineBotItem, index: number) => {
                       if (index > 0) {
-                        Divider().color('#12000000').margin({ left: 14, right: 14 })
+                        Divider().color(this.colors().border).margin({ left: 14, right: 14 })
                       }
                       Column({ space: 2 }) {
                         Text(bot.name)
@@ -265,13 +281,44 @@ struct OfflineSettingsPage {
                 .width('100%')
 
               Column() {
-                Row() {
-                  Text(this.tr('offlineLedgerEmpty'))
-                    .fontSize(14.5)
-                    .fontColor(this.colors().textSecondary)
+                if (this.ledger.length === 0) {
+                  Row() {
+                    Text(this.tr('offlineLedgerEmpty'))
+                      .fontSize(14.5)
+                      .fontColor(this.colors().textSecondary)
+                  }
+                  .width('100%')
+                  .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+                } else {
+                  ForEach(
+                    this.ledger,
+                    (item: OfflineLedgerEntry, index: number) => {
+                      if (index > 0) {
+                        Divider().color(this.colors().border).margin({ left: 14, right: 14 })
+                      }
+                      Row({ space: 10 }) {
+                        Column({ space: 2 }) {
+                          Text(item.botName)
+                            .fontSize(14.5)
+                            .fontWeight(FontWeight.Medium)
+                            .fontColor(this.colors().textPrimary)
+                          Text(`${item.modelId} · ${item.at.slice(0, 16).replace('T', ' ')}`)
+                            .fontSize(12)
+                            .fontColor(this.colors().textSecondary)
+                        }
+                        .alignItems(HorizontalAlign.Start)
+                        .layoutWeight(1)
+
+                        Text(item.synced ? this.tr('offlineSynced') : this.tr('offlinePendingSync'))
+                          .fontSize(11.5)
+                          .fontColor(item.synced ? this.colors().ok : this.colors().warning)
+                      }
+                      .width('100%')
+                      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+                    },
+                    (item: OfflineLedgerEntry) => item.id,
+                  )
                 }
-                .width('100%')
-                .padding({ left: 14, right: 14, top: 14, bottom: 14 })
               }
               .width('100%')
               .backgroundColor(this.colors().card)

@@ -2,7 +2,7 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { AvatarLookView, ConversationView, PiBotStore } from '../core/PiBotStore';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
-import { getLanguage, t } from '../core/I18n';
+import { getLanguage, t, t1 } from '../core/I18n';
 import { ConversationAvatarView } from '../components/PiBotAvatar';
 import { PiBotIcon } from '../components/PiBotIcon';
 
@@ -82,7 +82,7 @@ struct GroupSettingsPage {
   @StorageProp('statusBarHeightVp') statusBarHeight: number = 38;
   @State uiLang: 'zh' | 'en' = getLanguage();
   @State groupId: string = '';
-  @State groupName: string = '群聊设置';
+  @State groupName: string = t('groupSettings');
   @State memberIds: Array<string> = [];
   @State coordinatorBotId: string = '';
   @State autoRoundLimit: number = 3;
@@ -136,7 +136,7 @@ struct GroupSettingsPage {
 
   private coordinatorName(): string {
     const bot = this.botById(this.coordinatorBotId);
-    return bot ? bot.name : '未指定';
+    return bot ? bot.name : this.tr('unspecifiedLabel');
   }
 
   aboutToAppear(): void {
@@ -218,10 +218,10 @@ struct GroupSettingsPage {
       await PiBotStore.get().callRpcJson('groups.update', JSON.stringify(p));
       this.groupName = next;
       this.activeSheet = 'none';
-      this.showToast('已更新群名称');
+      this.showToast(this.tr('toastGroupNameUpdated'));
       PiBotStore.get().refreshDesktopState();
     } catch {
-      this.showToast('更新群名称失败');
+      this.showToast(this.tr('toastGroupNameFailed'));
     } finally {
       this.busy = false;
     }
@@ -235,9 +235,9 @@ struct GroupSettingsPage {
       await PiBotStore.get().callRpcJson('groups.update', JSON.stringify(p));
       this.coordinatorBotId = botId;
       this.activeSheet = 'none';
-      this.showToast('已更新协调者');
+      this.showToast(this.tr('toastCoordinatorUpdated'));
     } catch {
-      this.showToast('更新协调者失败');
+      this.showToast(this.tr('toastCoordinatorFailed'));
     } finally {
       this.busy = false;
     }
@@ -251,9 +251,9 @@ struct GroupSettingsPage {
       await PiBotStore.get().callRpcJson('groups.update', JSON.stringify(p));
       this.autoRoundLimit = count;
       this.activeSheet = 'none';
-      this.showToast(`已设为 ${count} 轮`);
+      this.showToast(t1('toastRoundsSet', 'count', count, this.uiLang));
     } catch {
-      this.showToast('更新轮数失败');
+      this.showToast(this.tr('toastRoundsFailed'));
     } finally {
       this.busy = false;
     }
@@ -270,10 +270,10 @@ struct GroupSettingsPage {
       };
       await PiBotStore.get().callRpcJson('groups.execution.set', JSON.stringify(p));
       this.activeSheet = 'none';
-      this.showToast(nextMode === 'plan' ? '已切换为计划模式' : '已切换为执行模式');
+      this.showToast(nextMode === 'plan' ? this.tr('toastSwitchedToPlan') : this.tr('toastSwitchedToExec'));
       await this.loadGroupDetails();
     } catch {
-      this.showToast('切换模式失败');
+      this.showToast(this.tr('toastModeFailed'));
     } finally {
       this.busy = false;
     }
@@ -283,14 +283,14 @@ struct GroupSettingsPage {
     if (this.busy) return;
     const isMember = this.memberIds.includes(bot.id);
     if (isMember && this.memberIds.length <= 1) {
-      this.showToast('群聊至少需要保留 1 位成员');
+      this.showToast(this.tr('toastMinOneMember'));
       return;
     }
     this.busy = true;
     try {
       const store = PiBotStore.get();
       if (isMember) {
-        const ok = await store.authenticateUser(`验证身份以移除群成员 ${bot.name}`);
+        const ok = await store.authenticateUser(t1('authRemoveMember', 'name', bot.name, this.uiLang));
         if (!ok) {
           this.busy = false;
           return;
@@ -298,16 +298,16 @@ struct GroupSettingsPage {
         const p: GroupMemberParam = { groupId: this.groupId, botId: bot.id };
         await store.callRpcJson('groups.removeMember', JSON.stringify(p));
         this.memberIds = this.memberIds.filter((id) => id !== bot.id);
-        this.showToast(`已移除 ${bot.name}`);
+        this.showToast(t1('toastMemberRemoved', 'name', bot.name, this.uiLang));
       } else {
         const p: GroupMemberParam = { groupId: this.groupId, botId: bot.id };
         await store.callRpcJson('groups.addMember', JSON.stringify(p));
         this.memberIds = [...this.memberIds, bot.id];
-        this.showToast(`已添加 ${bot.name}`);
+        this.showToast(t1('toastMemberAdded', 'name', bot.name, this.uiLang));
       }
       store.refreshDesktopState();
     } catch {
-      this.showToast(isMember ? '移除成员失败' : '添加成员失败');
+      this.showToast(isMember ? this.tr('toastMemberRemoveFailed') : this.tr('toastMemberAddFailed'));
     } finally {
       this.busy = false;
     }
@@ -318,7 +318,7 @@ struct GroupSettingsPage {
     this.busy = true;
     try {
       const store = PiBotStore.get();
-      const ok = await store.authenticateUser('验证身份以删除群记忆');
+      const ok = await store.authenticateUser(this.tr('authDeleteGroupMemory'));
       if (!ok) {
         this.busy = false;
         return;
@@ -326,9 +326,9 @@ struct GroupSettingsPage {
       const p: GroupMemoryRemoveParam = { groupId: this.groupId, id: item.id, confirmed: true };
       await store.callRpcJson('groups.memory.remove', JSON.stringify(p));
       this.memories = this.memories.filter((m) => m.id !== item.id);
-      this.showToast('已删除记忆');
+      this.showToast(this.tr('toastMemoryDeleted'));
     } catch {
-      this.showToast('删除记忆失败');
+      this.showToast(this.tr('toastMemoryDeleteFailed'));
     } finally {
       this.busy = false;
     }
@@ -385,7 +385,7 @@ struct GroupSettingsPage {
             .fontColor(this.colors().textPrimary)
             .layoutWeight(1)
 
-          Button('进入对话')
+          Button(this.tr('enterChat'))
             .height(32)
             .fontSize(13)
             .backgroundColor(this.colors().bubble)
@@ -423,7 +423,7 @@ struct GroupSettingsPage {
                 .fontSize(19)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
-              Text(`${this.memberIds.length} 位成员`)
+              Text(t1('memberCountFmt', 'count', this.memberIds.length, this.uiLang))
                 .fontSize(13)
                 .fontColor(this.colors().textSecondary)
             }
@@ -440,12 +440,12 @@ struct GroupSettingsPage {
 
             // Basic info & members card
             Column() {
-              this.settingRow('群名称', this.groupName, () => {
+              this.settingRow(this.tr('groupNameLabel'), this.groupName, () => {
                 this.renameDraft = this.groupName;
                 this.activeSheet = 'rename';
               })
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
-              this.settingRow('群成员', `${this.memberIds.length} 位成员`, () => {
+              this.settingRow(this.tr('groupMembersLabel'), t1('memberCountFmt', 'count', this.memberIds.length, this.uiLang), () => {
                 this.activeSheet = 'members';
               })
             }
@@ -456,23 +456,23 @@ struct GroupSettingsPage {
 
             // Collaboration & Execution card
             Column() {
-              this.settingRow('协调者', this.coordinatorName(), () => {
+              this.settingRow(this.tr('coordinatorLabel'), this.coordinatorName(), () => {
                 this.activeSheet = 'coordinator';
               })
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
-              this.settingRow('自动协作轮数', `${this.autoRoundLimit} 轮`, () => {
+              this.settingRow(this.tr('autoRoundsLabel'), t1('roundsCountFmt', 'count', this.autoRoundLimit, this.uiLang), () => {
                 this.activeSheet = 'rounds';
               })
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
               this.settingRow(
-                '执行模式',
-                this.mode === 'plan' ? '计划模式' : '执行模式',
+                this.tr('execModeLabel'),
+                this.mode === 'plan' ? this.tr('planModeLabel') : this.tr('execModeLabel'),
                 () => {
                   this.activeSheet = 'mode';
                 },
               )
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
-              this.settingRow('群记忆', `${this.memories.length} 条`, () => {
+              this.settingRow(this.tr('groupMemoryLabel'), t1('countEntriesFmt', 'count', this.memories.length, this.uiLang), () => {
                 this.activeSheet = 'memory';
               })
             }
@@ -501,8 +501,8 @@ struct GroupSettingsPage {
       if (this.toastText.length > 0) {
         Text(this.toastText)
           .fontSize(13)
-          .fontColor('#FFFFFF')
-          .backgroundColor('#CC141414')
+          .fontColor(this.colors().onTone)
+          .backgroundColor(this.colors().toastBg)
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
           .borderRadius(18)
           .margin({ top: 104 })
@@ -513,7 +513,7 @@ struct GroupSettingsPage {
           Column()
             .width('100%')
             .height('100%')
-            .backgroundColor('#66000000')
+            .backgroundColor(this.colors().scrim)
             .onClick(() => {
               this.activeSheet = 'none';
             })
@@ -526,12 +526,12 @@ struct GroupSettingsPage {
               .backgroundColor(this.colors().border)
 
             if (this.activeSheet === 'rename') {
-              Text('修改群名称')
+              Text(this.tr('editGroupNameTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
                 .width('100%')
-              TextInput({ placeholder: '输入新的群名称', text: this.renameDraft })
+              TextInput({ placeholder: this.tr('inputNewGroupName'), text: this.renameDraft })
                 .height(44)
                 .borderRadius(12)
                 .backgroundColor(this.colors().bubble)
@@ -550,7 +550,7 @@ struct GroupSettingsPage {
                   .onClick(() => {
                     this.activeSheet = 'none';
                   })
-                Button('保存')
+                Button(this.tr('saveBtn'))
                   .layoutWeight(1)
                   .height(42)
                   .enabled(!this.busy && this.renameDraft.trim().length > 0)
@@ -563,12 +563,12 @@ struct GroupSettingsPage {
               }
               .width('100%')
             } else if (this.activeSheet === 'members') {
-              Text('管理群成员')
+              Text(this.tr('manageMembersTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
                 .width('100%')
-              Text('点击可添加或移除成员（移除成员需验证身份）')
+              Text(this.tr('manageMembersHint'))
                 .fontSize(12.5)
                 .fontColor(this.colors().textSecondary)
                 .width('100%')
@@ -615,7 +615,7 @@ struct GroupSettingsPage {
               .constraintSize({ maxHeight: 320 })
               .width('100%')
             } else if (this.activeSheet === 'coordinator') {
-              Text('选择协调者')
+              Text(this.tr('selectCoordinatorTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
@@ -663,7 +663,7 @@ struct GroupSettingsPage {
               .constraintSize({ maxHeight: 300 })
               .width('100%')
             } else if (this.activeSheet === 'rounds') {
-              Text('自动协作轮数上限')
+              Text(this.tr('autoRoundsLimitTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
@@ -674,7 +674,7 @@ struct GroupSettingsPage {
                     [1, 2, 3, 4, 5, 6, 8, 10],
                     (n: number) => {
                       Row() {
-                        Text(`${n} 轮`)
+                        Text(t1('roundsCountFmt', 'count', n, this.uiLang))
                           .fontSize(15)
                           .fontColor(this.colors().textPrimary)
                           .layoutWeight(1)
@@ -704,18 +704,18 @@ struct GroupSettingsPage {
               .constraintSize({ maxHeight: 300 })
               .width('100%')
             } else if (this.activeSheet === 'mode') {
-              Text('群聊执行模式')
+              Text(this.tr('groupExecModeTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
                 .width('100%')
               Row() {
                 Column({ space: 2 }) {
-                  Text('执行模式')
+                  Text(this.tr('execModeLabel'))
                     .fontSize(15)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.colors().textPrimary)
-                  Text('成员按分工直接执行任务并调用工具。')
+                  Text(this.tr('groupExecModeDesc'))
                     .fontSize(12.5)
                     .fontColor(this.colors().textSecondary)
                 }
@@ -741,11 +741,11 @@ struct GroupSettingsPage {
 
               Row() {
                 Column({ space: 2 }) {
-                  Text('计划模式')
+                  Text(this.tr('planModeLabel'))
                     .fontSize(15)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.colors().textPrimary)
-                  Text('先由协调者输出协作计划，确认后再执行。')
+                  Text(this.tr('groupPlanModeDesc'))
                     .fontSize(12.5)
                     .fontColor(this.colors().textSecondary)
                 }
@@ -769,13 +769,13 @@ struct GroupSettingsPage {
                 this.saveMode('plan');
               })
             } else if (this.activeSheet === 'memory') {
-              Text('群记忆')
+              Text(this.tr('groupMemoryLabel'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
                 .width('100%')
               if (this.memories.length === 0) {
-                Text('当前群聊暂无记忆条目')
+                Text(this.tr('noGroupMemories'))
                   .fontSize(13.5)
                   .fontColor(this.colors().textSecondary)
                   .padding({ top: 14, bottom: 14 })

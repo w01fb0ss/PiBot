@@ -811,7 +811,7 @@ struct Index {
           .borderRadius(9)
           .backgroundColor(isGroup ? '#FF309B' : this.colors().brand)
           .border({ width: 2, color: this.colors().bg })
-        Text(isGroup ? '群' : '★')
+        Text(isGroup ? this.tr('groupBadgeChar') : '★')
           .fontSize(8)
           .fontColor('#FFFFFF')
       }
@@ -959,16 +959,16 @@ struct Index {
           if (this.computers.length === 0) {
             Column({ space: 14 }) {
               this.PiBotMascotAvatar(false)
-              Text('连接你的电脑')
+              Text(this.tr('pairConnectTitle'))
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.colors().textPrimary)
-              Text('扫码或粘贴电脑配对码，端到端加密连接你的 Pi Bot 团队。')
+              Text(this.tr('pairBannerDesc'))
                 .fontSize(13)
                 .fontColor(this.colors().textSecondary)
                 .textAlign(TextAlign.Center)
                 .lineHeight(20)
-              Button('连接电脑（扫码 / 配对码）')
+              Button(this.tr('pairBannerCta'))
                 .width('100%')
                 .height(46)
                 .fontSize(15)
@@ -986,10 +986,10 @@ struct Index {
             .alignItems(HorizontalAlign.Center)
           } else if (this.filteredConversations().length === 0) {
             Column({ space: 10 }) {
-              Text(this.connectionPath === 'connecting' ? '正在同步桌面会话…' : '暂无会话')
+              Text(this.connectionPath === 'connecting' ? this.tr('syncingConversations') : this.tr('noConversationsYet'))
                 .fontSize(15)
                 .fontColor(this.colors().textSecondary)
-              Button('刷新桌面会话')
+              Button(this.tr('refreshConversations'))
                 .height(38)
                 .fontSize(13.5)
                 .backgroundColor(this.colors().card)
@@ -1861,7 +1861,7 @@ struct Index {
 
           if (this.heldPlans.length > 0) {
             Column({ space: 10 }) {
-              Text('搁置的计划')
+              Text(this.tr('heldPlansTitle'))
                 .fontSize(13.5)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.colors().textSecondary)
@@ -1900,7 +1900,7 @@ struct Index {
                       .width('100%')
 
                     Row({ space: 8 }) {
-                      Button('继续')
+                      Button(this.tr('planContinue'))
                         .layoutWeight(1)
                         .height(34)
                         .fontSize(13)
@@ -1910,7 +1910,7 @@ struct Index {
                         .onClick(() => {
                           PiBotStore.get().chooseHeldPlan(plan, 'continue');
                         })
-                      Button('新开计划')
+                      Button(this.tr('planStartNew'))
                         .layoutWeight(1)
                         .height(34)
                         .fontSize(13)
@@ -1929,7 +1929,7 @@ struct Index {
                             },
                           });
                         })
-                      Button('停止')
+                      Button(this.tr('planStop'))
                         .layoutWeight(1)
                         .height(34)
                         .fontSize(13)
@@ -2864,7 +2864,7 @@ struct Index {
               .fontColor(this.colors().textPrimary)
               .width('100%')
 
-            Button('标记已读')
+            Button(this.tr('markAsRead'))
               .width('100%')
               .height(44)
               .fontSize(15)
@@ -2878,7 +2878,7 @@ struct Index {
                 this.convActionTarget = null;
               })
 
-            Button(this.convActionTarget.kind === 'group' ? '群聊设置' : 'Bot 设置')
+            Button(this.convActionTarget.kind === 'group' ? this.tr('groupSettings') : this.tr('botSettings'))
               .width('100%')
               .height(44)
               .fontSize(15)

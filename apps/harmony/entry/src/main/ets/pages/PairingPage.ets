@@ -1,6 +1,7 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { getLanguage, t, t1 } from '../core/I18n';
 import { PairedComputerView, PiBotStore } from '../core/PiBotStore';
 import { PairWithDesktopResult } from '../core/pibot_link_bundle';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
@@ -14,11 +15,12 @@ import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 struct PairingPage {
   @StorageProp('colorMode') colorMode: ConfigurationConstant.ColorMode =
     ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+  @State uiLang: 'zh' | 'en' = getLanguage();
   @State pasteMode: boolean = false;
   @State pastedPayload: string = '';
   @State pairingBusy: boolean = false;
   @State confirming: boolean = false;
-  @State pairingStage: string = '正在加密握手…';
+  @State pairingStage: string = t('pairStageInit');
   @State pairingResult: PairWithDesktopResult | null = null;
   @State errorMessage: string = '';
 
@@ -26,33 +28,46 @@ struct PairingPage {
     return resolveColors(this.colorMode);
   }
 
+  private tr(key: string): string {
+    return t(key, this.uiLang);
+  }
+
+  private tr1(key: string, varName: string, value: string | number): string {
+    return t1(key, varName, value, this.uiLang);
+  }
+
+  aboutToAppear(): void {
+    this.uiLang = getLanguage();
+    this.pairingStage = this.tr('pairStageInit');
+  }
+
   private async startPairing(raw: string): Promise<void> {
     const trimmed = raw.trim();
     if (!trimmed) {
-      this.errorMessage = '请先粘贴以 pibot-pair: 开头的配对码。';
+      this.errorMessage = this.tr('pairErrEmpty');
       return;
     }
     this.errorMessage = '';
-    this.pairingStage = '正在连接中继…';
+    this.pairingStage = this.tr('pairStageRelay');
     this.pairingBusy = true;
     try {
       const store = PiBotStore.get();
       store.decodeQrPreview(trimmed);
       const result = await store.performRealPairing(trimmed, (stage: string) => {
-        this.pairingStage = stage;
+        this.pairingStage = this.tr(stage);
       });
       this.pairingResult = result;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       hilog.error(0x0000, 'PiBotLink', 'pair.failed %{public}s', msg);
       if (msg.includes('pairing_expired')) {
-        this.errorMessage = '配对码已过期（10 分钟有效），请在电脑端重新生成。';
+        this.errorMessage = this.tr('pairErrExpired');
       } else if (msg.includes('invalid_pairing')) {
-        this.errorMessage = '配对码格式无效，请确认复制了完整的 pibot-pair:... 字符串。';
+        this.errorMessage = this.tr('pairErrInvalid');
       } else if (msg.includes('remote_room_empty')) {
-        this.errorMessage = '未检测到电脑端等待配对，请确认电脑端二维码弹窗仍处于打开状态（remote_room_empty）。';
+        this.errorMessage = this.tr('pairErrRoomEmpty');
       } else {
-        this.errorMessage = `配对失败：${msg}`;
+        this.errorMessage = this.tr1('pairErrGeneric', 'msg', msg);
       }
     } finally {
       this.pairingBusy = false;
@@ -78,7 +93,7 @@ struct PairingPage {
     Column() {
       // Top Back Bar
       Row() {
-        Button('‹ 返回')
+        Button(this.tr('pairBack'))
           .height(34)
           .fontSize(14)
           .backgroundColor(Color.Transparent)
@@ -100,13 +115,13 @@ struct PairingPage {
         // Scrollable body guarantees zero overlap with bottom buttons on any screen height.
         Scroll() {
           Column({ space: 16 }) {
-            Text(this.pasteMode ? '粘贴配对码' : '连接你的电脑')
+            Text(this.pasteMode ? this.tr('pairPasteTitle') : this.tr('pairConnectTitle'))
               .fontSize(24)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.colors().textPrimary)
               .textAlign(TextAlign.Center)
 
-            Text('在电脑上打开 Pi Bot，进入「设置 › 设备」，点\n「添加设备 › 手机（扫码）」后扫描或复制配对码。')
+            Text(this.tr('pairGuideHint'))
               .fontSize(14)
               .fontColor(this.colors().textSecondary)
               .textAlign(TextAlign.Center)
@@ -119,21 +134,21 @@ struct PairingPage {
                   .width(220)
                   .height(220)
                   .borderRadius(32)
-                  .backgroundColor('#0B0B0D')
+                  .backgroundColor(this.colors().qrFrameBg)
                 if (this.pairingBusy) {
                   Column({ space: 12 }) {
                     LoadingProgress()
                       .width(44)
                       .height(44)
-                      .color('#FFFFFF')
+                      .color(this.colors().onTone)
                     Text(this.pairingStage)
                       .fontSize(13)
-                      .fontColor('#FFFFFF')
+                      .fontColor(this.colors().onTone)
                   }
                 } else {
                   SymbolGlyph($r('sys.symbol.qrcode'))
                     .fontSize(92)
-                    .fontColor(['#55555A'])
+                    .fontColor([this.colors().qrGlyph])
                 }
               }
               .margin({ top: 6, bottom: 6 })
@@ -146,9 +161,9 @@ struct PairingPage {
               })
 
               Column({ space: 10 }) {
-                this.NumberedNote('1', '二维码 10 分钟内有效，只能用一次')
-                this.NumberedNote('2', '扫码后两边会显示同一组安全码')
-                this.NumberedNote('3', '中继只转发加密数据，不需要注册账号')
+                this.NumberedNote('1', this.tr('pairNote1'))
+                this.NumberedNote('2', this.tr('pairNote2'))
+                this.NumberedNote('3', this.tr('pairNote3'))
               }
               .width('100%')
               .padding({ left: 28, right: 28, top: 4 })
@@ -156,7 +171,7 @@ struct PairingPage {
               // Dedicated clean Paste mode (no QR box crowding or button overlap)
               Column({ space: 12 }) {
                 TextArea({
-                  placeholder: '粘贴电脑端复制的 pibot-pair:... 配对码',
+                  placeholder: this.tr('pairPastePlaceholder'),
                   text: this.pastedPayload,
                 })
                   .width('100%')
@@ -177,7 +192,7 @@ struct PairingPage {
                       .width(22)
                       .height(22)
                       .color(this.colors().tealPrimary)
-                    Text('正在连接中继并进行 Noise 加密握手…')
+                    Text(this.tr('pairHandshakeBusy'))
                       .fontSize(13)
                       .fontColor(this.colors().textSecondary)
                   }
@@ -211,14 +226,14 @@ struct PairingPage {
         // Bottom Pinned Pill Buttons
         Column({ space: 12 }) {
           if (!this.pasteMode) {
-            Button('允许使用相机扫码')
+            Button(this.tr('pairAllowCamera'))
               .width('100%')
               .height(52)
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .enabled(!this.pairingBusy)
               .backgroundColor(this.colors().tealPrimary)
-              .fontColor('#FFFFFF')
+              .fontColor(this.colors().onTone)
               .borderRadius(26)
               .onClick(async () => {
                 const scanned = await PiBotStore.get().scanner.scanPairingQr();
@@ -227,7 +242,7 @@ struct PairingPage {
                 }
               })
 
-            Button('粘贴配对码')
+            Button(this.tr('pairPasteTitle'))
               .width('100%')
               .height(52)
               .fontSize(16)
@@ -242,18 +257,18 @@ struct PairingPage {
                 this.pasteMode = true;
               })
           } else {
-            Button(this.pairingBusy ? '正在配对…' : '开始配对')
+            Button(this.pairingBusy ? this.tr('pairBusy') : this.tr('pairStart'))
               .width('100%')
               .height(52)
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .enabled(!this.pairingBusy)
               .backgroundColor(this.colors().tealPrimary)
-              .fontColor('#FFFFFF')
+              .fontColor(this.colors().onTone)
               .borderRadius(26)
               .onClick(() => this.startPairing(this.pastedPayload))
 
-            Button('返回扫码配对')
+            Button(this.tr('pairBackToScan'))
               .width('100%')
               .height(52)
               .fontSize(16)
@@ -274,7 +289,7 @@ struct PairingPage {
         .backgroundColor(this.colors().bg)
       } else {
         Column({ space: 16 }) {
-          Text('请核对电脑屏幕上显示的 6 位安全码')
+          Text(this.tr('pairVerifyCodePrompt'))
             .fontSize(14)
             .fontColor(this.colors().textSecondary)
           Text(this.pairingResult.computerName)
@@ -292,7 +307,7 @@ struct PairingPage {
             .shadow({ radius: 10, color: this.colors().shadowColor, offsetY: 2 })
 
           Row({ space: 12 }) {
-            Button('不一致，取消')
+            Button(this.tr('pairMismatchCancel'))
               .layoutWeight(1)
               .height(48)
               .borderRadius(24)
@@ -301,13 +316,13 @@ struct PairingPage {
               .onClick(() => {
                 this.pairingResult = null;
               })
-            Button(this.confirming ? '正在进入…' : '一样，完成配对')
+            Button(this.confirming ? this.tr('pairEntering') : this.tr('pairMatchConfirm'))
               .layoutWeight(1)
               .height(48)
               .borderRadius(24)
               .enabled(!this.confirming)
               .backgroundColor(this.colors().tealPrimary)
-              .fontColor('#FFFFFF')
+              .fontColor(this.colors().onTone)
               .onClick(async () => {
                 if (!this.pairingResult || this.confirming) return;
                 this.confirming = true;
@@ -325,7 +340,7 @@ struct PairingPage {
                   this.confirming = false;
                   const msg = err instanceof Error ? err.message : String(err);
                   hilog.error(0x0000, 'PiBotLink', 'pair.confirm.failed %{public}s', msg);
-                  this.errorMessage = `保存配对信息失败：${msg}`;
+                  this.errorMessage = this.tr1('pairErrSave', 'msg', msg);
                   this.pairingResult = null;
                 }
               })

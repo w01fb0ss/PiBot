@@ -454,7 +454,7 @@ export async function pairWithDesktop(
   const keys = createEndpoint(randomBytes);
   const WebSocket = makeSocketConstructor(createSocket);
   const abortCtrl = new AbortController();
-  onStage?.("1/3 正在连接中继房…");
+  onStage?.("pairStageRelay1");
   const room = await openRoom(
     WebSocket,
     payload.relay,
@@ -469,7 +469,7 @@ export async function pairWithDesktop(
 
   try {
     const active = AbortSignal.any([room.signal, AbortSignal.timeout(20_000)]);
-    onStage?.("2/3 正在 Noise 加密握手…");
+    onStage?.("pairStageNoise2");
     const channel = await establishNoise(room.transport, {
       role: "initiator",
       staticSecret: keys.dhSecret,
@@ -480,7 +480,7 @@ export async function pairWithDesktop(
       signal: active,
     });
     port = encryptedPort(channel, room.transport, { signal: active });
-    onStage?.("3/3 正在交换设备身份…");
+    onStage?.("pairStageIdentity3");
     const response = await new Promise<unknown>((resolve, reject) => {
       const p = port as ReturnType<typeof encryptedPort>;
       const off = p.onMessage((value) => {

@@ -1,4 +1,4 @@
-import { iconPaths } from "../../../packages/ui/src/components/icon-paths.ts";
+import { iconPaths } from "@pibot/ui/icon-paths";
 
 const phoneOnly: Record<string, string> = {
   laptop: "M5 5h14v10H5ZM2.5 19h19",
