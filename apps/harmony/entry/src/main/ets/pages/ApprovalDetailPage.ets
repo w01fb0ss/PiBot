@@ -1,6 +1,12 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { ApprovalView, AvatarLookView, LoginAccountOption, PhoneDraftReviewView, PiBotStore } from '../core/PiBotStore';
+import { PiBotStore } from '../core/PiBotStore';
+import {
+  ApprovalView,
+  AvatarLookView,
+  LoginAccountOption,
+  PhoneDraftReviewView,
+} from '../core/model/ViewModels';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 import { t } from '../core/I18n';
 import { BotAvatarView } from '../components/PiBotAvatar';

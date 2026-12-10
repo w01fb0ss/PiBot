@@ -2,7 +2,10 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { PiBotIcon } from '../components/PiBotIcon';
 import { getLanguage, t, t1 } from '../core/I18n';
-import { OfflineLedgerEntry, PiBotStore } from '../core/PiBotStore';
+import { PiBotStore } from '../core/PiBotStore';
+import {
+  OfflineLedgerEntry,
+} from '../core/model/ViewModels';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 
 interface OfflineModelItem {

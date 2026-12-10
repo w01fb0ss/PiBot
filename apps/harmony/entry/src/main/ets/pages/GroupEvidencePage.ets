@@ -2,7 +2,10 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { PiBotIcon } from '../components/PiBotIcon';
 import { getLanguage, t } from '../core/I18n';
-import { GroupEvidenceItemView, PiBotStore } from '../core/PiBotStore';
+import { PiBotStore } from '../core/PiBotStore';
+import {
+  GroupEvidenceItemView,
+} from '../core/model/ViewModels';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 
 interface GroupEvidenceParams {

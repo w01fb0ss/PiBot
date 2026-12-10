@@ -1,6 +1,8 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { LengthMetricsUnit } from '@kit.ArkUI';
-import { AvatarLookView } from '../core/PiBotStore';
+import {
+  AvatarLookView,
+} from '../core/model/ViewModels';
 import { resolveColors } from '../core/ThemeTokens';
 
 interface ShapeSpec {

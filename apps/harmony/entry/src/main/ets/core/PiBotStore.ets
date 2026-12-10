@@ -1,8 +1,7 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
-import { util } from '@kit.ArkTS';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
-import { connection, http } from '@kit.NetworkKit';
+import { connection } from '@kit.NetworkKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AssetSecureStoreAdapter } from '../adapters/AssetSecureStoreAdapter';
 import { ArkDataSqliteAdapter } from '../adapters/ArkDataSqliteAdapter';
@@ -23,1153 +22,150 @@ import {
   PairWithDesktopResult,
 } from './pibot_link_bundle';
 import { getLanguage, setLanguage, t, t1 } from './I18n';
-
-export interface PairedComputerView {
-  id: string;
-  name: string;
-  relay: string;
-  safetyCode: string;
-  lastOnlineAt?: string;
-}
-
-export interface AvatarLookView {
-  name: string;
-  shape: string;
-  color: string;
-  eyes: string;
-  image?: string;
-}
-
-export interface ConversationView {
-  id: string;
-  kind: 'bot' | 'group';
-  name: string;
-  topicId?: string;
-  looks: Array<AvatarLookView>;
-  memberIds?: Array<string>;
-  memberCount: number;
-  isMain: boolean;
-  pinned: boolean;
-  pinOrder: number;
-  lastMessagePreview: string;
-  updatedAt: string;
-  unreadCount: number;
-  offlineReplyEnabled: boolean;
-}
-
-export interface ToolStepView {
-  toolCallId: string;
-  tool: string;
-  status: string;
-  summary: string;
-}
-
-export interface MessageAttachmentView {
-  id?: string;
-  name: string;
-  kind: string;
-  mimeType?: string;
-}
-
-export interface AttachmentPreviewData {
-  kind: string;
-  encoding: string;
-  data: string;
-}
-
-export interface QuestionOptionView {
-  id: string;
-  label: string;
-  description?: string;
-}
-
-export interface MessageQuestionView {
-  question: string;
-  options: Array<QuestionOptionView>;
-}
-
-export interface MessageView {
-  id: string;
-  conversationId: string;
-  role: 'user' | 'assistant' | 'system';
-  senderName: string;
-  text: string;
-  createdAt: string;
-  status: 'queued' | 'streaming' | 'sent' | 'failed';
-  runId?: string;
-  tools?: Array<ToolStepView>;
-  attachments?: Array<MessageAttachmentView>;
-  question?: MessageQuestionView;
-}
-
-export interface TopicItemView {
-  id: string;
-  title: string;
-  isCurrent: boolean;
-  updatedAt: string;
-}
-
-export interface WorkplaceFolderView {
-  id: string;
-  name: string;
-  path?: string;
-}
-
-export interface ChangedFileView {
-  path: string;
-  status: string;
-  additions: number;
-  deletions: number;
-}
-
-export interface PlanStepView {
-  id: string;
-  title: string;
-  status: string;
-}
-
-export interface HeldPlanView {
-  groupId: string;
-  groupName: string;
-  workflowRunId: string;
-  goal: string;
-  reason: string;
-  doneSteps: number;
-  totalSteps: number;
-}
-
-export interface RunReceiptView {
-  runId: string;
-  status: string;
-  durationMs: number;
-  toolCount: number;
-  filesChanged: number;
-  tokens: number;
-  summary: string;
-}
-
-export interface ChatControlsView {
-  topicTitle: string;
-  topics: Array<TopicItemView>;
-  folderId: string;
-  folderName: string;
-  isHomeFolder: boolean;
-  folders: Array<WorkplaceFolderView>;
-  mode: 'execute' | 'plan';
-  modeVersion: number;
-  yoloEnabled: boolean;
-  planItems: Array<PlanStepView>;
-  changesRunId: string;
-  changesFiles: Array<ChangedFileView>;
-  browserOpen: boolean;
-  browserTakeover: boolean;
-}
-
-export interface LoginAccountOption {
-  id: string;
-  label: string;
-}
-
-export interface PhoneDraftReviewView {
-  kind: string;
-  target: string;
-  content: string;
-  contentDigest: string;
-}
-
-export interface BackgroundCommandView {
-  id: string;
-  command: string;
-  status: string;
-  startedAt: string;
-  exitCode?: number;
-}
-
-export interface AuditEntryView {
-  id: string;
-  kind: string;
-  summary: string;
-  outcome: string;
-  at: string;
-}
-
-export interface ApprovalView {
-  id: string;
-  botId?: string;
-  botName: string;
-  conversationId?: string;
-  routineRunId?: string;
-  category?: string;
-  specialKind?: 'computer' | 'login' | 'draft';
-  actionTitle: string;
-  summary: string;
-  directory?: string;
-  riskLevel: 'standard' | 'dangerous';
-  rememberable: boolean;
-  allowRunAvailable: boolean;
-  preauthorizeAvailable: boolean;
-  windowsConsentOffer: boolean;
-  desktopOnly: boolean;
-  computerApps?: Array<string>;
-  loginDefaultCredentialId?: string;
-  loginAccounts?: Array<LoginAccountOption>;
-  policySteps: Array<string>;
-  createdAt: string;
-}
-
-export interface ApprovalResolveOptions {
-  allowRun?: boolean;
-  preauthorize?: boolean;
-  grantWindowsConsent?: boolean;
-  selectedApps?: Array<string>;
-  duration?: string;
-  foregroundAsk?: boolean;
-  credentialId?: string;
-  reviewedDigest?: string;
-}
-
-export interface RoutineProposalView {
-  id: string;
-  botId: string;
-  botName: string;
-  messageId: string;
-  title: string;
-  scheduleText: string;
-  grantsPermissions: boolean;
-  needsComputer: boolean;
-  status: string;
-}
-
-export interface GroupEvidenceItemView {
-  id: string;
-  label: string;
-  status: 'pass' | 'fail' | 'unverified';
-  screenshotIds: Array<string>;
-}
-
-export interface CheckpointView {
-  id: string;
-  label: string;
-  createdAt: string;
-  fileCount: number;
-}
-
-export interface TaskRunView {
-  id: string;
-  routineId?: string;
-  botId?: string;
-  groupId?: string;
-  conversationId?: string;
-  taskId?: string;
-  userMessageId?: string;
-  kind: 'single' | 'group' | 'routine';
-  title: string;
-  botName: string;
-  status: 'queued' | 'running' | 'paused' | 'waiting_approval' | 'completed' | 'failed' | 'stopped';
-  progressText: string;
-  progressPercent: number;
-  createdAt: string;
-  finishedAt?: string;
-}
-
-export interface TodoView {
-  id: string;
-  title: string;
-  date: string;
-  time?: string;
-  endDate?: string;
-  color?: string;
-  sticker?: string;
-  completed: boolean;
-  syncState: 'synced' | 'pending_sync';
-  updatedAt?: string;
-}
-
-export interface SharedIncomingPayload {
-  text?: string;
-  uris: Array<string>;
-}
-
-interface BotListEntry {
-  id: string;
-  name?: string;
-  avatarShape?: string;
-  avatarColor?: string;
-  avatarEyes?: string;
-  avatarImage?: string;
-  isMain?: boolean;
-  defaultTopicId?: string;
-  updatedAt?: string;
-  createdAt?: string;
-}
-
-interface GroupMemberEntry {
-  botId: string;
-  position?: number;
-}
-
-interface GroupListEntry {
-  id: string;
-  name?: string;
-  conversationId?: string;
-  defaultTopicId?: string;
-  members?: Array<GroupMemberEntry>;
-  updatedAt?: string;
-  createdAt?: string;
-}
-
-interface ChatEventPayload {
-  botId?: string;
-  groupId?: string;
-  conversationId?: string;
-  conversationKey?: string;
-  messageId?: string;
-  runId?: string;
-  text?: string;
-}
-
-interface SidebarListEntry {
-  conversationKey?: string;
-  unread?: boolean;
-  pinnedAt?: string | null;
-}
-
-interface SidebarListResponse {
-  entries?: Array<SidebarListEntry>;
-}
-
-interface RawApprovalFact {
-  kind?: string;
-  label?: string;
-  value?: string;
-}
-
-interface RawApprovalStep {
-  code?: string;
-  reason?: string;
-  text?: string;
-}
-
-interface RawApprovalLocalized {
-  title?: string;
-  summary?: string;
-}
-
-interface RawComputerGrantInfo {
-  apps?: Array<string>;
-}
-
-interface RawLoginAccount {
-  id?: string;
-  label?: string;
-}
-
-interface RawLoginApprovalInfo {
-  accounts?: Array<RawLoginAccount>;
-}
-
-interface RawPendingApproval {
-  id: string;
-  botId?: string;
-  botName?: string;
-  conversationId?: string;
-  routineRunId?: string;
-  category?: string;
-  toolName?: string;
-  title?: string;
-  command?: string;
-  summary?: string;
-  localized?: RawApprovalLocalized;
-  cwd?: string;
-  risk?: string;
-  canRemember?: boolean;
-  rememberOnly?: boolean;
-  canAllowRun?: boolean;
-  canPreauthorize?: boolean;
-  windowsConsentOffer?: boolean;
-  computer?: RawComputerGrantInfo | boolean;
-  login?: RawLoginApprovalInfo | boolean;
-  draft?: Object | boolean;
-  facts?: Array<RawApprovalFact>;
-  explanation?: Array<RawApprovalStep>;
-  createdAt?: string;
-}
-
-interface ApprovalsPendingParams {
-  limit: number;
-}
-
-interface ApprovalResolveRpcParams {
-  id: string;
-  decision: 'allow' | 'deny';
-  remember: boolean;
-  allowRun?: boolean;
-  preauthorize?: boolean;
-  grantWindowsConsent?: boolean;
-  conversationId?: string;
-}
-
-interface PhoneReviewRpcParams {
-  id: string;
-}
-
-interface PhoneReviewRpcResult {
-  kind?: string;
-  target?: string;
-  content?: string;
-  contentDigest?: string;
-}
-
-interface GroupEvidenceThumbParams {
-  groupId: string;
-  workflowRunId: string;
-  stepId: string;
-  id: string;
-}
-
-interface RawThumbnailResult {
-  mimeType?: string;
-  data?: string;
-}
-
-interface GroupWorkflowResolveParams {
-  groupId: string;
-  workflowRunId: string;
-  stepId: string;
-  action: 'retry' | 'skip' | 'reassign' | 'accept';
-  confirmed: boolean;
-}
-
-interface BackgroundCommandsListParams {
-  botId: string;
-  limit: number;
-}
-
-interface RawBackgroundCommand {
-  id?: string;
-  command?: string;
-  status?: string;
-  startedAt?: string;
-  exitCode?: number;
-}
-
-interface AuditListParams {
-  botId?: string;
-  limit: number;
-}
-
-interface RawAuditEntry {
-  id?: string;
-  kind?: string;
-  event?: string;
-  summary?: string;
-  toolName?: string;
-  outcome?: string;
-  at?: string;
-  createdAt?: string;
-}
-
-interface OfficePreviewParams {
-  attachmentId: string;
-}
-
-interface RawOfficePreviewResult {
-  text?: string;
-  summary?: string;
-  markdown?: string;
-}
-
-interface ComputerGrantResolveParams {
-  approvalId: string;
-  decision: 'allow' | 'deny';
-  apps?: Array<string>;
-  duration?: string;
-  foregroundAsk?: boolean;
-  allowCoordinates?: boolean;
-  preauthorize?: boolean;
-}
-
-interface CredentialsLoginResolveParams {
-  approvalId: string;
-  decision: 'allow' | 'deny';
-  credentialId?: string;
-  remember?: boolean;
-  preauthorize?: boolean;
-}
-
-interface DraftsResolveParams {
-  approvalId: string;
-  action: 'send' | 'discard';
-  reviewedDigest?: string;
-}
-
-interface RawRoutineProposalDraft {
-  name?: string;
-  title?: string;
-  scheduleText?: string;
-  cron?: string;
-  preauth?: Array<Object>;
-}
-
-interface RawRoutineProposalPayload {
-  draft?: RawRoutineProposalDraft;
-  missingFields?: Array<string>;
-}
-
-interface RawRoutineProposal {
-  id: string;
-  botId: string;
-  messageId?: string;
-  status?: string;
-  payload?: RawRoutineProposalPayload;
-}
-
-interface RoutineProposalResolveParams {
-  proposalId: string;
-  accept: boolean;
-}
-
-interface AppAboutResult {
-  version?: string;
-}
-
-interface OfflineChangedPayload {
-  clear?: boolean;
-}
-
-interface GroupEvidenceListParams {
-  groupId: string;
-  workflowRunId: string;
-  stepId: string;
-}
-
-interface RawGroupEvidenceShot {
-  id: string;
-  available?: boolean;
-}
-
-interface RawGroupEvidenceCriterion {
-  id: string;
-  label?: string;
-  status?: string;
-  screenshots?: Array<RawGroupEvidenceShot>;
-}
-
-interface CheckpointGetParams {
-  conversationKey: string;
-  topicId?: string;
-}
-
-interface RawCheckpointEntry {
-  id?: string;
-  label?: string;
-  title?: string;
-  createdAt?: string;
-  fileCount?: number;
-  files?: Array<Object>;
-}
-
-interface RawCheckpointGetResult {
-  checkpoints?: Array<RawCheckpointEntry>;
-}
-
-interface CheckpointRestoreParams {
-  checkpointId: string;
-  confirmed: boolean;
-}
-
-interface RawMessagePart {
-  type?: string;
-  text?: string;
-}
-
-interface RawMessageTool {
-  toolCallId?: string;
-  tool?: string;
-  status?: string;
-  summary?: string;
-}
-
-interface RawMessageAttachment {
-  id?: string;
-  attachmentId?: string;
-  name?: string;
-  kind?: string;
-  mimeType?: string;
-}
-
-interface RawQuestionOption {
-  id?: string;
-  label?: string;
-  description?: string;
-}
-
-interface RawExecutionPause {
-  kind?: string;
-  question?: string;
-  prompt?: string;
-  options?: Array<RawQuestionOption>;
-}
-
-interface RawMessageUsage {
-  executionPause?: RawExecutionPause;
-}
-
-interface RawMessageEntry {
-  id?: string;
-  role?: string;
-  senderName?: string;
-  text?: string;
-  content?: string | Array<RawMessagePart>;
-  status?: string;
-  runId?: string;
-  tools?: Array<RawMessageTool>;
-  attachments?: Array<RawMessageAttachment>;
-  usage?: RawMessageUsage;
-  createdAt?: string;
-  updatedAt?: string;
-}
-
-interface ChatHistoryRpcParams {
-  botId?: string;
-  groupId?: string;
-  topicId?: string;
-  before?: string;
-  limit: number;
-}
-
-interface ChatSendRpcParams {
-  botId?: string;
-  groupId?: string;
-  topicId?: string;
-  text: string;
-  clientMessageId: string;
-  attachmentIds?: Array<string>;
-}
-
-interface UploadChunkRpcParams {
-  uploadId?: string;
-  kind: 'image' | 'file';
-  name: string;
-  mimeType: string;
-  total: number;
-  offset: number;
-  chunk: string;
-}
-
-interface UploadChunkRpcResult {
-  uploadId?: string;
-  attachmentId?: string;
-}
-
-interface RawTopicEntry {
-  id: string;
-  title?: string;
-  isCurrent?: boolean;
-  updatedAt?: string;
-}
-
-interface RawWorkplaceFolder {
-  id: string;
-  name?: string;
-  path?: string;
-  association?: string;
-}
-
-interface RawWorkplaceFoldersBox {
-  folders?: Array<RawWorkplaceFolder>;
-}
-
-interface RawHomeInfo {
-  name?: string;
-}
-
-interface RawWorkplaceGetResult {
-  folderId?: string;
-  workplace?: RawWorkplaceFoldersBox;
-}
-
-interface RawWorkplacesListResult {
-  home?: RawHomeInfo;
-  folders?: Array<RawWorkplaceFolder>;
-}
-
-interface ChangesTurnRpcParams {
-  conversationKey: string;
-  topicId?: string;
-}
-
-interface RawExecutionModeResult {
-  mode?: string;
-  version?: number;
-}
-
-interface RawYoloResult {
-  enabled?: boolean;
-}
-
-interface RawChangesFile {
-  path?: string;
-  status?: string;
-  additions?: number;
-  deletions?: number;
-}
-
-interface RawChangesTurnResult {
-  runId?: string;
-  files?: Array<RawChangesFile>;
-}
-
-interface ChangesDiffRpcParams {
-  conversationKey: string;
-  topicId?: string;
-  path: string;
-  scope: string;
-  runId: string;
-}
-
-interface RawDiffLine {
-  type?: string;
-  text?: string;
-  content?: string;
-}
-
-interface RawDiffHunk {
-  header?: string;
-  lines?: Array<RawDiffLine>;
-}
-
-interface RawChangesDiffResult {
-  diff?: string;
-  patch?: string;
-  hunks?: Array<RawDiffHunk>;
-}
-
-interface QuestionAnswerReply {
-  optionId: string;
-}
-
-interface QuestionAnswerRpcParams {
-  messageId: string;
-  reply: QuestionAnswerReply;
-}
-
-interface PreviewReadRpcParams {
-  attachmentId: string;
-  messageId: string;
-  offset: number;
-  revision?: string;
-}
-
-interface PreviewReadRpcResult {
-  chunk?: string;
-  encoding?: string;
-  offset?: number;
-  total?: number;
-  revision?: string;
-  kind?: string;
-}
-
-interface QueuedOutboxItem {
-  clientMessageId: string;
-  conversationId: string;
-  kind: 'bot' | 'group';
-  topicId?: string;
-  text: string;
-}
-
-interface RawPlanTodoItem {
-  id?: string;
-  title?: string;
-  content?: string;
-  status?: string;
-}
-
-interface RawPlanTodoResult {
-  items?: Array<RawPlanTodoItem>;
-}
-
-interface RawInboxPlanCard {
-  id?: string;
-  status?: string;
-  goal?: string;
-  title?: string;
-}
-
-interface RawInboxPlanItem {
-  kind?: string;
-  groupId?: string;
-  groupName?: string;
-  card?: RawInboxPlanCard;
-}
-
-interface RawPlanProgressResult {
-  workflowRunId?: string;
-  status?: string;
-  choice?: Object;
-  reason?: string;
-  done?: number;
-  total?: number;
-}
-
-interface RawPlanChooseResult {
-  newPlanGoal?: string;
-}
-
-interface RawRunReceiptResult {
-  status?: string;
-  durationMs?: number;
-  toolCount?: number;
-  toolsCount?: number;
-  filesChanged?: number;
-  totalTokens?: number;
-  summary?: string;
-}
-
-interface InboxPlanListParam {
-  kind: string;
-  limit: number;
-}
-
-interface GroupPlanProgressParam {
-  groupId: string;
-  workflowRunId: string;
-}
-
-interface GroupPlanChooseParam {
-  groupId: string;
-  workflowRunId: string;
-  choice: string;
-  confirmed: boolean;
-}
-
-interface RunReceiptParam {
-  runId: string;
-}
-
-interface RawRetryPreviewResult {
-  hash?: string;
-}
-
-interface SessionUpdateRpcParams {
-  foreground: boolean;
-  pushToken?: string | null;
-  language: 'zh' | 'en';
-}
-
-interface RawPersonalTodo {
-  id: string;
-  title?: string;
-  dueAt?: string | null;
-  endAt?: string | null;
-  color?: string | null;
-  sticker?: string | null;
-  status?: string;
-  updatedAt?: string;
-  createdAt?: string;
-}
-
-interface PersonalTodosListParams {
-  status: 'open' | 'done';
-  from?: string;
-  to?: string;
-  limit: number;
-}
-
-interface PersonalTodosCreateParams {
-  requestId: string;
-  title: string;
-  dueAt: string | null;
-  endAt?: string | null;
-  color?: string | null;
-  sticker?: string | null;
-}
-
-interface PersonalTodosUpdateParams {
-  id: string;
-  title: string;
-  dueAt: string | null;
-  endAt?: string | null;
-  color?: string | null;
-  sticker?: string | null;
-}
-
-interface PersonalTodosStatusParams {
-  id: string;
-  status: 'open' | 'done';
-}
-
-interface PersonalTodosDeleteParams {
-  id: string;
-  confirmed: boolean;
-}
-
-interface RawRoutineBot {
-  name?: string;
-}
-
-interface RawRoutineRun {
-  id: string;
-  routineId?: string;
-  taskName?: string;
-  routineName?: string;
-  title?: string;
-  bot?: RawRoutineBot;
-  botName?: string;
-  status?: string;
-  errorMessage?: string;
-  scheduledFor?: string;
-  createdAt?: string;
-  startedAt?: string;
-  finishedAt?: string;
-}
-
-interface RawRoutineNext {
-  name?: string;
-  at?: string;
-}
-
-interface RawRoutineSummary {
-  pausedUntil?: string | null;
-  next?: RawRoutineNext | null;
-}
-
-interface RoutinesHistoryParams {
-  from: string;
-  limit: number;
-}
-
-interface RoutineRunNowParams {
-  id: string;
-}
-
-interface RoutinesPauseAllParams {
-  until: string;
-}
-
-interface RawBrowserTabsResult {
-  tabs?: Array<Object>;
-  takeover?: boolean;
-}
-
-interface OfflineModelManifestItem {
-  grantId: string;
-  providerId: string;
-  providerName: string;
-  modelId: string;
-  modelName: string;
-  api: string;
-  baseUrl: string;
-  maxTokens?: number;
-  delivered: boolean;
-}
-
-interface OfflineBotManifestItem {
-  id: string;
-  name: string;
-  kind?: string;
-  offline: boolean;
-  grantId?: string | null;
-  modelId?: string | null;
-  snapshotVersion?: string | null;
-}
-
-interface OfflineManifestData {
-  version: string;
-  language?: string;
-  models: Array<OfflineModelManifestItem>;
-  bots: Array<OfflineBotManifestItem>;
-}
-
-interface OfflineKeyIndexEntry {
-  grantId: string;
-  digest: string;
-}
-
-interface OfflineKeyDeliveryItem {
-  grantId: string;
-  key: string;
-  headers?: Record<string, string>;
-  digest: string;
-}
-
-interface OfflineManifestRpcParams {
-  ifVersion?: string;
-  keys: Array<OfflineKeyIndexEntry>;
-}
-
-interface OfflineManifestRpcResult {
-  version: string;
-  manifest?: OfflineManifestData;
-  keys?: Array<OfflineKeyDeliveryItem>;
-}
-
-interface OfflineSnapshotRpcResult {
-  botId: string;
-  version: string;
-  systemPrompt?: string;
-  reference?: string;
-}
-
-interface StoredOfflineCred {
-  key: string;
-  headers?: Record<string, string>;
-}
-
-interface OpenAiChatMsg {
-  role: string;
-  content: string;
-}
-
-interface OpenAiChatReq {
-  model: string;
-  messages: Array<OpenAiChatMsg>;
-  max_tokens?: number;
-  stream?: boolean;
-}
-
-interface OpenAiResponsesReq {
-  model: string;
-  instructions?: string;
-  input: Array<OpenAiChatMsg>;
-  max_output_tokens?: number;
-  stream?: boolean;
-}
-
-interface AnthropicMsgReq {
-  model: string;
-  max_tokens: number;
-  system?: string;
-  messages: Array<OpenAiChatMsg>;
-  stream?: boolean;
-}
-
-interface SseDeltaObj {
-  text?: string;
-  content?: string;
-}
-
-interface SseChoiceObj {
-  delta?: SseDeltaObj;
-}
-
-interface SseEventData {
-  type?: string;
-  delta?: SseDeltaObj | string;
-  choices?: Array<SseChoiceObj>;
-}
-
-interface OpenAiChoiceMessage {
-  content?: string;
-}
-
-interface OpenAiChoice {
-  message?: OpenAiChoiceMessage;
-}
-
-interface OpenAiChatResp {
-  choices?: Array<OpenAiChoice>;
-}
-
-interface AnthropicContentBlock {
-  type?: string;
-  text?: string;
-}
-
-interface AnthropicMsgResp {
-  content?: Array<AnthropicContentBlock>;
-}
-
-interface QueuedTodoOp {
-  op: 'create' | 'update' | 'setStatus' | 'delete';
-  id: string;
-  title?: string;
-  dueAt?: string | null;
-  endAt?: string | null;
-  color?: string;
-  sticker?: string | null;
-  status?: 'open' | 'done';
-}
-
-export interface OfflineLedgerEntry {
-  id: string;
-  at: string;
-  botId: string;
-  botName: string;
-  providerId: string;
-  modelId: string;
-  messageCount: number;
-  synced: boolean;
-}
-
-interface OfflineUploadMsgPayload {
-  clientId: string;
-  role: 'user' | 'assistant';
-  content: string;
-  status: 'done' | 'error' | 'aborted';
-  createdAt: string;
-}
-
-interface OfflineUploadEgressPayload {
-  clientId: string;
-  at: string;
-  providerId: string;
-  modelId: string;
-  messageCount: number;
-}
-
-interface PendingOfflineTurn {
-  localTopicId: string;
-  botId: string;
-  topicId?: string;
-  grantId: string;
-  providerId: string;
-  modelId: string;
-  ledgerId: string;
-  messages: Array<OfflineUploadMsgPayload>;
-  egress: OfflineUploadEgressPayload;
-}
-
-interface OfflineUploadRpcParams {
-  localTopicId: string;
-  botId: string;
-  topicId?: string;
-  grantId: string;
-  providerId: string;
-  modelId: string;
-  part: number;
-  final: boolean;
-  messages: Array<OfflineUploadMsgPayload>;
-  audit: Array<Object>;
-  memory: Array<Object>;
-  egress: Array<OfflineUploadEgressPayload>;
-}
-
-const KEY_COMPUTERS = 'pibot:computers';
-const KEY_ACTIVE_COMPUTER = 'pibot:active_computer';
-const KEY_TODOS = 'pibot:todos';
-const KEY_TODO_QUEUE = 'pibot:todo_queue';
-const KEY_CONVERSATIONS = 'pibot:conversations';
-const KEY_OUTBOX = 'pibot:queued_outbox';
-const KEY_OFFLINE_MANIFEST = 'pibot:offline_manifest';
-const KEY_OFFLINE_KEY_INDEX = 'pibot:offline_key_index';
-const KEY_OFFLINE_LEDGER = 'pibot:offline_ledger';
-const KEY_OFFLINE_UPLOADS = 'pibot:offline_uploads';
-const KEY_OFFLINE_PROMPT_PREFIX = 'pibot:offline_prompt:';
-const SECRET_OFFLINE_KEY_PREFIX = 'pibot_offline_key_';
-const KEY_NOTIFY_ENABLED = 'pibot:notify_enabled';
-const KEY_LANGUAGE_PREF = 'pibot:language_pref';
-const KEY_APPEARANCE_PREF = 'pibot:appearance_pref';
-const KEY_PHONE_PHOTOS_PREFIX = 'pibot:phone_photos:';
-const KEY_HISTORY_PREFIX = 'pibot:history:';
-const SECRET_CRED_PREFIX = 'pibot_cred_';
-// Aligned with apps/mobile/src/features/chat/history-sync.ts & use-conversations.ts & conversation-sync.ts
-const HISTORY_PAGE = 50;
-const HISTORY_TAIL = 10;
-const MAX_CACHED_HISTORY = 100;
-const PREVIEW_PARALLEL = 4;
-const PREVIEW_LIMIT = 40;
-const PREFETCH_CONVS = 10;
+import { streamOfflineReply } from './offline/OfflineModelClient';
+import {
+  PairedComputerView,
+  AvatarLookView,
+  ConversationView,
+  ToolStepView,
+  MessageAttachmentView,
+  AttachmentPreviewData,
+  QuestionOptionView,
+  MessageQuestionView,
+  MessageView,
+  TopicItemView,
+  WorkplaceFolderView,
+  ChangedFileView,
+  PlanStepView,
+  HeldPlanView,
+  RunReceiptView,
+  ChatControlsView,
+  LoginAccountOption,
+  PhoneDraftReviewView,
+  BackgroundCommandView,
+  AuditEntryView,
+  ApprovalView,
+  ApprovalResolveOptions,
+  RoutineProposalView,
+  GroupEvidenceItemView,
+  CheckpointView,
+  TaskRunView,
+  TodoView,
+  SharedIncomingPayload,
+  OfflineLedgerEntry,
+} from './model/ViewModels';
+import {
+  BotListEntry,
+  GroupListEntry,
+  ChatEventPayload,
+  SidebarListEntry,
+  SidebarListResponse,
+  RawComputerGrantInfo,
+  RawLoginApprovalInfo,
+  RawPendingApproval,
+  ApprovalsPendingParams,
+  ApprovalResolveRpcParams,
+  PhoneReviewRpcParams,
+  PhoneReviewRpcResult,
+  GroupEvidenceThumbParams,
+  RawThumbnailResult,
+  GroupWorkflowResolveParams,
+  BackgroundCommandsListParams,
+  RawBackgroundCommand,
+  AuditListParams,
+  RawAuditEntry,
+  OfficePreviewParams,
+  RawOfficePreviewResult,
+  ComputerGrantResolveParams,
+  CredentialsLoginResolveParams,
+  DraftsResolveParams,
+  RawRoutineProposal,
+  RoutineProposalResolveParams,
+  AppAboutResult,
+  OfflineChangedPayload,
+  GroupEvidenceListParams,
+  RawGroupEvidenceCriterion,
+  CheckpointGetParams,
+  RawCheckpointGetResult,
+  CheckpointRestoreParams,
+  RawMessageEntry,
+  ChatHistoryRpcParams,
+  ChatSendRpcParams,
+  UploadChunkRpcParams,
+  UploadChunkRpcResult,
+  RawTopicEntry,
+  RawWorkplaceGetResult,
+  RawWorkplacesListResult,
+  ChangesTurnRpcParams,
+  RawExecutionModeResult,
+  RawYoloResult,
+  RawChangesTurnResult,
+  ChangesDiffRpcParams,
+  RawChangesDiffResult,
+  QuestionAnswerRpcParams,
+  PreviewReadRpcParams,
+  PreviewReadRpcResult,
+  QueuedOutboxItem,
+  RawPlanTodoResult,
+  RawInboxPlanItem,
+  RawPlanProgressResult,
+  RawPlanChooseResult,
+  RawRunReceiptResult,
+  InboxPlanListParam,
+  GroupPlanProgressParam,
+  GroupPlanChooseParam,
+  RunReceiptParam,
+  RawRetryPreviewResult,
+  SessionUpdateRpcParams,
+  RawPersonalTodo,
+  PersonalTodosListParams,
+  PersonalTodosCreateParams,
+  PersonalTodosUpdateParams,
+  PersonalTodosStatusParams,
+  PersonalTodosDeleteParams,
+  RawRoutineRun,
+  RawRoutineSummary,
+  RoutinesHistoryParams,
+  RoutineRunNowParams,
+  RoutinesPauseAllParams,
+  RawBrowserTabsResult,
+  OfflineManifestData,
+  OfflineKeyIndexEntry,
+  OfflineManifestRpcParams,
+  OfflineManifestRpcResult,
+  OfflineSnapshotRpcResult,
+  StoredOfflineCred,
+  OpenAiChatMsg,
+  QueuedTodoOp,
+  PendingOfflineTurn,
+  OfflineUploadRpcParams,
+} from './model/RpcTypes';
+import {
+  KEY_COMPUTERS,
+  KEY_ACTIVE_COMPUTER,
+  KEY_TODOS,
+  KEY_TODO_QUEUE,
+  KEY_CONVERSATIONS,
+  KEY_OUTBOX,
+  KEY_OFFLINE_MANIFEST,
+  KEY_OFFLINE_KEY_INDEX,
+  KEY_OFFLINE_LEDGER,
+  KEY_OFFLINE_UPLOADS,
+  KEY_OFFLINE_PROMPT_PREFIX,
+  SECRET_OFFLINE_KEY_PREFIX,
+  KEY_NOTIFY_ENABLED,
+  KEY_LANGUAGE_PREF,
+  KEY_APPEARANCE_PREF,
+  KEY_PHONE_PHOTOS_PREFIX,
+  KEY_HISTORY_PREFIX,
+  SECRET_CRED_PREFIX,
+  HISTORY_PAGE,
+  HISTORY_TAIL,
+  MAX_CACHED_HISTORY,
+  PREVIEW_PARALLEL,
+  PREVIEW_LIMIT,
+  PREFETCH_CONVS,
+} from './model/StoreKeys';
 
 /**
  * Central ArkTS store & real `@pibot/link` Noise E2EE session coordinator.
@@ -4407,73 +3403,8 @@ export class PiBotStore {
     this.messagesByConv.set(conversationId, [...history, placeholder]);
     this.notify();
 
-    const client = http.createHttp();
     try {
-      const cleanBase = model.baseUrl.replace(/\/+$/, '');
-      const headers: Record<string, string> = {};
-      headers['Content-Type'] = 'application/json';
-      headers['Accept'] = 'text/event-stream';
-      let url = '';
-      let payloadStr = '';
-      const maxTok = model.maxTokens && model.maxTokens > 0 ? Math.min(model.maxTokens, 4096) : 2048;
-
-      if (model.api === 'anthropic-messages') {
-        url = cleanBase.endsWith('/v1/messages')
-          ? cleanBase
-          : cleanBase.endsWith('/v1')
-            ? `${cleanBase}/messages`
-            : `${cleanBase}/v1/messages`;
-        headers['x-api-key'] = cred.key;
-        headers['anthropic-version'] = '2023-06-01';
-        const body: AnthropicMsgReq = {
-          model: model.modelId,
-          max_tokens: maxTok,
-          system: systemPrompt,
-          messages: recentMsgs,
-          stream: true,
-        };
-        payloadStr = JSON.stringify(body);
-      } else if (model.api === 'openai-responses') {
-        url = cleanBase.endsWith('/responses') ? cleanBase : `${cleanBase}/responses`;
-        headers['Authorization'] = `Bearer ${cred.key}`;
-        const body: OpenAiResponsesReq = {
-          model: model.modelId,
-          instructions: systemPrompt,
-          input: recentMsgs,
-          max_output_tokens: maxTok,
-          stream: true,
-        };
-        payloadStr = JSON.stringify(body);
-      } else {
-        url = cleanBase.endsWith('/chat/completions')
-          ? cleanBase
-          : `${cleanBase}/chat/completions`;
-        headers['Authorization'] = `Bearer ${cred.key}`;
-        const fullMsgs: Array<OpenAiChatMsg> = [
-          { role: 'system', content: systemPrompt },
-          ...recentMsgs,
-        ];
-        const body: OpenAiChatReq = {
-          model: model.modelId,
-          messages: fullMsgs,
-          max_tokens: maxTok,
-          stream: true,
-        };
-        payloadStr = JSON.stringify(body);
-      }
-      if (cred.headers) {
-        const hKeys = Object.keys(cred.headers);
-        for (let i = 0; i < hKeys.length; i++) {
-          headers[hKeys[i]] = cred.headers[hKeys[i]];
-        }
-      }
-
-      let replyText = '';
-      let sseBuffer = '';
-      const decoder = util.TextDecoder.create('utf-8');
-      const appendDelta = (chunk: string): void => {
-        if (!chunk) return;
-        replyText += chunk;
+      const updateBubble = (fullText: string): void => {
         const cur = this.messagesByConv.get(conversationId) ?? [];
         this.messagesByConv.set(
           conversationId,
@@ -4484,7 +3415,7 @@ export class PiBotStore {
                   conversationId: m.conversationId,
                   role: m.role,
                   senderName: m.senderName,
-                  text: replyText,
+                  text: fullText,
                   createdAt: m.createdAt,
                   status: 'streaming',
                 }
@@ -4493,50 +3424,10 @@ export class PiBotStore {
         );
         this.notify();
       };
-
-      client.on('dataReceive', (ab: ArrayBuffer) => {
-        const str = decoder.decodeToString(new Uint8Array(ab), { stream: true });
-        sseBuffer += str;
-        const lines = sseBuffer.split('\n');
-        sseBuffer = lines.pop() ?? '';
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i].trim();
-          if (!line.startsWith('data:')) continue;
-          const dataStr = line.slice(5).trim();
-          if (!dataStr || dataStr === '[DONE]') continue;
-          try {
-            const ev = JSON.parse(dataStr) as SseEventData;
-            if (model.api === 'anthropic-messages') {
-              if (ev.type === 'content_block_delta' && typeof ev.delta === 'object' && ev.delta?.text) {
-                appendDelta(ev.delta.text);
-              }
-            } else if (model.api === 'openai-responses') {
-              if (ev.type === 'response.output_text.delta' && typeof ev.delta === 'string') {
-                appendDelta(ev.delta);
-              }
-            } else {
-              const c = ev.choices?.[0]?.delta?.content;
-              if (typeof c === 'string' && c.length > 0) {
-                appendDelta(c);
-              }
-            }
-          } catch {
-            // Ignore partial or non-JSON SSE keepalive lines.
-          }
-        }
-      });
-
-      const statusCode = await client.requestInStream(url, {
-        method: http.RequestMethod.POST,
-        header: headers,
-        extraData: payloadStr,
-        connectTimeout: 15000,
-        readTimeout: 60000,
-      });
-      if (statusCode < 200 || statusCode >= 300) {
-        if (!replyText) {
-          replyText = t1('offlineHttpFailed', 'code', statusCode);
-        }
+      const result = await streamOfflineReply(model, cred, systemPrompt, recentMsgs, updateBubble);
+      let replyText = result.text;
+      if ((result.statusCode < 200 || result.statusCode >= 300) && !replyText) {
+        replyText = t1('offlineHttpFailed', 'code', result.statusCode);
       }
 
       const finalAt = new Date().toISOString();
@@ -4587,8 +3478,6 @@ export class PiBotStore {
         curList.map((m) => (m.id === replyId ? failedMsg : m)),
       );
       this.notify();
-    } finally {
-      client.destroy();
     }
   }
 

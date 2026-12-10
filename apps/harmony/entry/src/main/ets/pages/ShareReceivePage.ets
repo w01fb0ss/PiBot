@@ -2,7 +2,10 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { PickedAttachment } from '../adapters/MediaFileShareAdapter';
 import { getLanguage } from '../core/I18n';
-import { ConversationView, PiBotStore } from '../core/PiBotStore';
+import { PiBotStore } from '../core/PiBotStore';
+import {
+  ConversationView,
+} from '../core/model/ViewModels';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 
 @Entry

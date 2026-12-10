@@ -1,7 +1,10 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { formatListTime, getLanguage, t, t1 } from '../core/I18n';
-import { ConversationView, PiBotStore } from '../core/PiBotStore';
+import { PiBotStore } from '../core/PiBotStore';
+import {
+  ConversationView,
+} from '../core/model/ViewModels';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 import { PiBotIcon } from '../components/PiBotIcon';
 

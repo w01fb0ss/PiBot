@@ -2,7 +2,10 @@ import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { getLanguage, t, t1 } from '../core/I18n';
-import { PairedComputerView, PiBotStore } from '../core/PiBotStore';
+import { PiBotStore } from '../core/PiBotStore';
+import {
+  PairedComputerView,
+} from '../core/model/ViewModels';
 import { PairWithDesktopResult } from '../core/pibot_link_bundle';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 

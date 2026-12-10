@@ -1,6 +1,7 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { router } from '@kit.ArkUI';
+import { PiBotStore } from '../core/PiBotStore';
 import {
   ApprovalView,
   AttachmentPreviewData,
@@ -14,20 +15,20 @@ import {
   MessageAttachmentView,
   MessageQuestionView,
   MessageView,
-  PiBotStore,
   PlanStepView,
   QuestionOptionView,
   RunReceiptView,
   ToolStepView,
   TopicItemView,
   WorkplaceFolderView,
-} from '../core/PiBotStore';
+} from '../core/model/ViewModels';
 import { PickedAttachment } from '../adapters/MediaFileShareAdapter';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 import { formatClockTime, t, t1, t2 } from '../core/I18n';
 import { BotAvatarView, ConversationAvatarView } from '../components/PiBotAvatar';
 import { PiBotIcon } from '../components/PiBotIcon';
 import { MarkdownText } from '../components/MarkdownText';
+import { resolveBotAccent, resolveBotRim } from '../core/BotTint';
 
 interface ConversationParams {
   conversationId: string;
@@ -50,43 +51,6 @@ type ActiveSheet =
   | 'mode'
   | 'message'
   | 'receipt';
-
-function resolveBotAccent(colorName: string | undefined, fallback: string): string {
-  switch (colorName) {
-    case 'blue':
-    case 'sky':
-      return '#1084FE';
-    case 'teal':
-    case 'mint':
-    case 'green':
-      return '#00A693';
-    case 'orange':
-    case 'amber':
-      return '#FF6700';
-    case 'pink':
-    case 'rose':
-    case 'coral':
-      return '#E84393';
-    case 'red':
-    case 'crimson':
-      return '#E03E52';
-    case 'indigo':
-      return '#5B5CE6';
-    case 'violet':
-    case 'purple':
-      return '#9159FE';
-    default:
-      return fallback;
-  }
-}
-
-function resolveBotRim(hex: string): string {
-  // 45% alpha hex prefix (`#73RRGGBB`) for the composer border, matching `withAlpha(tone.wash, 0.45)`.
-  if (hex.startsWith('#') && hex.length === 7) {
-    return `#73${hex.slice(1)}`;
-  }
-  return hex;
-}
 
 @Entry
 @Component

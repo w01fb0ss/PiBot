@@ -1,6 +1,10 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { AvatarLookView, ConversationView, PiBotStore } from '../core/PiBotStore';
+import { PiBotStore } from '../core/PiBotStore';
+import {
+  AvatarLookView,
+  ConversationView,
+} from '../core/model/ViewModels';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 import { getLanguage, t, t1, t2 } from '../core/I18n';
 import { BotAvatarView } from '../components/PiBotAvatar';
