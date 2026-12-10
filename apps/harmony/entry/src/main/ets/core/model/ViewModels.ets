@@ -170,6 +170,22 @@ export interface AuditEntryView {
   at: string;
 }
 
+export interface RecordItemView {
+  id: string;
+  source: 'audit' | 'routine';
+  kind: string;
+  category: 'chat' | 'routine' | 'command' | 'connector';
+  summary: string;
+  outcome: string;
+  failed: boolean;
+  at: string;
+  botId?: string;
+  groupId?: string;
+  botName?: string;
+  runId?: string;
+  repeatKey: string;
+}
+
 export interface ApprovalView {
   id: string;
   botId?: string;

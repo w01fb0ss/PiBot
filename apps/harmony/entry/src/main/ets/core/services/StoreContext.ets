@@ -14,6 +14,7 @@ import {
   MessageView,
   OfflineLedgerEntry,
   PairedComputerView,
+  RecordItemView,
   RoutineProposalView,
   TaskRunView,
   TodoView,
@@ -60,6 +61,8 @@ export interface StoreContext {
   todos: Array<TodoView>;
   todosSyncedAt: string;
   todosUndatedCount: number;
+  records: Array<RecordItemView>;
+  recordsSyncedAt: string;
   notificationsEnabled: boolean;
   pushAvailability: 'ready' | 'unconfigured' | 'unsupported';
   languagePref: 'system' | 'zh' | 'en';

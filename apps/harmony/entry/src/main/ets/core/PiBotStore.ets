@@ -33,6 +33,7 @@ import {
   AuditEntryView,
   ApprovalView,
   ApprovalResolveOptions,
+  RecordItemView,
   RoutineProposalView,
   GroupEvidenceItemView,
   CheckpointView,
@@ -76,6 +77,7 @@ import { DesktopEventHandler } from './services/DesktopEventHandler';
 import { DesktopSyncService } from './services/DesktopSyncService';
 import { BootstrapPairingService } from './services/BootstrapPairingService';
 import { TaskService } from './services/TaskService';
+import { RecordsSyncService } from './services/RecordsSyncService';
 
 
 export class PiBotStore implements StoreContext {
@@ -135,6 +137,8 @@ export class PiBotStore implements StoreContext {
   todos: Array<TodoView> = [];
   todosSyncedAt: string = '';
   todosUndatedCount: number = 0;
+  records: Array<RecordItemView> = [];
+  recordsSyncedAt: string = '';
   notificationsEnabled: boolean = true;
   pushAvailability: 'ready' | 'unconfigured' | 'unsupported' = 'unconfigured';
   pushRegistered: boolean = false;
@@ -156,6 +160,7 @@ export class PiBotStore implements StoreContext {
   private readonly desktopSyncSvc: DesktopSyncService;
   private readonly bootstrapPairingSvc: BootstrapPairingService;
   private readonly taskSvc: TaskService;
+  private readonly recordsSyncSvc: RecordsSyncService;
 
   private constructor(context: common.UIAbilityContext) {
     this.appContext = context;
@@ -179,6 +184,7 @@ export class PiBotStore implements StoreContext {
     this.desktopSyncSvc = new DesktopSyncService(this);
     this.bootstrapPairingSvc = new BootstrapPairingService(this);
     this.taskSvc = new TaskService(this);
+    this.recordsSyncSvc = new RecordsSyncService(this);
   }
 
   static init(context: common.UIAbilityContext): PiBotStore {
@@ -583,6 +589,8 @@ export class PiBotStore implements StoreContext {
   async runRoutineNow(routineId: string): Promise<void> { return this.taskSvc.runRoutineNow(routineId); }
   async pauseAllRoutines(hours: number): Promise<void> { return this.taskSvc.pauseAllRoutines(hours); }
   async resumeAllRoutines(): Promise<void> { return this.taskSvc.resumeAllRoutines(); }
+  async loadCachedRecords(): Promise<void> { return this.recordsSyncSvc.loadCachedRecords(); }
+  async syncRecords(): Promise<boolean> { return this.recordsSyncSvc.syncRecords(); }
 
   async refreshTodos(month?: string): Promise<void> { return this.todoSvc.refreshTodos(month); }
   async drainQueuedTodos(): Promise<void> { return this.todoSvc.drainQueuedTodos(); }
