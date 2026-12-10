@@ -9,175 +9,37 @@ import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 import { getLanguage, t, t1, t2 } from '../core/I18n';
 import { BotAvatarView } from '../components/PiBotAvatar';
 import { PiBotIcon } from '../components/PiBotIcon';
-
-interface BotSettingsParams {
-  botId: string;
-  name?: string;
-}
-
-interface RawBotProfile {
-  id?: string;
-  name?: string;
-  description?: string;
-  modelId?: string | null;
-  model?: string;
-  provider?: string;
-  systemPrompt?: string;
-  avatarShape?: string;
-  avatarColor?: string;
-  avatarEyes?: string;
-  avatarImage?: string;
-}
-
-interface RawModelEntry {
-  id: string;
-  name?: string;
-  provider?: string;
-}
-
-interface RawSkillEntry {
-  id?: string;
-  skillId?: string;
-  name?: string;
-  description?: string;
-  enabled?: boolean;
-}
-
-interface RawRoutineEntry {
-  id: string;
-  name?: string;
-  title?: string;
-  schedule?: string;
-  cron?: string;
-  enabled?: boolean;
-}
-
-interface RawMemoryEntry {
-  id: string;
-  content?: string;
-  summary?: string;
-}
-
-interface BotIdParam {
-  botId: string;
-}
-
-interface BotScopedListParam {
-  botId: string;
-  limit: number;
-}
-
-interface ModelsListParam {
-  availableOnly: boolean;
-}
-
-interface BotUpdateNameParam {
-  botId: string;
-  name: string;
-}
-
-interface BotUpdateDescParam {
-  botId: string;
-  description: string;
-}
-
-interface BotUpdateModelParam {
-  botId: string;
-  modelId: string;
-}
-
-interface RoutineToggleParam {
-  id: string;
-  enabled: boolean;
-}
-
-interface RoutineIdParam {
-  id: string;
-}
-
-interface MemoryRemoveParam {
-  botId: string;
-  id: string;
-  confirmed: boolean;
-}
-
-interface RawMemoryGraphNode {
-  id: string;
-  label?: string;
-  memoryType?: string | null;
-  usedCount?: number;
-}
-
-interface RawMemoryGraphResult {
-  nodes?: Array<RawMemoryGraphNode>;
-  edges?: Array<Object>;
-}
-
-interface MemoryGraphListParam {
-  scope: string;
-  ownerId: string;
-  nodesLimit: number;
-  edgesLimit: number;
-}
-
-interface RawGrantEntry {
-  id: string;
-  category?: string;
-  toolName?: string;
-  scope?: string;
-  summary?: string;
-  label?: string;
-}
-
-interface GrantRevokeParam {
-  id: string;
-}
-
-interface RawPermissionsResult {
-  levels?: Record<string, string>;
-}
-
-interface PermissionRowItem {
-  category: string;
-  level: string;
-}
-
-interface PermissionsSetParam {
-  botId: string;
-  levels: Record<string, string>;
-}
-
-interface RawConnectorEntry {
-  id: string;
-  name?: string;
-  enabled?: boolean;
-  status?: string;
-}
-
-interface MemoryGraphDetailParam {
-  scope: string;
-  ownerId: string;
-  id: string;
-}
-
-interface RawMemoryGraphDetail {
-  memory?: RawMemoryEntry;
-  related?: Array<RawMemoryGraphNode>;
-}
-
-type BotSheet =
-  | 'none'
-  | 'rename'
-  | 'desc'
-  | 'model'
-  | 'skills'
-  | 'routines'
-  | 'memory'
-  | 'memory_graph'
-  | 'graph_detail'
-  | 'permissions'
-  | 'connectors'
-  | 'grants';
+import {
+  BotIdParam,
+  BotScopedListParam,
+  BotSettingsParams,
+  BotSheet,
+  BotUpdateDescParam,
+  BotUpdateModelParam,
+  BotUpdateNameParam,
+  GrantRevokeParam,
+  MemoryGraphDetailParam,
+  MemoryGraphListParam,
+  MemoryRemoveParam,
+  ModelsListParam,
+  PermissionRowItem,
+  PermissionsSetParam,
+  RawBotProfile,
+  RawConnectorEntry,
+  RawGrantEntry,
+  RawMemoryEntry,
+  RawMemoryGraphDetail,
+  RawMemoryGraphNode,
+  RawMemoryGraphResult,
+  RawModelEntry,
+  RawPermissionsResult,
+  RawRoutineEntry,
+  RawSkillEntry,
+  RoutineIdParam,
+  RoutineToggleParam,
+} from "../components/settings/BotSettingsTypes";
+import { BotCoreSheets } from "../components/settings/BotCoreSheets";
+import { BotAdvancedSheets } from "../components/settings/BotAdvancedSheets";
 
 @Entry
 @Component
@@ -697,530 +559,62 @@ struct BotSettingsPage {
           .margin({ top: 104 })
       }
 
-      if (this.activeSheet !== 'none') {
-        Stack({ alignContent: Alignment.Bottom }) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .backgroundColor(this.colors().scrim)
-            .onClick(() => {
-              this.activeSheet = 'none';
-            })
 
-          Column({ space: 12 }) {
-            Column()
-              .width(38)
-              .height(4)
-              .borderRadius(2)
-              .backgroundColor(this.colors().border)
+      if (
+        this.activeSheet === "rename" ||
+        this.activeSheet === "desc" ||
+        this.activeSheet === "model" ||
+        this.activeSheet === "skills" ||
+        this.activeSheet === "routines" ||
+        this.activeSheet === "memory"
+      ) {
+        BotCoreSheets({
+          activeSheet: this.activeSheet,
+          uiLang: this.uiLang,
+          busy: this.busy,
+          currentModelId: this.currentModelId,
+          models: this.models,
+          skills: this.skills,
+          routines: this.routines,
+          memories: this.memories,
+          textDraft: $textDraft,
+          onClose: () => {
+            this.activeSheet = "none";
+          },
+          onSaveName: () => this.saveName(),
+          onSaveDesc: () => this.saveDescription(),
+          onSelectModel: (id: string) => this.selectModel(id),
+          onToggleRoutine: (r: RawRoutineEntry, en: boolean) => this.toggleRoutine(r, en),
+          onRunRoutineNow: (r: RawRoutineEntry) => this.runRoutineNow(r),
+          onDeleteMemory: (item: RawMemoryEntry) => this.deleteMemory(item),
+        })
+      }
 
-            if (this.activeSheet === 'rename' || this.activeSheet === 'desc') {
-              Text(this.activeSheet === 'rename' ? this.tr('editNameTitle') : this.tr('editDescTitle'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              TextArea({
-                placeholder: this.activeSheet === 'rename' ? this.tr('inputNamePlaceholder') : this.tr('inputDescPlaceholder'),
-                text: this.textDraft,
-              })
-                .constraintSize({ minHeight: this.activeSheet === 'rename' ? 44 : 88, maxHeight: 160 })
-                .borderRadius(12)
-                .backgroundColor(this.colors().bubble)
-                .fontColor(this.colors().textPrimary)
-                .padding(12)
-                .onChange((val: string) => {
-                  this.textDraft = val;
-                })
-              Row({ space: 10 }) {
-                Button(this.tr('cancel'))
-                  .layoutWeight(1)
-                  .height(42)
-                  .backgroundColor(this.colors().bubble)
-                  .fontColor(this.colors().textPrimary)
-                  .borderRadius(21)
-                  .onClick(() => {
-                    this.activeSheet = 'none';
-                  })
-                Button(this.tr('saveBtn'))
-                  .layoutWeight(1)
-                  .height(42)
-                  .enabled(!this.busy && (this.activeSheet === 'desc' || this.textDraft.trim().length > 0))
-                  .backgroundColor(this.colors().brand)
-                  .fontColor(this.colors().onTone)
-                  .borderRadius(21)
-                  .onClick(() => {
-                    if (this.activeSheet === 'rename') this.saveName();
-                    else this.saveDescription();
-                  })
-              }
-              .width('100%')
-            } else if (this.activeSheet === 'model') {
-              Text(this.tr('selectModelTitle'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              if (this.models.length === 0) {
-                Text(this.tr('noModelsAvailable'))
-                  .fontSize(13.5)
-                  .fontColor(this.colors().textSecondary)
-                  .padding({ top: 14, bottom: 14 })
-              } else {
-                Scroll() {
-                  Column({ space: 6 }) {
-                    ForEach(
-                      this.models,
-                      (m: RawModelEntry) => {
-                        Row({ space: 10 }) {
-                          Column({ space: 2 }) {
-                            Text(m.name ?? m.id)
-                              .fontSize(14.5)
-                              .fontWeight(FontWeight.Medium)
-                              .fontColor(this.colors().textPrimary)
-                            if (m.provider) {
-                              Text(m.provider)
-                                .fontSize(12)
-                                .fontColor(this.colors().textSecondary)
-                            }
-                          }
-                          .alignItems(HorizontalAlign.Start)
-                          .layoutWeight(1)
-                          if (this.currentModelId === m.id) {
-                            PiBotIcon({
-                              name: 'check',
-                              iconColor: this.colors().brand,
-                              iconSize: 18,
-                              iconStrokeWidth: 2.2,
-                            })
-                          }
-                        }
-                        .width('100%')
-                        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-                        .borderRadius(12)
-                        .backgroundColor(
-                          this.currentModelId === m.id ? this.colors().bubble : Color.Transparent,
-                        )
-                        .onClick(() => {
-                          this.selectModel(m.id);
-                        })
-                      },
-                      (m: RawModelEntry) => `${m.id}_${this.currentModelId === m.id}`,
-                    )
-                  }
-                }
-                .constraintSize({ maxHeight: 340 })
-                .width('100%')
-              }
-            } else if (this.activeSheet === 'skills') {
-              Text(this.tr('configuredSkillsTitle'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              if (this.skills.length === 0) {
-                Text(this.tr('noBotSkills'))
-                  .fontSize(13.5)
-                  .fontColor(this.colors().textSecondary)
-                  .padding({ top: 14, bottom: 14 })
-              } else {
-                Scroll() {
-                  Column({ space: 6 }) {
-                    ForEach(
-                      this.skills,
-                      (sk: RawSkillEntry) => {
-                        Column({ space: 3 }) {
-                          Text(sk.name ?? sk.skillId ?? sk.id ?? 'Skill')
-                            .fontSize(14.5)
-                            .fontWeight(FontWeight.Medium)
-                            .fontColor(this.colors().textPrimary)
-                            .width('100%')
-                          if (sk.description) {
-                            Text(sk.description)
-                              .fontSize(12.5)
-                              .fontColor(this.colors().textSecondary)
-                              .maxLines(2)
-                              .textOverflow({ overflow: TextOverflow.Ellipsis })
-                              .width('100%')
-                          }
-                        }
-                        .width('100%')
-                        .padding(12)
-                        .borderRadius(12)
-                        .backgroundColor(this.colors().bubble)
-                      },
-                      (sk: RawSkillEntry, idx: number) => `${sk.id ?? sk.skillId ?? idx}`,
-                    )
-                  }
-                }
-                .constraintSize({ maxHeight: 320 })
-                .width('100%')
-              }
-            } else if (this.activeSheet === 'routines') {
-              Text(this.tr('routinesLabel'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              if (this.routines.length === 0) {
-                Text(this.tr('noBotRoutines'))
-                  .fontSize(13.5)
-                  .fontColor(this.colors().textSecondary)
-                  .padding({ top: 14, bottom: 14 })
-              } else {
-                Scroll() {
-                  Column({ space: 8 }) {
-                    ForEach(
-                      this.routines,
-                      (r: RawRoutineEntry) => {
-                        Column({ space: 8 }) {
-                          Row({ space: 10 }) {
-                            Column({ space: 2 }) {
-                              Text(r.name ?? r.title ?? this.tr('routineTaskFallback'))
-                                .fontSize(14.5)
-                                .fontWeight(FontWeight.Medium)
-                                .fontColor(this.colors().textPrimary)
-                              if (r.schedule || r.cron) {
-                                Text(r.schedule ?? r.cron ?? '')
-                                  .fontSize(12)
-                                  .fontColor(this.colors().textSecondary)
-                              }
-                            }
-                            .alignItems(HorizontalAlign.Start)
-                            .layoutWeight(1)
-                            Toggle({ type: ToggleType.Switch, isOn: r.enabled !== false })
-                              .onChange((isOn: boolean) => {
-                                if (isOn !== (r.enabled !== false)) {
-                                  this.toggleRoutine(r, isOn);
-                                }
-                              })
-                          }
-                          .width('100%')
-
-                          Button(this.tr('runNow'))
-                            .height(32)
-                            .fontSize(12.5)
-                            .backgroundColor(this.colors().card)
-                            .fontColor(this.colors().brand)
-                            .border({ width: 1, color: this.colors().brand })
-                            .borderRadius(16)
-                            .padding({ left: 14, right: 14 })
-                            .alignSelf(ItemAlign.Start)
-                            .onClick(() => {
-                              this.runRoutineNow(r);
-                            })
-                        }
-                        .width('100%')
-                        .padding(12)
-                        .borderRadius(12)
-                        .backgroundColor(this.colors().bubble)
-                      },
-                      (r: RawRoutineEntry) => `${r.id}_${r.enabled}`,
-                    )
-                  }
-                }
-                .constraintSize({ maxHeight: 340 })
-                .width('100%')
-              }
-            } else if (this.activeSheet === 'memory') {
-              Text(this.tr('memoryLabel'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              if (this.memories.length === 0) {
-                Text(this.tr('noBotMemories'))
-                  .fontSize(13.5)
-                  .fontColor(this.colors().textSecondary)
-                  .padding({ top: 14, bottom: 14 })
-              } else {
-                Scroll() {
-                  Column({ space: 8 }) {
-                    ForEach(
-                      this.memories,
-                      (item: RawMemoryEntry) => {
-                        Row({ space: 10 }) {
-                          Text(item.summary || item.content || '')
-                            .fontSize(13.5)
-                            .lineHeight(19)
-                            .fontColor(this.colors().textPrimary)
-                            .layoutWeight(1)
-                          Button({ type: ButtonType.Circle }) {
-                            PiBotIcon({
-                              name: 'trash',
-                              iconColor: this.colors().danger,
-                              iconSize: 16,
-                              iconStrokeWidth: 1.8,
-                            })
-                          }
-                          .width(32)
-                          .height(32)
-                          .backgroundColor(this.colors().dangerBg)
-                          .onClick(() => {
-                            this.deleteMemory(item);
-                          })
-                        }
-                        .width('100%')
-                        .padding(12)
-                        .borderRadius(12)
-                        .backgroundColor(this.colors().bubble)
-                      },
-                      (item: RawMemoryEntry) => item.id,
-                    )
-                  }
-                }
-                .constraintSize({ maxHeight: 340 })
-                .width('100%')
-              }
-            } else if (this.activeSheet === 'memory_graph') {
-              Text(this.tr('memoryGraphLabel'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              if (this.graphNodes.length === 0) {
-                Text(this.tr('noMemoryGraph'))
-                  .fontSize(13.5)
-                  .fontColor(this.colors().textSecondary)
-                  .padding({ top: 14, bottom: 14 })
-              } else {
-                Scroll() {
-                  Column({ space: 8 }) {
-                    ForEach(
-                      this.graphNodes,
-                      (node: RawMemoryGraphNode) => {
-                        Row({ space: 8 }) {
-                          Text(node.label || node.id)
-                            .fontSize(13.5)
-                            .lineHeight(19)
-                            .fontColor(this.colors().textPrimary)
-                            .layoutWeight(1)
-                          if (node.memoryType) {
-                            Text(node.memoryType)
-                              .fontSize(11)
-                              .fontColor(this.colors().accent)
-                              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                              .borderRadius(8)
-                              .backgroundColor(this.colors().accentBg)
-                          }
-                        }
-                        .width('100%')
-                        .padding(12)
-                        .borderRadius(12)
-                        .backgroundColor(this.colors().bubble)
-                        .onClick(() => {
-                          this.openGraphNodeDetail(node);
-                        })
-                      },
-                      (node: RawMemoryGraphNode) => node.id,
-                    )
-                  }
-                }
-                .constraintSize({ maxHeight: 340 })
-                .width('100%')
-              }
-            } else if (this.activeSheet === 'graph_detail') {
-              Text(this.tr('graphDetailTitle'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              if (!this.selectedGraphDetail) {
-                Text(this.tr('loading'))
-                  .fontSize(13.5)
-                  .fontColor(this.colors().textSecondary)
-                  .padding({ top: 14, bottom: 14 })
-              } else {
-                Scroll() {
-                  Column({ space: 10 }) {
-                    Text(
-                      this.selectedGraphDetail.memory?.summary ||
-                        this.selectedGraphDetail.memory?.content ||
-                        '',
-                    )
-                      .fontSize(14)
-                      .lineHeight(20)
-                      .fontColor(this.colors().textPrimary)
-                      .width('100%')
-                      .padding(12)
-                      .borderRadius(12)
-                      .backgroundColor(this.colors().bubble)
-                    if ((this.selectedGraphDetail.related ?? []).length > 0) {
-                      Text(this.tr('graphRelatedTitle'))
-                        .fontSize(13)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(this.colors().textSecondary)
-                        .width('100%')
-                      ForEach(
-                        this.selectedGraphDetail.related ?? [],
-                        (rel: RawMemoryGraphNode) => {
-                          Text(`• ${rel.label || rel.id}`)
-                            .fontSize(13)
-                            .fontColor(this.colors().textPrimary)
-                            .width('100%')
-                        },
-                        (rel: RawMemoryGraphNode) => rel.id,
-                      )
-                    }
-                  }
-                }
-                .constraintSize({ maxHeight: 340 })
-                .width('100%')
-              }
-            } else if (this.activeSheet === 'permissions') {
-              Text(this.tr('permissionsLabel'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              Scroll() {
-                Column({ space: 8 }) {
-                  ForEach(
-                    this.permissions,
-                    (row: PermissionRowItem) => {
-                      Row({ space: 6 }) {
-                        Text(row.category)
-                          .fontSize(13.5)
-                          .fontColor(this.colors().textPrimary)
-                          .layoutWeight(1)
-                        ForEach(['allow', 'ask', 'deny'], (lv: string) => {
-                          Button(
-                            lv === 'allow'
-                              ? this.tr('permAllow')
-                              : lv === 'ask'
-                                ? this.tr('permAsk')
-                                : this.tr('permDeny'),
-                          )
-                            .height(26)
-                            .fontSize(11)
-                            .padding({ left: 8, right: 8 })
-                            .borderRadius(13)
-                            .backgroundColor(
-                              row.level === lv ? this.colors().accent : this.colors().card,
-                            )
-                            .fontColor(
-                              row.level === lv ? this.colors().onTone : this.colors().textSecondary,
-                            )
-                            .onClick(() => {
-                              this.updatePermission(row.category, lv);
-                            })
-                        })
-                      }
-                      .width('100%')
-                      .padding(10)
-                      .borderRadius(12)
-                      .backgroundColor(this.colors().bubble)
-                    },
-                    (row: PermissionRowItem) => `${row.category}_${row.level}`,
-                  )
-                }
-              }
-              .constraintSize({ maxHeight: 340 })
-              .width('100%')
-            } else if (this.activeSheet === 'connectors') {
-              Text(this.tr('connectorsLabel'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              if (this.connectors.length === 0) {
-                Text(this.tr('noConnectorsAvailable'))
-                  .fontSize(13.5)
-                  .fontColor(this.colors().textSecondary)
-                  .padding({ top: 14, bottom: 14 })
-              } else {
-                Scroll() {
-                  Column({ space: 8 }) {
-                    ForEach(
-                      this.connectors,
-                      (c: RawConnectorEntry) => {
-                        Row({ space: 10 }) {
-                          Text(c.name || c.id)
-                            .fontSize(14)
-                            .fontColor(this.colors().textPrimary)
-                            .layoutWeight(1)
-                          Text(
-                            c.enabled !== false
-                              ? this.tr('connectorEnabled')
-                              : this.tr('connectorDisabled'),
-                          )
-                            .fontSize(12)
-                            .fontColor(
-                              c.enabled !== false
-                                ? this.colors().ok
-                                : this.colors().textSecondary,
-                            )
-                        }
-                        .width('100%')
-                        .padding(12)
-                        .borderRadius(12)
-                        .backgroundColor(this.colors().bubble)
-                      },
-                      (c: RawConnectorEntry) => c.id,
-                    )
-                  }
-                }
-                .constraintSize({ maxHeight: 340 })
-                .width('100%')
-              }
-            } else if (this.activeSheet === 'grants') {
-              Text(this.tr('grantsLabel'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              if (this.grants.length === 0) {
-                Text(this.tr('noGrantsAvailable'))
-                  .fontSize(13.5)
-                  .fontColor(this.colors().textSecondary)
-                  .padding({ top: 14, bottom: 14 })
-              } else {
-                Scroll() {
-                  Column({ space: 8 }) {
-                    ForEach(
-                      this.grants,
-                      (item: RawGrantEntry) => {
-                        Row({ space: 10 }) {
-                          Text(item.summary || item.label || item.toolName || item.category || item.id)
-                            .fontSize(13.5)
-                            .lineHeight(19)
-                            .fontColor(this.colors().textPrimary)
-                            .layoutWeight(1)
-                          Button(this.tr('revokeGrantBtn'))
-                            .height(30)
-                            .fontSize(12)
-                            .backgroundColor(this.colors().dangerBg)
-                            .fontColor(this.colors().danger)
-                            .borderRadius(15)
-                            .padding({ left: 10, right: 10 })
-                            .onClick(() => {
-                              this.revokeGrant(item);
-                            })
-                        }
-                        .width('100%')
-                        .padding(12)
-                        .borderRadius(12)
-                        .backgroundColor(this.colors().bubble)
-                      },
-                      (item: RawGrantEntry) => item.id,
-                    )
-                  }
-                }
-                .constraintSize({ maxHeight: 340 })
-                .width('100%')
-              }
-            }
-          }
-          .width('100%')
-          .padding({ left: 18, right: 18, top: 10, bottom: 28 })
-          .borderRadius({ topLeft: 22, topRight: 22 })
-          .backgroundColor(this.colors().card)
-        }
-        .width('100%')
-        .height('100%')
+      if (
+        this.activeSheet === "memory_graph" ||
+        this.activeSheet === "graph_detail" ||
+        this.activeSheet === "permissions" ||
+        this.activeSheet === "connectors" ||
+        this.activeSheet === "grants"
+      ) {
+        BotAdvancedSheets({
+          activeSheet: this.activeSheet,
+          uiLang: this.uiLang,
+          graphNodes: this.graphNodes,
+          selectedGraphDetail: this.selectedGraphDetail,
+          permissions: this.permissions,
+          connectors: this.connectors,
+          grants: this.grants,
+          onClose: () => {
+            this.activeSheet = "none";
+          },
+          onOpenGraphNode: (node: RawMemoryGraphNode) => this.openGraphNodeDetail(node),
+          onUpdatePermission: (cat: string, lv: string) => this.updatePermission(cat, lv),
+          onRevokeGrant: (item: RawGrantEntry) => this.revokeGrant(item),
+        })
       }
     }
-    .width('100%')
-    .height('100%')
+    .width("100%")
+    .height("100%")
   }
 }

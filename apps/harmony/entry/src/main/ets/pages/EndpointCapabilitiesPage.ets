@@ -6,6 +6,7 @@ import {
   ConversationView,
 } from '../core/model/ViewModels';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
+import { EndpointScopeSheet } from "../components/settings/EndpointScopeSheet";
 import { PiBotIcon } from '../components/PiBotIcon';
 
 interface EndpointDeviceItem {
@@ -605,217 +606,38 @@ struct EndpointCapabilitiesPage {
 
       // Modal Bottom Sheet for capability toggle + Bot/Group scope editing (aligned with EndpointScopeSheet.tsx)
       if (this.pendingConfirm) {
-        Stack({ alignContent: Alignment.Bottom }) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .backgroundColor(this.colors().scrim)
-            .onClick(() => {
-              this.pendingConfirm = null;
-              if (this.selectedDevice) {
-                this.loadCapabilities(this.selectedDevice);
-              }
-            })
-
-          Column({ space: 12 }) {
-            Column()
-              .width(38)
-              .height(4)
-              .borderRadius(2)
-              .backgroundColor(this.colors().border)
-
-            Row() {
-              Text(this.capabilityName(this.pendingConfirm.row))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.pendingConfirm.enabled })
-                .onChange((isOn: boolean) => {
-                  if (this.pendingConfirm) {
-                    this.pendingConfirm = { row: this.pendingConfirm.row, enabled: isOn };
-                  }
-                })
+        EndpointScopeSheet({
+          capabilityTitle: this.capabilityName(this.pendingConfirm.row),
+          enabledValue: this.pendingConfirm.enabled,
+          uiLang: this.uiLang,
+          allBots: this.allBots,
+          allGroups: this.allGroups,
+          draftBotIds: $draftBotIds,
+          draftGroupIds: $draftGroupIds,
+          onToggleEnabled: (isOn: boolean) => {
+            if (this.pendingConfirm) {
+              this.pendingConfirm = { row: this.pendingConfirm.row, enabled: isOn };
             }
-            .width('100%')
-
-            Scroll() {
-              Column({ space: 12 }) {
-                // Bot scope
-                Text(this.tr('endpointsBots'))
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors().textSecondary)
-                  .width('100%')
-
-                Column({ space: 6 }) {
-                  Row() {
-                    Text(this.tr('endpointsAll'))
-                      .fontSize(14.5)
-                      .fontColor(this.colors().textPrimary)
-                      .layoutWeight(1)
-                    Toggle({ type: ToggleType.Switch, isOn: this.draftBotIds === null })
-                      .onChange((allOn: boolean) => {
-                        this.draftBotIds = allOn ? null : [];
-                      })
-                  }
-                  .width('100%')
-
-                  if (this.draftBotIds !== null) {
-                    ForEach(
-                      this.allBots,
-                      (bot: ConversationView) => {
-                        Row() {
-                          Text(bot.name)
-                            .fontSize(14)
-                            .fontColor(this.colors().textPrimary)
-                            .layoutWeight(1)
-                          if (this.draftBotIds !== null && this.draftBotIds.includes(bot.id)) {
-                            PiBotIcon({
-                              name: 'check',
-                              iconColor: this.colors().tealPrimary,
-                              iconSize: 17,
-                              iconStrokeWidth: 2.2,
-                            })
-                          }
-                        }
-                        .width('100%')
-                        .padding({ left: 8, right: 8, top: 8, bottom: 8 })
-                        .borderRadius(8)
-                        .backgroundColor(
-                          this.draftBotIds !== null && this.draftBotIds.includes(bot.id)
-                            ? this.colors().card
-                            : Color.Transparent,
-                        )
-                        .onClick(() => {
-                          this.toggleDraftId('bot', bot.id);
-                        })
-                      },
-                      (bot: ConversationView) =>
-                        `${bot.id}_${this.draftBotIds !== null && this.draftBotIds.includes(bot.id)}`,
-                    )
-                  }
-                }
-                .width('100%')
-                .padding(12)
-                .borderRadius(14)
-                .backgroundColor(this.colors().bubble)
-
-                // Group scope
-                Text(this.tr('endpointsGroups'))
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors().textSecondary)
-                  .width('100%')
-
-                Column({ space: 6 }) {
-                  Row() {
-                    Text(this.tr('endpointsAll'))
-                      .fontSize(14.5)
-                      .fontColor(this.colors().textPrimary)
-                      .layoutWeight(1)
-                    Toggle({ type: ToggleType.Switch, isOn: this.draftGroupIds === null })
-                      .onChange((allOn: boolean) => {
-                        this.draftGroupIds = allOn ? null : [];
-                      })
-                  }
-                  .width('100%')
-
-                  if (this.draftGroupIds !== null) {
-                    ForEach(
-                      this.allGroups,
-                      (group: ConversationView) => {
-                        Row() {
-                          Text(group.name)
-                            .fontSize(14)
-                            .fontColor(this.colors().textPrimary)
-                            .layoutWeight(1)
-                          if (this.draftGroupIds !== null && this.draftGroupIds.includes(group.id)) {
-                            PiBotIcon({
-                              name: 'check',
-                              iconColor: this.colors().tealPrimary,
-                              iconSize: 17,
-                              iconStrokeWidth: 2.2,
-                            })
-                          }
-                        }
-                        .width('100%')
-                        .padding({ left: 8, right: 8, top: 8, bottom: 8 })
-                        .borderRadius(8)
-                        .backgroundColor(
-                          this.draftGroupIds !== null && this.draftGroupIds.includes(group.id)
-                            ? this.colors().card
-                            : Color.Transparent,
-                        )
-                        .onClick(() => {
-                          this.toggleDraftId('group', group.id);
-                        })
-                      },
-                      (group: ConversationView) =>
-                        `${group.id}_${this.draftGroupIds !== null && this.draftGroupIds.includes(group.id)}`,
-                    )
-                  }
-                }
-                .width('100%')
-                .padding(12)
-                .borderRadius(14)
-                .backgroundColor(this.colors().bubble)
-              }
+          },
+          onToggleDraftId: (kind: "bot" | "group", id: string) => {
+            this.toggleDraftId(kind, id);
+          },
+          onCancel: () => {
+            this.pendingConfirm = null;
+            if (this.selectedDevice) {
+              this.loadCapabilities(this.selectedDevice);
             }
-            .constraintSize({ maxHeight: 340 })
-            .width('100%')
-
-            if (this.pendingConfirm.enabled) {
-              Text(this.tr('endpointsBiometricHint'))
-                .fontSize(12)
-                .fontColor(this.colors().textSecondary)
-                .width('100%')
+          },
+          onConfirm: () => {
+            if (this.pendingConfirm) {
+              this.confirmToggle(this.pendingConfirm);
             }
-
-            Row({ space: 10 }) {
-              Button(this.tr('cancel'))
-                .layoutWeight(1)
-                .height(42)
-                .fontSize(14)
-                .backgroundColor(this.colors().bubble)
-                .fontColor(this.colors().textPrimary)
-                .borderRadius(21)
-                .onClick(() => {
-                  this.pendingConfirm = null;
-                  if (this.selectedDevice) {
-                    this.loadCapabilities(this.selectedDevice);
-                  }
-                })
-              Button(
-                this.tr(
-                  this.pendingConfirm.enabled ? 'endpointsEnable' : 'endpointsDisable',
-                ),
-              )
-                .layoutWeight(1)
-                .height(42)
-                .fontSize(14)
-                .backgroundColor(this.colors().tealPrimary)
-                .fontColor(this.colors().onTone)
-                .borderRadius(21)
-                .onClick(() => {
-                  if (this.pendingConfirm) {
-                    this.confirmToggle(this.pendingConfirm);
-                  }
-                })
-            }
-            .width('100%')
-          }
-          .width('100%')
-          .padding({ left: 18, right: 18, top: 10, bottom: 28 })
-          .borderRadius({ topLeft: 22, topRight: 22 })
-          .backgroundColor(this.colors().card)
-        }
-        .width('100%')
-        .height('100%')
+          },
+        })
       }
     }
-    .width('100%')
-    .height('100%')
+    .width("100%")
+    .height("100%")
     .backgroundColor(this.colors().bg)
   }
 }

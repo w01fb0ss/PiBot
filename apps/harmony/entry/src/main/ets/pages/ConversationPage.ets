@@ -8,27 +8,27 @@ import {
   AuditEntryView,
   AvatarLookView,
   BackgroundCommandView,
-  ChangedFileView,
   ChatControlsView,
   CheckpointView,
   ConversationView,
   MessageAttachmentView,
-  MessageQuestionView,
   MessageView,
-  PlanStepView,
   QuestionOptionView,
   RunReceiptView,
-  ToolStepView,
-  TopicItemView,
-  WorkplaceFolderView,
 } from '../core/model/ViewModels';
 import { PickedAttachment } from '../adapters/MediaFileShareAdapter';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
-import { formatClockTime, t, t1, t2 } from '../core/I18n';
-import { BotAvatarView, ConversationAvatarView } from '../components/PiBotAvatar';
+import { t, t1 } from '../core/I18n';
+import { ConversationAvatarView } from '../components/PiBotAvatar';
 import { PiBotIcon } from '../components/PiBotIcon';
-import { MarkdownText } from '../components/MarkdownText';
-import { resolveBotAccent, resolveBotRim } from '../core/BotTint';
+import { resolveBotAccent } from '../core/BotTint';
+import { ChatControlStrip } from '../components/chat/ChatControlStrip';
+import { ChatInlineApprovalCard } from '../components/chat/ChatInlineApprovalCard';
+import { ChatMessageItem } from '../components/chat/ChatMessageItem';
+import { ChatComposer } from '../components/chat/ChatComposer';
+import { ChatActionSheets } from '../components/chat/ChatActionSheets';
+import { ChatInspectionSheets } from '../components/chat/ChatInspectionSheets';
+import { AttachmentPreviewModal } from '../components/chat/AttachmentPreviewModal';
 
 interface ConversationParams {
   conversationId: string;
@@ -89,7 +89,6 @@ struct ConversationPage {
   @State loadingReceipt: boolean = false;
   @State checkpoints: Array<CheckpointView> = [];
   @State loadingCheckpoints: boolean = false;
-  @State runLogTab: 'commands' | 'audit' = 'commands';
   @State bgCommands: Array<BackgroundCommandView> = [];
   @State auditEntries: Array<AuditEntryView> = [];
   @State loadingRunLogs: boolean = false;
@@ -131,6 +130,28 @@ struct ConversationPage {
     );
   }
 
+  private isActionSheet(): boolean {
+    return (
+      this.activeSheet === 'topics' ||
+      this.activeSheet === 'more' ||
+      this.activeSheet === 'folder' ||
+      this.activeSheet === 'yolo' ||
+      this.activeSheet === 'plus' ||
+      this.activeSheet === 'mode' ||
+      this.activeSheet === 'message'
+    );
+  }
+
+  private isInspectionSheet(): boolean {
+    return (
+      this.activeSheet === 'plan' ||
+      this.activeSheet === 'changes' ||
+      this.activeSheet === 'checkpoints' ||
+      this.activeSheet === 'run_logs' ||
+      this.activeSheet === 'receipt'
+    );
+  }
+
   private botAccent(): string {
     const colorName = this.kind === 'bot' ? this.conv?.looks[0]?.color : 'violet';
     return resolveBotAccent(colorName, this.colors().brand);
@@ -163,13 +184,6 @@ struct ConversationPage {
     return `${topicLabel} · ${statusLabel}`;
   }
 
-  private folderChipLabel(): string {
-    if (this.controls.isHomeFolder) {
-      return this.controls.folderName || t('botFolderDefault');
-    }
-    return this.controls.folderName || t('workFolderLabel');
-  }
-
   private showToast(msg: string): void {
     this.toastText = msg;
     if (this.toastTimer >= 0) {
@@ -179,10 +193,6 @@ struct ConversationPage {
       this.toastText = '';
       this.toastTimer = -1;
     }, 2000);
-  }
-
-  private isToolsExpanded(msgId: string): boolean {
-    return this.expandedToolMsgIds.includes(msgId);
   }
 
   private toggleToolsExpanded(msgId: string): void {
@@ -263,8 +273,7 @@ struct ConversationPage {
     if (this.kind === 'group') {
       const ids = this.conv?.memberIds ?? [];
       const bots = store.conversations.filter((c) => c.kind === 'bot');
-      this.groupMembers =
-        ids.length > 0 ? bots.filter((b) => ids.includes(b.id)) : bots;
+      this.groupMembers = ids.length > 0 ? bots.filter((b) => ids.includes(b.id)) : bots;
     } else {
       this.groupMembers = [];
     }
@@ -339,22 +348,19 @@ struct ConversationPage {
     }
   }
 
-  private mentionMatches(): Array<ConversationView> {
-    if (this.kind !== 'group' || this.groupMembers.length === 0) return [];
-    const match = /(?:^|\s)@([^\s@]*)$/.exec(this.draftText);
-    if (!match) return [];
-    const query = match[1].toLowerCase();
-    return this.groupMembers
-      .filter((b) => query.length === 0 || b.name.toLowerCase().includes(query))
-      .slice(0, 6);
-  }
-
-  private insertMention(bot: ConversationView): void {
-    this.draftText = this.draftText.replace(/(^|\s)@([^\s@]*)$/, `$1@${bot.name} `);
-  }
-
-  private planDoneCount(): number {
-    return this.controls.planItems.filter((item) => item.status === 'done').length;
+  private async handleAnswerQuestion(msgId: string, opt: QuestionOptionView): Promise<void> {
+    if (!this.isOnline()) return;
+    const ok = await PiBotStore.get().answerQuestion(this.conversationId, msgId, opt.id);
+    if (ok) {
+      const updated: Record<string, string> = {};
+      const keys = Object.keys(this.answeredQuestions);
+      for (let i = 0; i < keys.length; i++) {
+        updated[keys[i]] = this.answeredQuestions[keys[i]];
+      }
+      updated[msgId] = opt.label;
+      this.answeredQuestions = updated;
+      this.showToast(t1('repliedAnswerFmt', 'label', opt.label));
+    }
   }
 
   private async openRunReceipt(runId: string): Promise<void> {
@@ -366,6 +372,26 @@ struct ConversationPage {
     } finally {
       this.loadingReceipt = false;
     }
+  }
+
+  private async openCheckpointsSheet(): Promise<void> {
+    this.activeSheet = 'checkpoints';
+    this.loadingCheckpoints = true;
+    this.checkpoints = await PiBotStore.get().listCheckpoints(this.conversationId);
+    this.loadingCheckpoints = false;
+  }
+
+  private async openRunLogsSheet(): Promise<void> {
+    this.activeSheet = 'run_logs';
+    this.loadingRunLogs = true;
+    const store = PiBotStore.get();
+    const res = await Promise.all([
+      store.listBackgroundCommands(this.conversationId),
+      store.listAuditEntries(this.conversationId),
+    ]);
+    this.bgCommands = res[0];
+    this.auditEntries = res[1];
+    this.loadingRunLogs = false;
   }
 
   private async openAttachmentPreview(msgId: string, att: MessageAttachmentView): Promise<void> {
@@ -391,11 +417,7 @@ struct ConversationPage {
       if (isOffice) {
         const officeText = await PiBotStore.get().previewOfficeAttachment(att.id);
         if (officeText) {
-          this.previewData = {
-            kind: 'text',
-            encoding: 'utf8',
-            data: officeText,
-          };
+          this.previewData = { kind: 'text', encoding: 'utf8', data: officeText };
           return;
         }
       }
@@ -424,184 +446,6 @@ struct ConversationPage {
     } finally {
       this.loadingDiff = false;
     }
-  }
-
-  @Builder
-  private questionCardBuilder(msgId: string, q: MessageQuestionView) {
-    Column({ space: 8 }) {
-      if (q.question.length > 0) {
-        Text(q.question)
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .lineHeight(20)
-          .fontColor(this.colors().textPrimary)
-          .width('100%')
-      }
-      if (this.answeredQuestions[msgId]) {
-        Row({ space: 6 }) {
-          PiBotIcon({
-            name: 'check',
-            iconColor: this.colors().ok,
-            iconSize: 15,
-            iconStrokeWidth: 2.2,
-          })
-          Text(t1('selectedAnswerFmt', 'label', this.answeredQuestions[msgId]))
-            .fontSize(13)
-            .fontColor(this.colors().ok)
-        }
-        .width('100%')
-      } else {
-        ForEach(
-          q.options,
-          (opt: QuestionOptionView) => {
-            Column({ space: 2 }) {
-              Text(opt.label)
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors().textPrimary)
-                .width('100%')
-              if (opt.description && opt.description.length > 0) {
-                Text(opt.description)
-                  .fontSize(12)
-                  .fontColor(this.colors().textSecondary)
-                  .width('100%')
-              }
-            }
-            .width('100%')
-            .padding({ left: 12, right: 12, top: 9, bottom: 9 })
-            .borderRadius(12)
-            .backgroundColor(this.colors().bubble)
-            .border({ width: 1, color: this.colors().border })
-            .onClick(async () => {
-              if (!this.isOnline()) return;
-              const ok = await PiBotStore.get().answerQuestion(this.conversationId, msgId, opt.id);
-              if (ok) {
-                const updated: Record<string, string> = {};
-                const keys = Object.keys(this.answeredQuestions);
-                for (let i = 0; i < keys.length; i++) {
-                  updated[keys[i]] = this.answeredQuestions[keys[i]];
-                }
-                updated[msgId] = opt.label;
-                this.answeredQuestions = updated;
-                this.showToast(t1('repliedAnswerFmt', 'label', opt.label));
-              }
-            })
-          },
-          (opt: QuestionOptionView) => opt.id,
-        )
-      }
-    }
-    .width('100%')
-    .padding(12)
-    .borderRadius(14)
-    .backgroundColor(this.colors().card)
-    .border({ width: 1, color: this.botAccent() })
-  }
-
-  @Builder
-  private inlineApprovalCardBuilder(approval: ApprovalView) {
-    Column({ space: 8 }) {
-      Row({ space: 8 }) {
-        PiBotIcon({
-          name: 'shield',
-          iconColor:
-            approval.riskLevel === 'dangerous'
-              ? this.colors().danger
-              : this.colors().approvalsTint.ink,
-          iconSize: 16,
-          iconStrokeWidth: 2,
-        })
-        Text(approval.actionTitle)
-          .fontSize(14.5)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.colors().textPrimary)
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(approval.riskLevel === 'dangerous' ? t('highRiskBadge') : t('pendingApprovalBadge'))
-          .fontSize(11)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(
-            approval.riskLevel === 'dangerous'
-              ? this.colors().danger
-              : this.colors().approvalsTint.ink,
-          )
-          .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-          .borderRadius(8)
-          .backgroundColor(
-            approval.riskLevel === 'dangerous'
-              ? this.colors().dangerBg
-              : this.colors().approvalsTint.washTop,
-          )
-      }
-      .width('100%')
-
-      if (approval.summary.length > 0) {
-        Text(approval.summary)
-          .fontSize(13)
-          .lineHeight(18)
-          .fontColor(this.colors().textSecondary)
-          .width('100%')
-      }
-
-      if (approval.desktopOnly) {
-        Text(t('desktopOnlyActionHint'))
-          .fontSize(12)
-          .fontColor(this.colors().textSecondary)
-          .width('100%')
-      } else {
-        Row({ space: 8 }) {
-          Button(t('denyBtn'))
-            .layoutWeight(1)
-            .height(34)
-            .fontSize(13)
-            .backgroundColor(this.colors().dangerBg)
-            .fontColor(this.colors().danger)
-            .borderRadius(17)
-            .onClick(async () => {
-              const ok = await PiBotStore.get().decideApproval(approval, 'deny');
-              if (ok) this.showToast(t('toastDenied'));
-            })
-          Button(t('allowBtn'))
-            .layoutWeight(1)
-            .height(34)
-            .fontSize(13)
-            .backgroundColor(this.colors().ok)
-            .fontColor(this.colors().onTone)
-            .borderRadius(17)
-            .onClick(async () => {
-              const ok = await PiBotStore.get().decideApproval(approval, 'allow');
-              if (ok) this.showToast(t('toastAllowed'));
-            })
-          if (approval.rememberable) {
-            Button(t('alwaysAllowBtn'))
-              .layoutWeight(1)
-              .height(34)
-              .fontSize(12.5)
-              .backgroundColor(this.colors().bubble)
-              .fontColor(this.colors().textPrimary)
-              .borderRadius(17)
-              .onClick(async () => {
-                const ok = await PiBotStore.get().decideApproval(approval, 'allow_remember');
-                if (ok) this.showToast(t('toastAlwaysAllowed'));
-              })
-          }
-        }
-        .width('100%')
-      }
-    }
-    .width('100%')
-    .padding(14)
-    .borderRadius(16)
-    .backgroundColor(this.colors().card)
-    .border({
-      width: 1,
-      color:
-        approval.riskLevel === 'dangerous'
-          ? this.colors().danger
-          : this.colors().approvalsTint.fill,
-    })
-    .shadow({ radius: 8, color: this.colors().shadowColor, offsetY: 2 })
   }
 
   @Builder
@@ -685,1502 +529,22 @@ struct ConversationPage {
     .border({ width: { bottom: 0.5 }, color: this.colors().border })
   }
 
-  @Builder
-  private controlStripBuilder() {
-    Scroll() {
-      Row({ space: 8 }) {
-        if (this.kind === 'bot') {
-          Row({ space: 5 }) {
-            PiBotIcon({
-              name: 'folder',
-              iconColor: this.colors().textSecondary,
-              iconSize: 14,
-              iconStrokeWidth: 1.7,
-            })
-            Text(this.folderChipLabel())
-              .fontSize(12.5)
-              .fontColor(this.colors().textPrimary)
-              .maxLines(1)
-            PiBotIcon({
-              name: 'chevron',
-              iconColor: this.colors().textSecondary,
-              iconSize: 12,
-              iconStrokeWidth: 1.8,
-            })
-          }
-          .height(30)
-          .padding({ left: 10, right: 8 })
-          .borderRadius(15)
-          .backgroundColor(this.colors().card)
-          .border({ width: 1, color: this.colors().border })
-          .onClick(() => {
-            this.activeSheet = 'folder';
-          })
-        }
-
-        if (this.controls.planItems.length > 0) {
-          Row({ space: 5 }) {
-            PiBotIcon({
-              name: 'audit',
-              iconColor: this.botAccent(),
-              iconSize: 14,
-              iconStrokeWidth: 1.7,
-            })
-            Text(t2('planProgressChip', 'done', this.planDoneCount(), 'total', this.controls.planItems.length))
-              .fontSize(12.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.botAccent())
-          }
-          .height(30)
-          .padding({ left: 10, right: 10 })
-          .borderRadius(15)
-          .backgroundColor(this.colors().card)
-          .border({ width: 1, color: this.botAccent() })
-          .onClick(() => {
-            this.activeSheet = 'plan';
-          })
-        }
-
-        Row({ space: 5 }) {
-          PiBotIcon({
-            name: 'file',
-            iconColor: this.controls.changesFiles.length > 0 ? this.colors().accent : this.colors().textSecondary,
-            iconSize: 14,
-            iconStrokeWidth: 1.7,
-          })
-          Text(
-            this.controls.changesFiles.length > 0
-              ? t1('changesCountChip', 'count', this.controls.changesFiles.length)
-              : t('changesChip'),
-          )
-            .fontSize(12.5)
-            .fontColor(
-              this.controls.changesFiles.length > 0 ? this.colors().accent : this.colors().textPrimary,
-            )
-        }
-        .height(30)
-        .padding({ left: 10, right: 10 })
-        .borderRadius(15)
-        .backgroundColor(
-          this.controls.changesFiles.length > 0 ? this.colors().accentBg : this.colors().card,
-        )
-        .border({
-          width: 1,
-          color: this.controls.changesFiles.length > 0 ? this.colors().accent : this.colors().border,
-        })
-        .onClick(() => {
-          this.activeSheet = 'changes';
-        })
-
-        if (this.kind === 'bot' && this.controls.browserOpen) {
-          Row({ space: 5 }) {
-            PiBotIcon({
-              name: 'globe',
-              iconColor: this.controls.browserTakeover
-                ? this.colors().approvalsTint.ink
-                : this.colors().accent,
-              iconSize: 14,
-              iconStrokeWidth: 1.7,
-            })
-            Text(this.controls.browserTakeover ? t('browserTakeoverChip') : t('browserChip'))
-              .fontSize(12.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(
-                this.controls.browserTakeover
-                  ? this.colors().approvalsTint.ink
-                  : this.colors().accent,
-              )
-          }
-          .height(30)
-          .padding({ left: 10, right: 10 })
-          .borderRadius(15)
-          .backgroundColor(
-            this.controls.browserTakeover
-              ? this.colors().approvalsTint.washTop
-              : this.colors().accentBg,
-          )
-          .border({
-            width: 1,
-            color: this.controls.browserTakeover
-              ? this.colors().approvalsTint.fill
-              : this.colors().accent,
-          })
-          .onClick(() => {
-            router.pushUrl({
-              url: 'pages/BrowserPage',
-              params: {
-                botId: this.conversationId,
-                botName: this.title,
-                topicId: this.conv?.topicId,
-              },
-            });
-          })
-        }
-
-        if (this.kind === 'bot') {
-          Row({ space: 5 }) {
-            Text(this.controls.yoloEnabled ? t('yoloOnChip') : t('yoloOffChip'))
-              .fontSize(12.5)
-              .fontWeight(this.controls.yoloEnabled ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(
-                this.controls.yoloEnabled
-                  ? this.colors().approvalsTint.ink
-                  : this.colors().textPrimary,
-              )
-          }
-          .height(30)
-          .padding({ left: 10, right: 10 })
-          .borderRadius(15)
-          .backgroundColor(
-            this.controls.yoloEnabled ? this.colors().approvalsTint.washTop : this.colors().card,
-          )
-          .border({
-            width: 1,
-            color: this.controls.yoloEnabled ? this.colors().approvalsTint.fill : this.colors().border,
-          })
-          .onClick(() => {
-            this.activeSheet = 'yolo';
-          })
-        }
-      }
-      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-    }
-    .scrollable(ScrollDirection.Horizontal)
-    .scrollBar(BarState.Off)
-    .align(Alignment.Start)
-    .width('100%')
-    .backgroundColor(this.colors().bg)
-    .border({ width: { bottom: 0.5 }, color: this.colors().border })
-  }
-
-  @Builder
-  private toolStepsBuilder(msgId: string, tools: Array<ToolStepView>) {
-    Column({ space: 4 }) {
-      Row({ space: 6 }) {
-        PiBotIcon({
-          name: 'audit',
-          iconColor: this.colors().textSecondary,
-          iconSize: 14,
-          iconStrokeWidth: 1.7,
-        })
-        Text(
-          tools.some((item) => item.status === 'running' || item.status === 'pending')
-            ? t1('toolsRunningFmt', 'count', tools.length)
-            : t1('toolsDoneFmt', 'count', tools.length),
-        )
-          .fontSize(12.5)
-          .fontColor(this.colors().textSecondary)
-        PiBotIcon({
-          name: this.isToolsExpanded(msgId) ? 'chevron' : 'chevronRight',
-          iconColor: this.colors().textSecondary,
-          iconSize: 13,
-          iconStrokeWidth: 1.8,
-        })
-      }
-      .padding({ left: 6, right: 8, top: 4, bottom: 4 })
-      .borderRadius(8)
-      .backgroundColor(this.colors().bubble)
-      .onClick(() => {
-        this.toggleToolsExpanded(msgId);
-      })
-
-      if (this.isToolsExpanded(msgId)) {
-        Column({ space: 4 }) {
-          ForEach(
-            tools,
-            (step: ToolStepView) => {
-              Row({ space: 6 }) {
-                PiBotIcon({
-                  name:
-                    step.status === 'done'
-                      ? 'check'
-                      : step.status === 'running' || step.status === 'pending'
-                        ? 'clock'
-                        : 'close',
-                  iconColor:
-                    step.status === 'done'
-                      ? this.colors().ok
-                      : step.status === 'running' || step.status === 'pending'
-                        ? this.colors().accent
-                        : this.colors().danger,
-                  iconSize: 13,
-                  iconStrokeWidth: 2,
-                })
-                Text(step.summary ? `${step.tool} · ${step.summary}` : step.tool)
-                  .fontSize(12)
-                  .fontColor(this.colors().textPrimary)
-                  .maxLines(2)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-              }
-              .width('100%')
-              .padding({ left: 8, right: 6, top: 3, bottom: 3 })
-              .border({
-                width: { left: 2 },
-                color:
-                  step.status === 'running' || step.status === 'pending'
-                    ? this.colors().accent
-                    : this.colors().border,
-              })
-            },
-            (step: ToolStepView) => `${step.toolCallId}_${step.status}`,
-          )
-        }
-        .width('100%')
-        .padding({ left: 6, top: 2 })
-      }
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  private messageRowBuilder(msg: MessageView) {
-    if (msg.role === 'user') {
-      Column({ space: 4 }) {
-        Column({ space: 6 }) {
-          if (msg.attachments && msg.attachments.length > 0) {
-            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 4, unit: 1 } } }) {
-              ForEach(
-                msg.attachments,
-                (att: MessageAttachmentView) => {
-                  Row({ space: 4 }) {
-                    PiBotIcon({
-                      name: att.kind === 'image' ? 'image' : 'file',
-                      iconColor: this.colors().onTone,
-                      iconSize: 12,
-                      iconStrokeWidth: 1.8,
-                    })
-                    Text(att.name)
-                      .fontSize(11.5)
-                      .fontColor(this.colors().onTone)
-                      .maxLines(1)
-                      .constraintSize({ maxWidth: 140 })
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-                  .borderRadius(8)
-                  .backgroundColor('#33FFFFFF')
-                  .onClick(() => {
-                    this.openAttachmentPreview(msg.id, att);
-                  })
-                },
-                (att: MessageAttachmentView, i: number) => `${i}_${att.name}`,
-              )
-            }
-          }
-          if (msg.text.length > 0) {
-            Text(msg.text)
-              .fontSize(15.5)
-              .lineHeight(22)
-              .fontColor(this.colors().onTone)
-              .copyOption(CopyOptions.LocalDevice)
-          }
-        }
-        .alignItems(HorizontalAlign.Start)
-        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-        .borderRadius({ topLeft: 18, topRight: 18, bottomLeft: 18, bottomRight: 6 })
-        .backgroundColor(this.botAccent())
-        .constraintSize({ maxWidth: '80%' })
-        .onClick(() => {
-          this.selectedMessage = msg;
-          this.activeSheet = 'message';
-        })
-
-        Row({ space: 6 }) {
-          if (msg.status === 'queued') {
-            PiBotIcon({
-              name: 'clock',
-              iconColor: this.colors().textSecondary,
-              iconSize: 11,
-              iconStrokeWidth: 1.8,
-            })
-            Text(t('queuedNote'))
-              .fontSize(11)
-              .fontColor(this.colors().textSecondary)
-          } else if (msg.createdAt.length > 0) {
-            Text(formatClockTime(msg.createdAt))
-              .fontSize(10.5)
-              .fontColor(this.colors().textSecondary)
-          }
-        }
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.End)
-    } else {
-      Row({ space: 8 }) {
-        BotAvatarView({
-          look: this.botLook(),
-          avatarSize: 28,
-        })
-
-        Column({ space: 5 }) {
-          Row({ space: 6 }) {
-            if (this.kind === 'group') {
-              Text(msg.senderName)
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.colors().textSecondary)
-            }
-            if (msg.createdAt.length > 0) {
-              Text(formatClockTime(msg.createdAt))
-                .fontSize(10.5)
-                .fontColor(this.colors().textSecondary)
-            }
-          }
-
-          if (msg.tools && msg.tools.length > 0) {
-            this.toolStepsBuilder(msg.id, msg.tools);
-          }
-
-          if (msg.text.length > 0 || msg.status === 'streaming') {
-            Column({ space: 6 }) {
-              if (msg.text.length > 0) {
-                MarkdownText({
-                  content: msg.text,
-                  textColor: this.colors().textPrimary,
-                })
-              }
-              if (msg.status === 'streaming') {
-                Row({ space: 6 }) {
-                  LoadingProgress()
-                    .width(14)
-                    .height(14)
-                    .color(this.botAccent())
-                  Text(t('replying'))
-                    .fontSize(11.5)
-                    .fontColor(this.botAccent())
-                }
-                .alignItems(VerticalAlign.Center)
-              }
-            }
-            .alignItems(HorizontalAlign.Start)
-            .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-            .borderRadius({ topLeft: 18, topRight: 18, bottomRight: 18, bottomLeft: 6 })
-            .backgroundColor(this.colors().card)
-            .border({ width: 0.5, color: this.colors().border })
-            .onClick(() => {
-              this.selectedMessage = msg;
-              this.activeSheet = 'message';
-            })
-          }
-
-          if (msg.attachments && msg.attachments.length > 0) {
-            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-              ForEach(
-                msg.attachments,
-                (att: MessageAttachmentView) => {
-                  Row({ space: 6 }) {
-                    PiBotIcon({
-                      name: att.kind === 'image' ? 'image' : 'file',
-                      iconColor: this.botAccent(),
-                      iconSize: 15,
-                      iconStrokeWidth: 1.8,
-                    })
-                    Text(att.name)
-                      .fontSize(12.5)
-                      .fontColor(this.colors().textPrimary)
-                      .maxLines(1)
-                      .constraintSize({ maxWidth: 180 })
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-                  .borderRadius(12)
-                  .backgroundColor(this.colors().card)
-                  .border({ width: 1, color: this.colors().border })
-                  .onClick(() => {
-                    this.openAttachmentPreview(msg.id, att);
-                  })
-                },
-                (att: MessageAttachmentView, i: number) => `${i}_${att.id ?? att.name}`,
-              )
-            }
-          }
-
-          if (msg.question) {
-            this.questionCardBuilder(msg.id, msg.question)
-          }
-
-          if (msg.status === 'streaming') {
-            Row({ space: 5 }) {
-              Circle().width(6).height(6).fill(this.botAccent())
-              Text(t('replying'))
-                .fontSize(11.5)
-                .fontColor(this.botAccent())
-            }
-          } else if (msg.status === 'failed') {
-            Text(t('replyFailedLabel'))
-              .fontSize(11.5)
-              .fontColor(this.colors().danger)
-          } else if (msg.runId && this.isOnline()) {
-            Row({ space: 4 }) {
-              PiBotIcon({
-                name: 'audit',
-                iconColor: this.colors().textSecondary,
-                iconSize: 12,
-                iconStrokeWidth: 1.7,
-              })
-              Text(t('receiptLabel'))
-                .fontSize(11.5)
-                .fontColor(this.colors().textSecondary)
-            }
-            .padding({ left: 6, right: 8, top: 3, bottom: 3 })
-            .borderRadius(8)
-            .backgroundColor(this.colors().bubble)
-            .onClick(() => {
-              if (msg.runId) {
-                this.openRunReceipt(msg.runId);
-              }
-            })
-          }
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        .constraintSize({ maxWidth: '84%' })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Top)
-    }
-  }
-
-  @Builder
-  private composerBuilder() {
-    Column({ space: 6 }) {
-      if (this.mentionMatches().length > 0) {
-        Column({ space: 2 }) {
-          Text(t('mentionMemberLabel'))
-            .fontSize(11.5)
-            .fontColor(this.colors().textSecondary)
-            .width('100%')
-            .padding({ left: 10, right: 10, top: 4, bottom: 4 })
-          ForEach(
-            this.mentionMatches(),
-            (bot: ConversationView) => {
-              Row({ space: 10 }) {
-                ConversationAvatarView({
-                  kind: 'bot',
-                  looks: bot.looks,
-                  memberCount: 1,
-                  isMain: bot.isMain,
-                  avatarSize: 26,
-                })
-                Text(bot.name)
-                  .fontSize(14.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors().textPrimary)
-                  .layoutWeight(1)
-              }
-              .width('100%')
-              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-              .borderRadius(10)
-              .onClick(() => {
-                this.insertMention(bot);
-              })
-            },
-            (bot: ConversationView) => bot.id,
-          )
-        }
-        .width('100%')
-        .padding(6)
-        .borderRadius(14)
-        .backgroundColor(this.colors().card)
-        .border({ width: 1, color: this.colors().border })
-        .shadow({ radius: 12, color: this.colors().shadowColor, offsetY: 2 })
-      }
-
-      if (this.pendingAttachments.length > 0) {
-        Scroll() {
-          Row({ space: 8 }) {
-            ForEach(
-              this.pendingAttachments,
-              (att: PickedAttachment) => {
-                Row({ space: 6 }) {
-                  PiBotIcon({
-                    name: att.mimeType.startsWith('image/') ? 'image' : 'file',
-                    iconColor: this.botAccent(),
-                    iconSize: 14,
-                    iconStrokeWidth: 1.8,
-                  })
-                  Text(att.name)
-                    .fontSize(12)
-                    .fontColor(this.colors().textPrimary)
-                    .maxLines(1)
-                    .constraintSize({ maxWidth: 130 })
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  PiBotIcon({
-                    name: 'close',
-                    iconColor: this.colors().textSecondary,
-                    iconSize: 13,
-                    iconStrokeWidth: 2,
-                  })
-                }
-                .height(30)
-                .padding({ left: 10, right: 8 })
-                .borderRadius(15)
-                .backgroundColor(this.colors().card)
-                .border({ width: 1, color: this.colors().border })
-                .onClick(() => {
-                  this.pendingAttachments = this.pendingAttachments.filter((item) => item.id !== att.id);
-                })
-              },
-              (att: PickedAttachment) => att.id,
-            )
-          }
-          .padding({ left: 2, right: 2 })
-        }
-        .scrollable(ScrollDirection.Horizontal)
-        .scrollBar(BarState.Off)
-        .width('100%')
-      }
-
-      Row({ space: 4 }) {
-        Button({ type: ButtonType.Circle }) {
-          PiBotIcon({
-            name: 'plus',
-            iconColor: this.colors().textPrimary,
-            iconSize: 20,
-            iconStrokeWidth: 1.9,
-          })
-        }
-        .width(38)
-        .height(38)
-        .backgroundColor(Color.Transparent)
-        .onClick(() => {
-          this.activeSheet = 'plus';
-        })
-
-        TextArea({
-          placeholder: !this.isOnline()
-            ? t('offlineQueuePlaceholder')
-            : this.kind === 'group'
-              ? t('placeholderGroup')
-              : t('placeholder'),
-          text: this.draftText,
-        })
-          .fontSize(15.5)
-          .lineHeight(22)
-          .fontColor(this.colors().textPrimary)
-          .placeholderColor(this.colors().textSecondary)
-          .backgroundColor(Color.Transparent)
-          .constraintSize({ minHeight: 38, maxHeight: 110 })
-          .padding({ left: 4, right: 4, top: 8, bottom: 8 })
-          .layoutWeight(1)
-          .onChange((val: string) => {
-            this.draftText = val;
-          })
-
-        if (this.kind === 'bot') {
-          Row() {
-            Text(this.controls.mode === 'plan' ? t('modePlanShort') : t('modeExecShort'))
-              .fontSize(12.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(
-                this.controls.mode === 'plan' ? this.botAccent() : this.colors().textSecondary,
-              )
-              .padding({ left: 9, right: 9, top: 4, bottom: 4 })
-              .borderRadius(12)
-              .backgroundColor(this.colors().bubble)
-          }
-          .height(38)
-          .alignItems(VerticalAlign.Center)
-          .margin({ right: 2 })
-          .onClick(() => {
-            this.activeSheet = 'mode';
-          })
-        }
-
-        if (this.activeRunId.length > 0 && !this.draftText.trim() && this.pendingAttachments.length === 0) {
-          Button({ type: ButtonType.Circle }) {
-            Column()
-              .width(12)
-              .height(12)
-              .borderRadius(2.5)
-              .backgroundColor(this.colors().onTone)
-          }
-          .width(38)
-          .height(38)
-          .backgroundColor(this.botAccent())
-          .opacity(this.stopping ? 0.5 : 1)
-          .onClick(() => {
-            this.handleStop();
-          })
-        } else {
-          Button({ type: ButtonType.Circle }) {
-            PiBotIcon({
-              name: 'up',
-              iconColor: this.colors().onTone,
-              iconSize: 19,
-              iconStrokeWidth: 2.2,
-            })
-          }
-          .width(38)
-          .height(38)
-          .backgroundColor(this.botAccent())
-          .opacity(
-            this.sending || (!this.draftText.trim() && this.pendingAttachments.length === 0) ? 0.35 : 1,
-          )
-          .onClick(() => {
-            this.handleSend();
-          })
-        }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Bottom)
-      .padding({ left: 5, right: 5, top: 5, bottom: 5 })
-      .borderRadius(26)
-      .backgroundColor(this.colors().card)
-      .border({ width: 1.5, color: resolveBotRim(this.botAccent()) })
-      .shadow({ radius: 14, color: this.colors().shadowColor, offsetX: 0, offsetY: 4 })
-    }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 6, bottom: 22 })
-    .backgroundColor(this.colors().bg)
-  }
-
-  @Builder
-  private sheetOverlayBuilder() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#66000000')
-        .onClick(() => {
-          this.activeSheet = 'none';
-        })
-
-      Column({ space: 12 }) {
-        // Grab handle
-        Column()
-          .width(38)
-          .height(4)
-          .borderRadius(2)
-          .backgroundColor(this.colors().border)
-
-        if (this.activeSheet === 'topics') {
-          Row() {
-            Text(t('topicsTitle'))
-              .fontSize(17)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.colors().textPrimary)
-            Blank()
-            Button(t('newTopicBtn'))
-              .height(32)
-              .fontSize(13)
-              .backgroundColor(this.botAccent())
-              .fontColor(this.colors().onTone)
-              .borderRadius(16)
-              .padding({ left: 12, right: 12 })
-              .onClick(async () => {
-                this.activeSheet = 'none';
-                const ok = await PiBotStore.get().createTopic(this.conversationId);
-                if (ok) this.showToast(t('toastTopicCreated'));
-              })
-          }
-          .width('100%')
-
-          if (this.controls.topics.length === 0) {
-            Text(t('noOtherTopics'))
-              .fontSize(13.5)
-              .fontColor(this.colors().textSecondary)
-              .padding({ top: 16, bottom: 16 })
-          } else {
-            Scroll() {
-              Column({ space: 6 }) {
-                ForEach(
-                  this.controls.topics,
-                  (topic: TopicItemView) => {
-                    Row({ space: 10 }) {
-                      Text(`# ${topic.title || t('untitledTopic')}`)
-                        .fontSize(15)
-                        .fontWeight(topic.isCurrent ? FontWeight.Bold : FontWeight.Normal)
-                        .fontColor(this.colors().textPrimary)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .layoutWeight(1)
-                      if (topic.isCurrent) {
-                        PiBotIcon({
-                          name: 'check',
-                          iconColor: this.botAccent(),
-                          iconSize: 18,
-                          iconStrokeWidth: 2.2,
-                        })
-                      }
-                    }
-                    .width('100%')
-                    .padding({ left: 12, right: 12, top: 12, bottom: 12 })
-                    .borderRadius(12)
-                    .backgroundColor(topic.isCurrent ? this.colors().bubble : Color.Transparent)
-                    .onClick(async () => {
-                      this.activeSheet = 'none';
-                      if (!topic.isCurrent) {
-                        const ok = await PiBotStore.get().switchTopic(this.conversationId, topic.id);
-                        if (ok) this.showToast(t('toastTopicSwitched'));
-                      }
-                    })
-                  },
-                  (topic: TopicItemView) => `${topic.id}_${topic.isCurrent}`,
-                )
-              }
-            }
-            .constraintSize({ maxHeight: 320 })
-            .width('100%')
-          }
-        } else if (this.activeSheet === 'more') {
-          Text(t('moreActionsTitle'))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-
-          this.sheetActionRow('refresh', t('refreshMessagesAction'), () => {
-            this.activeSheet = 'none';
-            PiBotStore.get().loadHistory(this.conversationId);
-            PiBotStore.get().loadChatControls(this.conversationId);
-            this.showToast(t('toastRefreshed'));
-          })
-
-          this.sheetActionRow('message', t('switchTopicAction'), () => {
-            this.activeSheet = 'topics';
-          })
-
-          if (this.kind === 'group') {
-            this.sheetActionRow('settings', t('groupSettings'), () => {
-              this.activeSheet = 'none';
-              router.pushUrl({
-                url: 'pages/GroupSettingsPage',
-                params: {
-                  groupId: this.conversationId,
-                  name: this.title,
-                },
-              });
-            })
-          }
-
-          if (this.kind === 'bot') {
-            this.sheetActionRow('settings', t('botSettings'), () => {
-              this.activeSheet = 'none';
-              router.pushUrl({
-                url: 'pages/BotSettingsPage',
-                params: {
-                  botId: this.conversationId,
-                  name: this.title,
-                },
-              });
-            })
-            this.sheetActionRow('archive', t('compactContextAction'), async () => {
-              this.activeSheet = 'none';
-              this.showToast(t('toastCompacting'));
-              const ok = await PiBotStore.get().compactTopic(this.conversationId);
-              this.showToast(ok ? t('toastCompacted') : t('toastCompactFailed'));
-            })
-            this.sheetActionRow('refresh', t('checkpointsAction'), async () => {
-              this.activeSheet = 'checkpoints';
-              this.loadingCheckpoints = true;
-              this.checkpoints = await PiBotStore.get().listCheckpoints(this.conversationId);
-              this.loadingCheckpoints = false;
-            })
-            this.sheetActionRow('terminal', t('runLogsAction'), async () => {
-              this.activeSheet = 'run_logs';
-              this.loadingRunLogs = true;
-              const store = PiBotStore.get();
-              const res = await Promise.all([
-                store.listBackgroundCommands(this.conversationId),
-                store.listAuditEntries(this.conversationId),
-              ]);
-              this.bgCommands = res[0];
-              this.auditEntries = res[1];
-              this.loadingRunLogs = false;
-            })
-          }
-        } else if (this.activeSheet === 'run_logs') {
-          Text(t('runLogsTitle'))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-          Row({ space: 8 }) {
-            Button(t('bgCommandsTab'))
-              .layoutWeight(1)
-              .height(32)
-              .fontSize(12.5)
-              .borderRadius(16)
-              .backgroundColor(
-                this.runLogTab === 'commands' ? this.colors().accent : this.colors().bubble,
-              )
-              .fontColor(
-                this.runLogTab === 'commands' ? this.colors().onTone : this.colors().textPrimary,
-              )
-              .onClick(() => {
-                this.runLogTab = 'commands';
-              })
-            Button(t('auditLogTab'))
-              .layoutWeight(1)
-              .height(32)
-              .fontSize(12.5)
-              .borderRadius(16)
-              .backgroundColor(
-                this.runLogTab === 'audit' ? this.colors().accent : this.colors().bubble,
-              )
-              .fontColor(
-                this.runLogTab === 'audit' ? this.colors().onTone : this.colors().textPrimary,
-              )
-              .onClick(() => {
-                this.runLogTab = 'audit';
-              })
-          }
-          .width('100%')
-
-          if (this.loadingRunLogs) {
-            Text(t('loading'))
-              .fontSize(13.5)
-              .fontColor(this.colors().textSecondary)
-              .padding({ top: 14, bottom: 14 })
-          } else if (this.runLogTab === 'commands') {
-            if (this.bgCommands.length === 0) {
-              Text(t('noRunLogs'))
-                .fontSize(13.5)
-                .fontColor(this.colors().textSecondary)
-                .padding({ top: 14, bottom: 14 })
-            } else {
-              Scroll() {
-                Column({ space: 8 }) {
-                  ForEach(
-                    this.bgCommands,
-                    (cmd: BackgroundCommandView) => {
-                      Column({ space: 4 }) {
-                        Text(cmd.command)
-                          .fontSize(13)
-                          .fontColor(this.colors().textPrimary)
-                          .maxLines(2)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .width('100%')
-                        Text(`${cmd.status} · ${cmd.startedAt.slice(0, 16).replace('T', ' ')}`)
-                          .fontSize(11.5)
-                          .fontColor(this.colors().textSecondary)
-                          .width('100%')
-                      }
-                      .width('100%')
-                      .padding(10)
-                      .borderRadius(10)
-                      .backgroundColor(this.colors().bubble)
-                    },
-                    (cmd: BackgroundCommandView) => cmd.id,
-                  )
-                }
-              }
-              .constraintSize({ maxHeight: 300 })
-              .width('100%')
-            }
-          } else {
-            if (this.auditEntries.length === 0) {
-              Text(t('noRunLogs'))
-                .fontSize(13.5)
-                .fontColor(this.colors().textSecondary)
-                .padding({ top: 14, bottom: 14 })
-            } else {
-              Scroll() {
-                Column({ space: 8 }) {
-                  ForEach(
-                    this.auditEntries,
-                    (entry: AuditEntryView) => {
-                      Column({ space: 4 }) {
-                        Text(entry.summary)
-                          .fontSize(13)
-                          .fontColor(this.colors().textPrimary)
-                          .maxLines(2)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .width('100%')
-                        Text(`${entry.outcome} · ${entry.at.slice(0, 16).replace('T', ' ')}`)
-                          .fontSize(11.5)
-                          .fontColor(this.colors().textSecondary)
-                          .width('100%')
-                      }
-                      .width('100%')
-                      .padding(10)
-                      .borderRadius(10)
-                      .backgroundColor(this.colors().bubble)
-                    },
-                    (entry: AuditEntryView) => entry.id,
-                  )
-                }
-              }
-              .constraintSize({ maxHeight: 300 })
-              .width('100%')
-            }
-          }
-        } else if (this.activeSheet === 'checkpoints') {
-          Text(t('checkpointsTitle'))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-          if (this.loadingCheckpoints) {
-            Text(t('loading'))
-              .fontSize(13.5)
-              .fontColor(this.colors().textSecondary)
-              .padding({ top: 14, bottom: 14 })
-          } else if (this.checkpoints.length === 0) {
-            Text(t('noCheckpointsAvailable'))
-              .fontSize(13.5)
-              .fontColor(this.colors().textSecondary)
-              .padding({ top: 14, bottom: 14 })
-          } else {
-            Scroll() {
-              Column({ space: 8 }) {
-                ForEach(
-                  this.checkpoints,
-                  (cp: CheckpointView) => {
-                    Row({ space: 10 }) {
-                      Column({ space: 2 }) {
-                        Text(cp.label)
-                          .fontSize(14)
-                          .fontWeight(FontWeight.Medium)
-                          .fontColor(this.colors().textPrimary)
-                        Text(`${cp.createdAt.slice(0, 16).replace('T', ' ')} · ${t1('changedFilesCountFmt', 'count', cp.fileCount)}`)
-                          .fontSize(12)
-                          .fontColor(this.colors().textSecondary)
-                      }
-                      .alignItems(HorizontalAlign.Start)
-                      .layoutWeight(1)
-
-                      Button(t('restoreBtn'))
-                        .height(30)
-                        .fontSize(12)
-                        .backgroundColor(this.colors().accentBg)
-                        .fontColor(this.colors().accent)
-                        .borderRadius(15)
-                        .padding({ left: 12, right: 12 })
-                        .onClick(async () => {
-                          const ok = await PiBotStore.get().restoreCheckpoint(cp.id);
-                          this.activeSheet = 'none';
-                          this.showToast(ok ? t('toastCheckpointRestored') : t('toastCheckpointRestoreFailed'));
-                          if (ok) {
-                            PiBotStore.get().loadChatControls(this.conversationId);
-                          }
-                        })
-                    }
-                    .width('100%')
-                    .padding(12)
-                    .borderRadius(12)
-                    .backgroundColor(this.colors().bubble)
-                  },
-                  (cp: CheckpointView) => cp.id,
-                )
-              }
-            }
-            .constraintSize({ maxHeight: 320 })
-            .width('100%')
-          }
-        } else if (this.activeSheet === 'folder') {
-          Text(t('workFolderLabel'))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-
-          Scroll() {
-            Column({ space: 6 }) {
-              Row({ space: 10 }) {
-                PiBotIcon({
-                  name: 'home',
-                  iconColor: this.colors().textPrimary,
-                  iconSize: 18,
-                  iconStrokeWidth: 1.8,
-                })
-                Text(t('botFolderDefault'))
-                  .fontSize(15)
-                  .fontWeight(this.controls.isHomeFolder ? FontWeight.Bold : FontWeight.Normal)
-                  .fontColor(this.colors().textPrimary)
-                  .layoutWeight(1)
-                if (this.controls.isHomeFolder) {
-                  PiBotIcon({
-                    name: 'check',
-                    iconColor: this.botAccent(),
-                    iconSize: 18,
-                    iconStrokeWidth: 2.2,
-                  })
-                }
-              }
-              .width('100%')
-              .padding({ left: 12, right: 12, top: 12, bottom: 12 })
-              .borderRadius(12)
-              .backgroundColor(this.controls.isHomeFolder ? this.colors().bubble : Color.Transparent)
-              .onClick(async () => {
-                this.activeSheet = 'none';
-                const ok = await PiBotStore.get().setWorkplaceFolder(this.conversationId, 'home');
-                if (ok) this.showToast(t('toastSwitchedBotFolder'));
-              })
-
-              ForEach(
-                this.controls.folders,
-                (folder: WorkplaceFolderView) => {
-                  Row({ space: 10 }) {
-                    PiBotIcon({
-                      name: 'folder',
-                      iconColor: this.colors().textPrimary,
-                      iconSize: 18,
-                      iconStrokeWidth: 1.8,
-                    })
-                    Column({ space: 2 }) {
-                      Text(folder.name)
-                        .fontSize(15)
-                        .fontWeight(
-                          this.controls.folderId === folder.id ? FontWeight.Bold : FontWeight.Normal,
-                        )
-                        .fontColor(this.colors().textPrimary)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      if (folder.path) {
-                        Text(folder.path)
-                          .fontSize(11.5)
-                          .fontColor(this.colors().textSecondary)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      }
-                    }
-                    .alignItems(HorizontalAlign.Start)
-                    .layoutWeight(1)
-                    if (this.controls.folderId === folder.id) {
-                      PiBotIcon({
-                        name: 'check',
-                        iconColor: this.botAccent(),
-                        iconSize: 18,
-                        iconStrokeWidth: 2.2,
-                      })
-                    }
-                  }
-                  .width('100%')
-                  .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-                  .borderRadius(12)
-                  .backgroundColor(
-                    this.controls.folderId === folder.id ? this.colors().bubble : Color.Transparent,
-                  )
-                  .onClick(async () => {
-                    this.activeSheet = 'none';
-                    const ok = await PiBotStore.get().setWorkplaceFolder(this.conversationId, folder.id);
-                    if (ok) this.showToast(t1('toastSwitchedFolder', 'name', folder.name));
-                  })
-                },
-                (folder: WorkplaceFolderView) => folder.id,
-              )
-            }
-          }
-          .constraintSize({ maxHeight: 300 })
-          .width('100%')
-        } else if (this.activeSheet === 'plan') {
-          Text(t2('planProgressTitle', 'done', this.planDoneCount(), 'total', this.controls.planItems.length))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-
-          if (this.controls.planItems.length === 0) {
-            Text(t('noPlanSteps'))
-              .fontSize(13.5)
-              .fontColor(this.colors().textSecondary)
-              .padding({ top: 14, bottom: 14 })
-          } else {
-            Scroll() {
-              Column({ space: 8 }) {
-                ForEach(
-                  this.controls.planItems,
-                  (step: PlanStepView) => {
-                    Row({ space: 10 }) {
-                      PiBotIcon({
-                        name:
-                          step.status === 'done'
-                            ? 'check'
-                            : step.status === 'in_progress'
-                              ? 'clock'
-                              : 'dot',
-                        iconColor:
-                          step.status === 'done'
-                            ? this.colors().ok
-                            : step.status === 'in_progress'
-                              ? this.botAccent()
-                              : this.colors().textSecondary,
-                        iconSize: 16,
-                        iconStrokeWidth: 2,
-                      })
-                      Text(step.title)
-                        .fontSize(14)
-                        .lineHeight(20)
-                        .fontColor(
-                          step.status === 'done'
-                            ? this.colors().textSecondary
-                            : this.colors().textPrimary,
-                        )
-                        .layoutWeight(1)
-                    }
-                    .width('100%')
-                    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                    .borderRadius(10)
-                    .backgroundColor(this.colors().bubble)
-                  },
-                  (step: PlanStepView) => `${step.id}_${step.status}`,
-                )
-              }
-            }
-            .constraintSize({ maxHeight: 320 })
-            .width('100%')
-          }
-        } else if (this.activeSheet === 'receipt') {
-          Text(t('receiptLabel'))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-
-          if (this.loadingReceipt) {
-            Text(t('loadingReceipt'))
-              .fontSize(13.5)
-              .fontColor(this.colors().textSecondary)
-              .padding({ top: 16, bottom: 16 })
-          } else if (!this.activeReceipt) {
-            Text(t('noReceiptAvailable'))
-              .fontSize(13.5)
-              .fontColor(this.colors().textSecondary)
-              .padding({ top: 16, bottom: 16 })
-          } else {
-            Column({ space: 8 }) {
-              Row() {
-                Text(t('statusFieldLabel'))
-                  .fontSize(14)
-                  .fontColor(this.colors().textSecondary)
-                Blank()
-                Text(this.activeReceipt.status)
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.colors().ok)
-              }
-              .width('100%')
-
-              if (this.activeReceipt.durationMs > 0) {
-                Row() {
-                  Text(t('durationFieldLabel'))
-                    .fontSize(14)
-                    .fontColor(this.colors().textSecondary)
-                  Blank()
-                  Text(`${(this.activeReceipt.durationMs / 1000).toFixed(1)} s`)
-                    .fontSize(14)
-                    .fontColor(this.colors().textPrimary)
-                }
-                .width('100%')
-              }
-
-              Row() {
-                Text(t('toolCallsFieldLabel'))
-                  .fontSize(14)
-                  .fontColor(this.colors().textSecondary)
-                Blank()
-                Text(t1('toolCallsCountFmt', 'count', this.activeReceipt.toolCount))
-                  .fontSize(14)
-                  .fontColor(this.colors().textPrimary)
-              }
-              .width('100%')
-
-              Row() {
-                Text(t('changedFilesFieldLabel'))
-                  .fontSize(14)
-                  .fontColor(this.colors().textSecondary)
-                Blank()
-                Text(t1('changedFilesCountFmt', 'count', this.activeReceipt.filesChanged))
-                  .fontSize(14)
-                  .fontColor(this.colors().textPrimary)
-              }
-              .width('100%')
-
-              if (this.activeReceipt.tokens > 0) {
-                Row() {
-                  Text(t('tokenUsageFieldLabel'))
-                    .fontSize(14)
-                    .fontColor(this.colors().textSecondary)
-                  Blank()
-                  Text(`${this.activeReceipt.tokens}`)
-                    .fontSize(14)
-                    .fontColor(this.colors().textPrimary)
-                }
-                .width('100%')
-              }
-
-              if (this.activeReceipt.summary.length > 0) {
-                Text(this.activeReceipt.summary)
-                  .fontSize(13)
-                  .lineHeight(19)
-                  .fontColor(this.colors().textSecondary)
-                  .width('100%')
-                  .padding({ top: 4 })
-              }
-            }
-            .width('100%')
-            .padding(14)
-            .borderRadius(14)
-            .backgroundColor(this.colors().bubble)
-          }
-        } else if (this.activeSheet === 'changes') {
-          Text(t('turnFileChangesTitle'))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-
-          if (this.controls.changesFiles.length === 0) {
-            Text(t('noTurnFileChanges'))
-              .fontSize(13.5)
-              .fontColor(this.colors().textSecondary)
-              .padding({ top: 14, bottom: 14 })
-          } else {
-            Scroll() {
-              Column({ space: 6 }) {
-                ForEach(
-                  this.controls.changesFiles,
-                  (file: ChangedFileView) => {
-                    Column({ space: 6 }) {
-                      Row({ space: 8 }) {
-                        PiBotIcon({
-                          name: 'file',
-                          iconColor: this.colors().accent,
-                          iconSize: 15,
-                          iconStrokeWidth: 1.8,
-                        })
-                        Text(file.path)
-                          .fontSize(13)
-                          .fontFamily('monospace')
-                          .fontColor(this.colors().textPrimary)
-                          .maxLines(1)
-                          .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          .layoutWeight(1)
-                        if (file.additions > 0) {
-                          Text(`+${file.additions}`)
-                            .fontSize(11.5)
-                            .fontWeight(FontWeight.Medium)
-                            .fontColor(this.colors().ok)
-                        }
-                        if (file.deletions > 0) {
-                          Text(`-${file.deletions}`)
-                            .fontSize(11.5)
-                            .fontWeight(FontWeight.Medium)
-                            .fontColor(this.colors().danger)
-                        }
-                      }
-                      .width('100%')
-
-                      if (this.diffFilePath === file.path) {
-                        if (this.loadingDiff) {
-                          Text(t('loadingDiff'))
-                            .fontSize(12)
-                            .fontColor(this.colors().textSecondary)
-                            .width('100%')
-                        } else if (this.diffLines.length === 0) {
-                          Text(t('noDiffContent'))
-                            .fontSize(12)
-                            .fontColor(this.colors().textSecondary)
-                            .width('100%')
-                        } else {
-                          Column({ space: 1 }) {
-                            ForEach(
-                              this.diffLines,
-                              (line: string) => {
-                                Text(line)
-                                  .fontSize(11.5)
-                                  .fontFamily('monospace')
-                                  .lineHeight(16)
-                                  .fontColor(
-                                    line.startsWith('+')
-                                      ? this.colors().ok
-                                      : line.startsWith('-')
-                                        ? this.colors().danger
-                                        : this.colors().textSecondary,
-                                  )
-                                  .width('100%')
-                              },
-                              (line: string, idx: number) => `${idx}_${line.length}`,
-                            )
-                          }
-                          .width('100%')
-                          .padding(8)
-                          .borderRadius(8)
-                          .backgroundColor(this.colors().card)
-                        }
-                      }
-                    }
-                    .width('100%')
-                    .padding({ left: 10, right: 10, top: 9, bottom: 9 })
-                    .borderRadius(10)
-                    .backgroundColor(this.colors().bubble)
-                    .onClick(() => {
-                      this.openFileDiff(file.path);
-                    })
-                  },
-                  (file: ChangedFileView) =>
-                    `${file.path}_${this.diffFilePath === file.path}_${this.diffLines.length}`,
-                )
-              }
-            }
-            .constraintSize({ maxHeight: 340 })
-            .width('100%')
-          }
-        } else if (this.activeSheet === 'yolo') {
-          Row() {
-            Column({ space: 4 }) {
-              Text(t('yoloModeTitle'))
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-              Text(t('yoloModeDesc'))
-                .fontSize(13)
-                .lineHeight(18)
-                .fontColor(this.colors().textSecondary)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-
-            Toggle({ type: ToggleType.Switch, isOn: this.controls.yoloEnabled })
-              .selectedColor(this.colors().approvalsTint.fill)
-              .onChange(async (isOn: boolean) => {
-                if (isOn !== this.controls.yoloEnabled) {
-                  await PiBotStore.get().setYoloEnabled(this.conversationId, isOn);
-                  this.showToast(isOn ? t('toastYoloOn') : t('toastYoloOff'));
-                }
-              })
-          }
-          .width('100%')
-          .padding({ top: 4, bottom: 8 })
-        } else if (this.activeSheet === 'plus') {
-          Text(t('addAttachmentTitle'))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-
-          this.sheetActionRow('image', t('photosAndVideosAction'), () => {
-            this.pickPhotos();
-          })
-          this.sheetActionRow('file', t('pickFileAction'), () => {
-            this.pickFiles();
-          })
-        } else if (this.activeSheet === 'mode') {
-          Text(t('sendModeTitle'))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-
-          this.modeOptionRow(
-            'execute',
-            t('execModeLabel'),
-            t('chatExecModeDesc'),
-            this.controls.mode === 'execute',
-          )
-          this.modeOptionRow(
-            'plan',
-            t('planModeLabel'),
-            t('chatPlanModeDesc'),
-            this.controls.mode === 'plan',
-          )
-        } else if (this.activeSheet === 'message' && this.selectedMessage) {
-          Text(t('messageActionsTitle'))
-            .fontSize(17)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.colors().textPrimary)
-            .width('100%')
-
-          this.sheetActionRow('copy', t('copyFullTextAction'), () => {
-            const txt = this.selectedMessage?.text ?? '';
-            this.activeSheet = 'none';
-            if (txt) this.copyTextToClipboard(txt);
-          })
-
-          if (this.kind === 'bot' && this.selectedMessage.role === 'user' && this.isOnline()) {
-            this.sheetActionRow('refresh', t('retryFromMessageAction'), async () => {
-              const targetId = this.selectedMessage?.id ?? '';
-              this.activeSheet = 'none';
-              if (targetId) {
-                const ok = await PiBotStore.get().retryFromMessage(this.conversationId, targetId);
-                this.showToast(ok ? t('toastResent') : t('toastRetryUnsupported'));
-              }
-            })
-          }
-        }
-      }
-      .width('100%')
-      .padding({ left: 18, right: 18, top: 10, bottom: 28 })
-      .borderRadius({ topLeft: 22, topRight: 22 })
-      .backgroundColor(this.colors().card)
-    }
-    .width('100%')
-    .height('100%')
-  }
-
-  @Builder
-  private sheetActionRow(icon: string, label: string, onTap: () => void) {
-    Row({ space: 12 }) {
-      PiBotIcon({
-        name: icon,
-        iconColor: this.colors().textPrimary,
-        iconSize: 19,
-        iconStrokeWidth: 1.8,
-      })
-      Text(label)
-        .fontSize(15.5)
-        .fontColor(this.colors().textPrimary)
-        .layoutWeight(1)
-    }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 13, bottom: 13 })
-    .borderRadius(12)
-    .backgroundColor(this.colors().bubble)
-    .onClick(onTap)
-  }
-
-  @Builder
-  private modeOptionRow(
-    mode: 'execute' | 'plan',
-    title: string,
-    desc: string,
-    selected: boolean,
-  ) {
-    Row({ space: 10 }) {
-      Column({ space: 3 }) {
-        Text(title)
-          .fontSize(15)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(this.colors().textPrimary)
-        Text(desc)
-          .fontSize(12.5)
-          .fontColor(this.colors().textSecondary)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
-
-      if (selected) {
-        PiBotIcon({
-          name: 'check',
-          iconColor: this.botAccent(),
-          iconSize: 18,
-          iconStrokeWidth: 2.2,
-        })
-      }
-    }
-    .width('100%')
-    .padding({ left: 12, right: 12, top: 12, bottom: 12 })
-    .borderRadius(12)
-    .backgroundColor(selected ? this.colors().bubble : Color.Transparent)
-    .border({ width: 1, color: selected ? this.botAccent() : this.colors().border })
-    .onClick(async () => {
-      this.activeSheet = 'none';
-      if (!selected) {
-        const ok = await PiBotStore.get().setExecutionMode(this.conversationId, mode);
-        if (ok) this.showToast(mode === 'plan' ? t('toastSwitchedToPlan') : t('toastSwitchedToExec'));
-      }
-    })
-  }
-
   build() {
     Stack({ alignContent: Alignment.Top }) {
       Column() {
         this.navBarBuilder()
-        this.controlStripBuilder()
+
+        ChatControlStrip({
+          conversationId: this.conversationId,
+          title: this.title,
+          kind: this.kind,
+          topicId: this.conv?.topicId ?? '',
+          botAccent: this.botAccent(),
+          controls: this.controls,
+          onOpenSheet: (sheet: 'folder' | 'plan' | 'changes' | 'yolo') => {
+            this.activeSheet = sheet;
+          },
+        })
 
         if (this.messages.length === 0) {
           Column({ space: 12 }) {
@@ -2225,7 +589,29 @@ struct ConversationPage {
               this.messages,
               (msg: MessageView) => {
                 ListItem() {
-                  this.messageRowBuilder(msg)
+                  ChatMessageItem({
+                    msg,
+                    kind: this.kind,
+                    botAccent: this.botAccent(),
+                    botLook: this.botLook(),
+                    isOnline: this.isOnline(),
+                    toolsExpanded: this.expandedToolMsgIds.includes(msg.id),
+                    answeredLabel: this.answeredQuestions[msg.id] ?? '',
+                    onToggleTools: (id: string) => this.toggleToolsExpanded(id),
+                    onSelectMessage: (m: MessageView) => {
+                      this.selectedMessage = m;
+                      this.activeSheet = 'message';
+                    },
+                    onPreviewAttachment: (mid: string, att: MessageAttachmentView) => {
+                      this.openAttachmentPreview(mid, att);
+                    },
+                    onOpenReceipt: (runId: string) => {
+                      this.openRunReceipt(runId);
+                    },
+                    onAnswerQuestion: (mid: string, opt: QuestionOptionView) => {
+                      this.handleAnswerQuestion(mid, opt);
+                    },
+                  })
                 }
               },
               (msg: MessageView) =>
@@ -2236,7 +622,10 @@ struct ConversationPage {
               this.pendingApprovals,
               (approval: ApprovalView) => {
                 ListItem() {
-                  this.inlineApprovalCardBuilder(approval)
+                  ChatInlineApprovalCard({
+                    approval,
+                    onToast: (m: string) => this.showToast(m),
+                  })
                 }
               },
               (approval: ApprovalView) => approval.id,
@@ -2265,7 +654,30 @@ struct ConversationPage {
           .backgroundColor(this.colors().accentBg)
         }
 
-        this.composerBuilder()
+        ChatComposer({
+          kind: this.kind,
+          isOnline: this.isOnline(),
+          botAccent: this.botAccent(),
+          mode: this.controls.mode,
+          activeRunId: this.activeRunId,
+          sending: this.sending,
+          stopping: this.stopping,
+          groupMembers: this.groupMembers,
+          draftText: $draftText,
+          pendingAttachments: $pendingAttachments,
+          onOpenPlus: () => {
+            this.activeSheet = 'plus';
+          },
+          onOpenMode: () => {
+            this.activeSheet = 'mode';
+          },
+          onSend: () => {
+            this.handleSend();
+          },
+          onStop: () => {
+            this.handleStop();
+          },
+        })
       }
       .width('100%')
       .height('100%')
@@ -2281,106 +693,82 @@ struct ConversationPage {
           .margin({ top: 106 })
       }
 
-      if (this.activeSheet !== 'none') {
-        this.sheetOverlayBuilder()
+      if (this.isActionSheet()) {
+        ChatActionSheets({
+          activeSheet: this.activeSheet,
+          conversationId: this.conversationId,
+          title: this.title,
+          kind: this.kind,
+          isOnline: this.isOnline(),
+          botAccent: this.botAccent(),
+          controls: this.controls,
+          selectedMessage: this.selectedMessage,
+          onClose: () => {
+            this.activeSheet = 'none';
+          },
+          onSwitchSheet: (sheet: string) => {
+            this.activeSheet = sheet as ActiveSheet;
+          },
+          onOpenCheckpoints: () => {
+            this.openCheckpointsSheet();
+          },
+          onOpenRunLogs: () => {
+            this.openRunLogsSheet();
+          },
+          onPickPhotos: () => {
+            this.pickPhotos();
+          },
+          onPickFiles: () => {
+            this.pickFiles();
+          },
+          onCopyText: (txt: string) => {
+            this.copyTextToClipboard(txt);
+          },
+          onToast: (m: string) => this.showToast(m),
+        })
+      }
+
+      if (this.isInspectionSheet()) {
+        ChatInspectionSheets({
+          activeSheet: this.activeSheet,
+          conversationId: this.conversationId,
+          botAccent: this.botAccent(),
+          controls: this.controls,
+          checkpoints: this.checkpoints,
+          loadingCheckpoints: this.loadingCheckpoints,
+          bgCommands: this.bgCommands,
+          auditEntries: this.auditEntries,
+          loadingRunLogs: this.loadingRunLogs,
+          activeReceipt: this.activeReceipt,
+          loadingReceipt: this.loadingReceipt,
+          diffFilePath: this.diffFilePath,
+          diffLines: this.diffLines,
+          loadingDiff: this.loadingDiff,
+          onClose: () => {
+            this.activeSheet = 'none';
+          },
+          onOpenFileDiff: (fp: string) => {
+            this.openFileDiff(fp);
+          },
+          onToast: (m: string) => this.showToast(m),
+        })
       }
 
       if (this.previewAttName.length > 0) {
-        Stack({ alignContent: Alignment.Center }) {
-          Column()
-            .width('100%')
-            .height('100%')
-            .backgroundColor('#B3000000')
-            .onClick(() => {
-              this.previewAttName = '';
-              this.previewData = null;
-              this.previewError = '';
-            })
-
-          Column({ space: 12 }) {
-            Row({ space: 10 }) {
-              Text(this.previewAttName)
-                .fontSize(15.5)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.colors().textPrimary)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Button({ type: ButtonType.Circle }) {
-                PiBotIcon({
-                  name: 'close',
-                  iconColor: this.colors().textPrimary,
-                  iconSize: 18,
-                  iconStrokeWidth: 2,
-                })
-              }
-              .width(32)
-              .height(32)
-              .backgroundColor(this.colors().bubble)
-              .onClick(() => {
-                this.previewAttName = '';
-                this.previewData = null;
-                this.previewError = '';
-              })
-            }
-            .width('100%')
-
-            if (this.previewLoading) {
-              Text(t('loadingPreview'))
-                .fontSize(13.5)
-                .fontColor(this.colors().textSecondary)
-                .padding({ top: 32, bottom: 32 })
-            } else if (this.previewError.length > 0) {
-              Text(this.previewError)
-                .fontSize(13.5)
-                .fontColor(this.colors().textSecondary)
-                .textAlign(TextAlign.Center)
-                .padding({ top: 24, bottom: 24 })
-            } else if (this.previewData) {
-              if (this.previewData.encoding === 'base64') {
-                Image(`data:${this.previewAttMime};base64,${this.previewData.data}`)
-                  .width('100%')
-                  .constraintSize({ maxHeight: 420 })
-                  .objectFit(ImageFit.Contain)
-                  .borderRadius(12)
-              } else {
-                Scroll() {
-                  Text(this.previewData.data)
-                    .fontSize(12.5)
-                    .lineHeight(18)
-                    .fontFamily('monospace')
-                    .fontColor(this.colors().textPrimary)
-                    .width('100%')
-                    .copyOption(CopyOptions.LocalDevice)
-                }
-                .constraintSize({ maxHeight: 380 })
-                .width('100%')
-                .padding(10)
-                .borderRadius(10)
-                .backgroundColor(this.colors().bubble)
-
-                Button(t('copyContentBtn'))
-                  .width('100%')
-                  .height(38)
-                  .fontSize(13.5)
-                  .backgroundColor(this.botAccent())
-                  .fontColor(this.colors().onTone)
-                  .borderRadius(19)
-                  .onClick(() => {
-                    if (this.previewData) {
-                      this.copyTextToClipboard(this.previewData.data);
-                    }
-                  })
-              }
-            }
-          }
-          .width('90%')
-          .padding(16)
-          .borderRadius(20)
-          .backgroundColor(this.colors().card)
-        }
-        .width('100%')
-        .height('100%')
+        AttachmentPreviewModal({
+          attName: this.previewAttName,
+          attMime: this.previewAttMime,
+          loading: this.previewLoading,
+          previewData: this.previewData,
+          previewError: this.previewError,
+          botAccent: this.botAccent(),
+          onClose: () => {
+            this.previewAttName = '';
+            this.previewData = null;
+            this.previewError = '';
+          },
+          onCopy: (txt: string) => this.copyTextToClipboard(txt),
+        })
       }
     }
     .width('100%')
