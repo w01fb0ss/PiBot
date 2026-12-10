@@ -13,6 +13,7 @@
     "pages/BotSettingsPage",
     "pages/TaskDetailPage",
     "pages/BrowserPage",
-    "pages/GroupEvidencePage"
+    "pages/GroupEvidencePage",
+    "pages/RecordsPage"
   ]
 }

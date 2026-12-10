@@ -187,7 +187,9 @@ export struct TasksTab {
               .padding({ left: 12, right: 14 })
               .backgroundColor(this.colors().cardTranslucent)
               .borderRadius(17)
-              .onClick(() => PiBotStore.get().refreshTasks())
+              .onClick(() => {
+                router.pushUrl({ url: 'pages/RecordsPage' });
+              })
             }
             .width('100%')
 
