@@ -129,7 +129,51 @@ interface GrantRevokeParam {
   id: string;
 }
 
-type BotSheet = 'none' | 'rename' | 'desc' | 'model' | 'skills' | 'routines' | 'memory' | 'memory_graph' | 'grants';
+interface RawPermissionsResult {
+  levels?: Record<string, string>;
+}
+
+interface PermissionRowItem {
+  category: string;
+  level: string;
+}
+
+interface PermissionsSetParam {
+  botId: string;
+  levels: Record<string, string>;
+}
+
+interface RawConnectorEntry {
+  id: string;
+  name?: string;
+  enabled?: boolean;
+  status?: string;
+}
+
+interface MemoryGraphDetailParam {
+  scope: string;
+  ownerId: string;
+  id: string;
+}
+
+interface RawMemoryGraphDetail {
+  memory?: RawMemoryEntry;
+  related?: Array<RawMemoryGraphNode>;
+}
+
+type BotSheet =
+  | 'none'
+  | 'rename'
+  | 'desc'
+  | 'model'
+  | 'skills'
+  | 'routines'
+  | 'memory'
+  | 'memory_graph'
+  | 'graph_detail'
+  | 'permissions'
+  | 'connectors'
+  | 'grants';
 
 @Entry
 @Component
@@ -150,6 +194,9 @@ struct BotSettingsPage {
   @State memories: Array<RawMemoryEntry> = [];
   @State graphNodes: Array<RawMemoryGraphNode> = [];
   @State graphEdgeCount: number = 0;
+  @State selectedGraphDetail: RawMemoryGraphDetail | null = null;
+  @State permissions: Array<PermissionRowItem> = [];
+  @State connectors: Array<RawConnectorEntry> = [];
   @State grants: Array<RawGrantEntry> = [];
   @State loading: boolean = false;
   @State busy: boolean = false;
@@ -231,6 +278,8 @@ struct BotSettingsPage {
         store.callRpcJson('memory.list', JSON.stringify(listParam)).catch((): string | null => null),
         store.callRpcJson('memory.graph.list', JSON.stringify(graphParam)).catch((): string | null => null),
         store.callRpcJson('grants.list', JSON.stringify(botParam)).catch((): string | null => null),
+        store.callRpcJson('permissions.get', JSON.stringify(botParam)).catch((): string | null => null),
+        store.callRpcJson('connectors.list', JSON.stringify(botParam)).catch((): string | null => null),
       ]);
       if (res[0]) {
         const p = JSON.parse(res[0]) as RawBotProfile;
@@ -273,8 +322,63 @@ struct BotSettingsPage {
         const list = JSON.parse(res[6]) as Array<RawGrantEntry>;
         this.grants = Array.isArray(list) ? list : [];
       }
+      if (res[7]) {
+        const permRes = JSON.parse(res[7]) as RawPermissionsResult;
+        const lv = permRes?.levels;
+        if (lv) {
+          const keys = Object.keys(lv);
+          const rows: Array<PermissionRowItem> = [];
+          for (let i = 0; i < keys.length; i++) {
+            rows.push({ category: keys[i], level: lv[keys[i]] });
+          }
+          this.permissions = rows;
+        }
+      }
+      if (res[8]) {
+        const list = JSON.parse(res[8]) as Array<RawConnectorEntry>;
+        this.connectors = Array.isArray(list) ? list : [];
+      }
     } finally {
       this.loading = false;
+    }
+  }
+
+  private async updatePermission(category: string, nextLevel: string): Promise<void> {
+    if (this.busy) return;
+    const store = PiBotStore.get();
+    if (nextLevel === 'allow') {
+      const ok = await store.authenticateUser(this.tr('authChangePermission'));
+      if (!ok) return;
+    }
+    this.busy = true;
+    try {
+      const levels: Record<string, string> = {};
+      levels[category] = nextLevel;
+      const p: PermissionsSetParam = { botId: this.botId, levels };
+      await store.callRpcJson('permissions.set', JSON.stringify(p));
+      this.permissions = this.permissions.map((row): PermissionRowItem =>
+        row.category === category ? { category: row.category, level: nextLevel } : row,
+      );
+      this.showToast(this.tr('toastPermissionUpdated'));
+    } catch {
+      this.showToast(this.tr('toastPermissionFailed'));
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async openGraphNodeDetail(node: RawMemoryGraphNode): Promise<void> {
+    const store = PiBotStore.get();
+    this.selectedGraphDetail = null;
+    this.activeSheet = 'graph_detail';
+    try {
+      const p: MemoryGraphDetailParam = { scope: 'bot', ownerId: this.botId, id: node.id };
+      const raw = await store.callRpcJson('memory.graph.detail', JSON.stringify(p));
+      if (raw) {
+        this.selectedGraphDetail = JSON.parse(raw) as RawMemoryGraphDetail;
+      }
+    } catch {
+      // Keep empty state on failure.
     }
   }
 
@@ -543,6 +647,14 @@ struct BotSettingsPage {
                   this.activeSheet = 'memory_graph';
                 },
               )
+              Divider().color(this.colors().border).margin({ left: 16, right: 16 })
+              this.settingRow(this.tr('permissionsLabel'), t1('countItemsFmt', 'count', this.permissions.length, this.uiLang), () => {
+                this.activeSheet = 'permissions';
+              })
+              Divider().color(this.colors().border).margin({ left: 16, right: 16 })
+              this.settingRow(this.tr('connectorsLabel'), t1('countItemsFmt', 'count', this.connectors.length, this.uiLang), () => {
+                this.activeSheet = 'connectors';
+              })
               Divider().color(this.colors().border).margin({ left: 16, right: 16 })
               this.settingRow(this.tr('grantsLabel'), t1('countItemsFmt', 'count', this.grants.length, this.uiLang), () => {
                 this.activeSheet = 'grants';
@@ -892,8 +1004,155 @@ struct BotSettingsPage {
                         .padding(12)
                         .borderRadius(12)
                         .backgroundColor(this.colors().bubble)
+                        .onClick(() => {
+                          this.openGraphNodeDetail(node);
+                        })
                       },
                       (node: RawMemoryGraphNode) => node.id,
+                    )
+                  }
+                }
+                .constraintSize({ maxHeight: 340 })
+                .width('100%')
+              }
+            } else if (this.activeSheet === 'graph_detail') {
+              Text(this.tr('graphDetailTitle'))
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.colors().textPrimary)
+                .width('100%')
+              if (!this.selectedGraphDetail) {
+                Text(this.tr('loading'))
+                  .fontSize(13.5)
+                  .fontColor(this.colors().textSecondary)
+                  .padding({ top: 14, bottom: 14 })
+              } else {
+                Scroll() {
+                  Column({ space: 10 }) {
+                    Text(
+                      this.selectedGraphDetail.memory?.summary ||
+                        this.selectedGraphDetail.memory?.content ||
+                        '',
+                    )
+                      .fontSize(14)
+                      .lineHeight(20)
+                      .fontColor(this.colors().textPrimary)
+                      .width('100%')
+                      .padding(12)
+                      .borderRadius(12)
+                      .backgroundColor(this.colors().bubble)
+                    if ((this.selectedGraphDetail.related ?? []).length > 0) {
+                      Text(this.tr('graphRelatedTitle'))
+                        .fontSize(13)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.colors().textSecondary)
+                        .width('100%')
+                      ForEach(
+                        this.selectedGraphDetail.related ?? [],
+                        (rel: RawMemoryGraphNode) => {
+                          Text(`• ${rel.label || rel.id}`)
+                            .fontSize(13)
+                            .fontColor(this.colors().textPrimary)
+                            .width('100%')
+                        },
+                        (rel: RawMemoryGraphNode) => rel.id,
+                      )
+                    }
+                  }
+                }
+                .constraintSize({ maxHeight: 340 })
+                .width('100%')
+              }
+            } else if (this.activeSheet === 'permissions') {
+              Text(this.tr('permissionsLabel'))
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.colors().textPrimary)
+                .width('100%')
+              Scroll() {
+                Column({ space: 8 }) {
+                  ForEach(
+                    this.permissions,
+                    (row: PermissionRowItem) => {
+                      Row({ space: 6 }) {
+                        Text(row.category)
+                          .fontSize(13.5)
+                          .fontColor(this.colors().textPrimary)
+                          .layoutWeight(1)
+                        ForEach(['allow', 'ask', 'deny'], (lv: string) => {
+                          Button(
+                            lv === 'allow'
+                              ? this.tr('permAllow')
+                              : lv === 'ask'
+                                ? this.tr('permAsk')
+                                : this.tr('permDeny'),
+                          )
+                            .height(26)
+                            .fontSize(11)
+                            .padding({ left: 8, right: 8 })
+                            .borderRadius(13)
+                            .backgroundColor(
+                              row.level === lv ? this.colors().accent : this.colors().card,
+                            )
+                            .fontColor(
+                              row.level === lv ? this.colors().onTone : this.colors().textSecondary,
+                            )
+                            .onClick(() => {
+                              this.updatePermission(row.category, lv);
+                            })
+                        })
+                      }
+                      .width('100%')
+                      .padding(10)
+                      .borderRadius(12)
+                      .backgroundColor(this.colors().bubble)
+                    },
+                    (row: PermissionRowItem) => `${row.category}_${row.level}`,
+                  )
+                }
+              }
+              .constraintSize({ maxHeight: 340 })
+              .width('100%')
+            } else if (this.activeSheet === 'connectors') {
+              Text(this.tr('connectorsLabel'))
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.colors().textPrimary)
+                .width('100%')
+              if (this.connectors.length === 0) {
+                Text(this.tr('noConnectorsAvailable'))
+                  .fontSize(13.5)
+                  .fontColor(this.colors().textSecondary)
+                  .padding({ top: 14, bottom: 14 })
+              } else {
+                Scroll() {
+                  Column({ space: 8 }) {
+                    ForEach(
+                      this.connectors,
+                      (c: RawConnectorEntry) => {
+                        Row({ space: 10 }) {
+                          Text(c.name || c.id)
+                            .fontSize(14)
+                            .fontColor(this.colors().textPrimary)
+                            .layoutWeight(1)
+                          Text(
+                            c.enabled !== false
+                              ? this.tr('connectorEnabled')
+                              : this.tr('connectorDisabled'),
+                          )
+                            .fontSize(12)
+                            .fontColor(
+                              c.enabled !== false
+                                ? this.colors().ok
+                                : this.colors().textSecondary,
+                            )
+                        }
+                        .width('100%')
+                        .padding(12)
+                        .borderRadius(12)
+                        .backgroundColor(this.colors().bubble)
+                      },
+                      (c: RawConnectorEntry) => c.id,
                     )
                   }
                 }

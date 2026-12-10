@@ -1,4 +1,5 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
+import { util } from '@kit.ArkTS';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { connection, http } from '@kit.NetworkKit';
@@ -164,6 +165,34 @@ export interface ChatControlsView {
   browserTakeover: boolean;
 }
 
+export interface LoginAccountOption {
+  id: string;
+  label: string;
+}
+
+export interface PhoneDraftReviewView {
+  kind: string;
+  target: string;
+  content: string;
+  contentDigest: string;
+}
+
+export interface BackgroundCommandView {
+  id: string;
+  command: string;
+  status: string;
+  startedAt: string;
+  exitCode?: number;
+}
+
+export interface AuditEntryView {
+  id: string;
+  kind: string;
+  summary: string;
+  outcome: string;
+  at: string;
+}
+
 export interface ApprovalView {
   id: string;
   botId?: string;
@@ -183,6 +212,7 @@ export interface ApprovalView {
   desktopOnly: boolean;
   computerApps?: Array<string>;
   loginDefaultCredentialId?: string;
+  loginAccounts?: Array<LoginAccountOption>;
   policySteps: Array<string>;
   createdAt: string;
 }
@@ -191,6 +221,11 @@ export interface ApprovalResolveOptions {
   allowRun?: boolean;
   preauthorize?: boolean;
   grantWindowsConsent?: boolean;
+  selectedApps?: Array<string>;
+  duration?: string;
+  foregroundAsk?: boolean;
+  credentialId?: string;
+  reviewedDigest?: string;
 }
 
 export interface RoutineProposalView {
@@ -380,7 +415,68 @@ interface PhoneReviewRpcParams {
 
 interface PhoneReviewRpcResult {
   kind?: string;
+  target?: string;
+  content?: string;
   contentDigest?: string;
+}
+
+interface GroupEvidenceThumbParams {
+  groupId: string;
+  workflowRunId: string;
+  stepId: string;
+  id: string;
+}
+
+interface RawThumbnailResult {
+  mimeType?: string;
+  data?: string;
+}
+
+interface GroupWorkflowResolveParams {
+  groupId: string;
+  workflowRunId: string;
+  stepId: string;
+  action: 'retry' | 'skip' | 'reassign' | 'accept';
+  confirmed: boolean;
+}
+
+interface BackgroundCommandsListParams {
+  botId: string;
+  limit: number;
+}
+
+interface RawBackgroundCommand {
+  id?: string;
+  command?: string;
+  status?: string;
+  startedAt?: string;
+  exitCode?: number;
+}
+
+interface AuditListParams {
+  botId?: string;
+  limit: number;
+}
+
+interface RawAuditEntry {
+  id?: string;
+  kind?: string;
+  event?: string;
+  summary?: string;
+  toolName?: string;
+  outcome?: string;
+  at?: string;
+  createdAt?: string;
+}
+
+interface OfficePreviewParams {
+  attachmentId: string;
+}
+
+interface RawOfficePreviewResult {
+  text?: string;
+  summary?: string;
+  markdown?: string;
 }
 
 interface ComputerGrantResolveParams {
@@ -929,6 +1025,38 @@ interface OpenAiChatReq {
   model: string;
   messages: Array<OpenAiChatMsg>;
   max_tokens?: number;
+  stream?: boolean;
+}
+
+interface OpenAiResponsesReq {
+  model: string;
+  instructions?: string;
+  input: Array<OpenAiChatMsg>;
+  max_output_tokens?: number;
+  stream?: boolean;
+}
+
+interface AnthropicMsgReq {
+  model: string;
+  max_tokens: number;
+  system?: string;
+  messages: Array<OpenAiChatMsg>;
+  stream?: boolean;
+}
+
+interface SseDeltaObj {
+  text?: string;
+  content?: string;
+}
+
+interface SseChoiceObj {
+  delta?: SseDeltaObj;
+}
+
+interface SseEventData {
+  type?: string;
+  delta?: SseDeltaObj | string;
+  choices?: Array<SseChoiceObj>;
 }
 
 interface OpenAiChoiceMessage {
@@ -941,13 +1069,6 @@ interface OpenAiChoice {
 
 interface OpenAiChatResp {
   choices?: Array<OpenAiChoice>;
-}
-
-interface AnthropicMsgReq {
-  model: string;
-  max_tokens: number;
-  system?: string;
-  messages: Array<OpenAiChatMsg>;
 }
 
 interface AnthropicContentBlock {
@@ -1096,6 +1217,7 @@ export class PiBotStore {
   routineProposals: Array<RoutineProposalView> = [];
   heldPlans: Array<HeldPlanView> = [];
   desktopVersion: string = '';
+  lastRttMs: number = -1;
   supportsRoutineProposals: boolean = false;
   supportsGroupEvidence: boolean = false;
   supportsRelayReason: boolean = false;
@@ -1702,6 +1824,15 @@ export class PiBotStore {
             loginObj && Array.isArray(loginObj.accounts) && loginObj.accounts.length > 0
               ? loginObj.accounts[0].id
               : undefined;
+          const loginAccts: Array<LoginAccountOption> | undefined =
+            loginObj && Array.isArray(loginObj.accounts)
+              ? loginObj.accounts
+                  .filter((acc) => Boolean(acc.id))
+                  .map((acc): LoginAccountOption => ({
+                    id: acc.id ?? '',
+                    label: acc.label ?? acc.id ?? '',
+                  }))
+              : undefined;
           const titleText = a.localized?.title ?? a.title ?? a.toolName ?? t('actionRequestFallback');
           const summaryText = a.localized?.summary ?? a.summary ?? a.command ?? factSummary;
           return {
@@ -1723,6 +1854,7 @@ export class PiBotStore {
             desktopOnly: false,
             computerApps: compObj?.apps,
             loginDefaultCredentialId: defaultCredId,
+            loginAccounts: loginAccts,
             policySteps: steps,
             createdAt: a.createdAt ?? new Date().toISOString(),
           };
@@ -3380,6 +3512,145 @@ export class PiBotStore {
     }
   }
 
+  async measureLinkRtt(): Promise<number> {
+    if (!this.session) {
+      this.lastRttMs = -1;
+      this.notify();
+      return -1;
+    }
+    const t0 = Date.now();
+    try {
+      const raw = await this.session.callJson('app.about');
+      const rtt = Math.max(1, Date.now() - t0);
+      this.lastRttMs = rtt;
+      try {
+        const about = JSON.parse(raw) as AppAboutResult;
+        if (about?.version) this.desktopVersion = about.version;
+      } catch {
+        // Ignore parse error; RTT measurement succeeded.
+      }
+      this.notify();
+      return rtt;
+    } catch {
+      this.lastRttMs = -1;
+      this.notify();
+      return -1;
+    }
+  }
+
+  async fetchApprovalPhoneReview(approvalId: string): Promise<PhoneDraftReviewView | null> {
+    if (!this.session || !approvalId) return null;
+    try {
+      const params: PhoneReviewRpcParams = { id: approvalId };
+      const raw = await this.session.callJson('approvals.phoneReview', JSON.stringify(params));
+      const res = JSON.parse(raw) as PhoneReviewRpcResult;
+      return {
+        kind: res.kind ?? 'ready',
+        target: res.target ?? '',
+        content: res.content ?? '',
+        contentDigest: res.contentDigest ?? '',
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async readGroupEvidenceThumbnail(
+    groupId: string,
+    workflowRunId: string,
+    stepId: string,
+    id: string,
+  ): Promise<string | null> {
+    if (!this.session) return null;
+    try {
+      const params: GroupEvidenceThumbParams = { groupId, workflowRunId, stepId, id };
+      const raw = await this.session.callJson('remote.groupEvidence.thumbnail', JSON.stringify(params));
+      const res = JSON.parse(raw) as RawThumbnailResult;
+      if (res.data && res.data.length > 0) {
+        const mime = res.mimeType ?? 'image/png';
+        return res.data.startsWith('data:') ? res.data : `data:${mime};base64,${res.data}`;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async resolveGroupWorkflow(
+    groupId: string,
+    workflowRunId: string,
+    stepId: string,
+    action: 'retry' | 'skip' | 'accept',
+  ): Promise<boolean> {
+    if (!this.session) return false;
+    try {
+      const params: GroupWorkflowResolveParams = {
+        groupId,
+        workflowRunId,
+        stepId,
+        action,
+        confirmed: true,
+      };
+      await this.session.callJson('groups.workflow.resolve', JSON.stringify(params));
+      this.refreshHeldPlans();
+      return true;
+    } catch (err) {
+      hilog.warn(0x0000, 'PiBotLink', 'groups.workflow.resolve.failed %{public}s', String(err));
+      return false;
+    }
+  }
+
+  async previewOfficeAttachment(attachmentId: string): Promise<string | null> {
+    if (!this.session || !attachmentId) return null;
+    try {
+      const params: OfficePreviewParams = { attachmentId };
+      const raw = await this.session.callJson('office.preview', JSON.stringify(params));
+      const res = JSON.parse(raw) as RawOfficePreviewResult;
+      const out = res.markdown ?? res.text ?? res.summary ?? '';
+      return out.length > 0 ? out : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async listBackgroundCommands(botId: string): Promise<Array<BackgroundCommandView>> {
+    if (!this.session || !botId) return [];
+    try {
+      const params: BackgroundCommandsListParams = { botId, limit: 30 };
+      const raw = await this.session.callJson('backgroundCommands.list', JSON.stringify(params));
+      const rows = JSON.parse(raw) as Array<RawBackgroundCommand>;
+      if (!Array.isArray(rows)) return [];
+      return rows.map((r): BackgroundCommandView => ({
+        id: r.id ?? this.crypto.randomUuid(),
+        command: r.command ?? '',
+        status: r.status ?? 'unknown',
+        startedAt: r.startedAt ?? '',
+        exitCode: r.exitCode,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  async listAuditEntries(botId?: string): Promise<Array<AuditEntryView>> {
+    if (!this.session) return [];
+    try {
+      const params: AuditListParams = { botId, limit: 40 };
+      const raw = await this.session.callJson('audit.list', JSON.stringify(params));
+      const rows = JSON.parse(raw) as Array<RawAuditEntry>;
+      if (!Array.isArray(rows)) return [];
+      return rows.map((r): AuditEntryView => ({
+        id: r.id ?? this.crypto.randomUuid(),
+        kind: r.kind ?? r.event ?? 'audit',
+        summary: r.summary ?? r.toolName ?? r.kind ?? '',
+        outcome: r.outcome ?? '',
+        at: r.at ?? r.createdAt ?? '',
+      }));
+    } catch {
+      return [];
+    }
+  }
+
   async restoreCheckpoint(checkpointId: string): Promise<boolean> {
     if (!this.session || !checkpointId) return false;
     try {
@@ -3417,9 +3688,9 @@ export class PiBotStore {
           const cp: ComputerGrantResolveParams = {
             approvalId: approval.id,
             decision: allow ? 'allow' : 'deny',
-            apps: allow ? (approval.computerApps ?? []) : undefined,
-            duration: allow ? '15m' : undefined,
-            foregroundAsk: allow ? true : undefined,
+            apps: allow ? (opts?.selectedApps ?? approval.computerApps ?? []) : undefined,
+            duration: allow ? (opts?.duration ?? '15m') : undefined,
+            foregroundAsk: allow ? (opts?.foregroundAsk ?? true) : undefined,
             allowCoordinates: allow ? false : undefined,
             preauthorize: allow && opts?.preauthorize ? true : undefined,
           };
@@ -3428,7 +3699,7 @@ export class PiBotStore {
           const lp: CredentialsLoginResolveParams = {
             approvalId: approval.id,
             decision: allow ? 'allow' : 'deny',
-            credentialId: allow ? approval.loginDefaultCredentialId : undefined,
+            credentialId: allow ? (opts?.credentialId ?? approval.loginDefaultCredentialId) : undefined,
             remember: allow && decision === 'allow_remember' && !approval.routineRunId,
             preauthorize: allow && decision === 'allow_remember' && Boolean(approval.routineRunId) ? true : undefined,
           };
@@ -3437,7 +3708,7 @@ export class PiBotStore {
           const dp: DraftsResolveParams = {
             approvalId: approval.id,
             action: allow ? 'send' : 'discard',
-            reviewedDigest: allow ? review.contentDigest : undefined,
+            reviewedDigest: allow ? (opts?.reviewedDigest || review.contentDigest) : undefined,
           };
           await this.session.callJson('drafts.resolve', JSON.stringify(dp));
         }
@@ -4139,62 +4410,45 @@ export class PiBotStore {
     const client = http.createHttp();
     try {
       const cleanBase = model.baseUrl.replace(/\/+$/, '');
-      let replyText = '';
+      const headers: Record<string, string> = {};
+      headers['Content-Type'] = 'application/json';
+      headers['Accept'] = 'text/event-stream';
+      let url = '';
+      let payloadStr = '';
+      const maxTok = model.maxTokens && model.maxTokens > 0 ? Math.min(model.maxTokens, 4096) : 2048;
+
       if (model.api === 'anthropic-messages') {
-        const url = cleanBase.endsWith('/v1/messages')
+        url = cleanBase.endsWith('/v1/messages')
           ? cleanBase
           : cleanBase.endsWith('/v1')
             ? `${cleanBase}/messages`
             : `${cleanBase}/v1/messages`;
-        const headers: Record<string, string> = {};
-        headers['Content-Type'] = 'application/json';
         headers['x-api-key'] = cred.key;
         headers['anthropic-version'] = '2023-06-01';
-        if (cred.headers) {
-          const hKeys = Object.keys(cred.headers);
-          for (let i = 0; i < hKeys.length; i++) {
-            headers[hKeys[i]] = cred.headers[hKeys[i]];
-          }
-        }
         const body: AnthropicMsgReq = {
           model: model.modelId,
-          max_tokens: model.maxTokens && model.maxTokens > 0 ? Math.min(model.maxTokens, 4096) : 2048,
+          max_tokens: maxTok,
           system: systemPrompt,
           messages: recentMsgs,
+          stream: true,
         };
-        const resp = await client.request(url, {
-          method: http.RequestMethod.POST,
-          header: headers,
-          extraData: JSON.stringify(body),
-          connectTimeout: 15000,
-          readTimeout: 45000,
-        });
-        const respStr = typeof resp.result === 'string' ? resp.result : '';
-        if (resp.responseCode >= 200 && resp.responseCode < 300 && respStr) {
-          const parsed = JSON.parse(respStr) as AnthropicMsgResp;
-          if (Array.isArray(parsed?.content)) {
-            replyText = parsed.content
-              .map((b) => (b.type === 'text' ? (b.text ?? '') : ''))
-              .filter((s) => s.length > 0)
-              .join('\n')
-              .trim();
-          }
-        } else {
-          replyText = t1('offlineHttpFailed', 'code', resp.responseCode);
-        }
+        payloadStr = JSON.stringify(body);
+      } else if (model.api === 'openai-responses') {
+        url = cleanBase.endsWith('/responses') ? cleanBase : `${cleanBase}/responses`;
+        headers['Authorization'] = `Bearer ${cred.key}`;
+        const body: OpenAiResponsesReq = {
+          model: model.modelId,
+          instructions: systemPrompt,
+          input: recentMsgs,
+          max_output_tokens: maxTok,
+          stream: true,
+        };
+        payloadStr = JSON.stringify(body);
       } else {
-        const url = cleanBase.endsWith('/chat/completions')
+        url = cleanBase.endsWith('/chat/completions')
           ? cleanBase
           : `${cleanBase}/chat/completions`;
-        const headers: Record<string, string> = {};
-        headers['Content-Type'] = 'application/json';
         headers['Authorization'] = `Bearer ${cred.key}`;
-        if (cred.headers) {
-          const hKeys = Object.keys(cred.headers);
-          for (let i = 0; i < hKeys.length; i++) {
-            headers[hKeys[i]] = cred.headers[hKeys[i]];
-          }
-        }
         const fullMsgs: Array<OpenAiChatMsg> = [
           { role: 'system', content: systemPrompt },
           ...recentMsgs,
@@ -4202,21 +4456,86 @@ export class PiBotStore {
         const body: OpenAiChatReq = {
           model: model.modelId,
           messages: fullMsgs,
-          max_tokens: model.maxTokens && model.maxTokens > 0 ? Math.min(model.maxTokens, 4096) : 2048,
+          max_tokens: maxTok,
+          stream: true,
         };
-        const resp = await client.request(url, {
-          method: http.RequestMethod.POST,
-          header: headers,
-          extraData: JSON.stringify(body),
-          connectTimeout: 15000,
-          readTimeout: 45000,
-        });
-        const respStr = typeof resp.result === 'string' ? resp.result : '';
-        if (resp.responseCode >= 200 && resp.responseCode < 300 && respStr) {
-          const parsed = JSON.parse(respStr) as OpenAiChatResp;
-          replyText = parsed?.choices?.[0]?.message?.content?.trim() ?? '';
-        } else {
-          replyText = t1('offlineHttpFailed', 'code', resp.responseCode);
+        payloadStr = JSON.stringify(body);
+      }
+      if (cred.headers) {
+        const hKeys = Object.keys(cred.headers);
+        for (let i = 0; i < hKeys.length; i++) {
+          headers[hKeys[i]] = cred.headers[hKeys[i]];
+        }
+      }
+
+      let replyText = '';
+      let sseBuffer = '';
+      const decoder = util.TextDecoder.create('utf-8');
+      const appendDelta = (chunk: string): void => {
+        if (!chunk) return;
+        replyText += chunk;
+        const cur = this.messagesByConv.get(conversationId) ?? [];
+        this.messagesByConv.set(
+          conversationId,
+          cur.map((m): MessageView =>
+            m.id === replyId
+              ? {
+                  id: m.id,
+                  conversationId: m.conversationId,
+                  role: m.role,
+                  senderName: m.senderName,
+                  text: replyText,
+                  createdAt: m.createdAt,
+                  status: 'streaming',
+                }
+              : m,
+          ),
+        );
+        this.notify();
+      };
+
+      client.on('dataReceive', (ab: ArrayBuffer) => {
+        const str = decoder.decodeToString(new Uint8Array(ab), { stream: true });
+        sseBuffer += str;
+        const lines = sseBuffer.split('\n');
+        sseBuffer = lines.pop() ?? '';
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          if (!line.startsWith('data:')) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') continue;
+          try {
+            const ev = JSON.parse(dataStr) as SseEventData;
+            if (model.api === 'anthropic-messages') {
+              if (ev.type === 'content_block_delta' && typeof ev.delta === 'object' && ev.delta?.text) {
+                appendDelta(ev.delta.text);
+              }
+            } else if (model.api === 'openai-responses') {
+              if (ev.type === 'response.output_text.delta' && typeof ev.delta === 'string') {
+                appendDelta(ev.delta);
+              }
+            } else {
+              const c = ev.choices?.[0]?.delta?.content;
+              if (typeof c === 'string' && c.length > 0) {
+                appendDelta(c);
+              }
+            }
+          } catch {
+            // Ignore partial or non-JSON SSE keepalive lines.
+          }
+        }
+      });
+
+      const statusCode = await client.requestInStream(url, {
+        method: http.RequestMethod.POST,
+        header: headers,
+        extraData: payloadStr,
+        connectTimeout: 15000,
+        readTimeout: 60000,
+      });
+      if (statusCode < 200 || statusCode >= 300) {
+        if (!replyText) {
+          replyText = t1('offlineHttpFailed', 'code', statusCode);
         }
       }
 

@@ -1,6 +1,6 @@
 import { ConfigurationConstant } from '@kit.AbilityKit';
 import { router } from '@kit.ArkUI';
-import { ApprovalView, AvatarLookView, PiBotStore } from '../core/PiBotStore';
+import { ApprovalView, AvatarLookView, LoginAccountOption, PhoneDraftReviewView, PiBotStore } from '../core/PiBotStore';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 import { t } from '../core/I18n';
 import { BotAvatarView } from '../components/PiBotAvatar';
@@ -25,6 +25,12 @@ struct ApprovalDetailPage {
   };
   @State statusNotice: string = '';
   @State showSteps: boolean = false;
+  @State selectedApps: Array<string> = [];
+  @State grantDuration: string = '15m';
+  @State foregroundAsk: boolean = true;
+  @State selectedCredentialId: string = '';
+  @State draftReview: PhoneDraftReviewView | null = null;
+  @State loadingDraftReview: boolean = false;
 
   private colors(): PiBotColors {
     return resolveColors(this.colorMode);
@@ -57,6 +63,17 @@ struct ApprovalDetailPage {
             color: 'orange',
             eyes: 'round',
           };
+        }
+        if (this.card.specialKind === 'computer') {
+          this.selectedApps = [...(this.card.computerApps ?? [])];
+        } else if (this.card.specialKind === 'login') {
+          this.selectedCredentialId = this.card.loginDefaultCredentialId ?? '';
+        } else if (this.card.specialKind === 'draft') {
+          this.loadingDraftReview = true;
+          store.fetchApprovalPhoneReview(this.card.id).then((review) => {
+            this.draftReview = review;
+            this.loadingDraftReview = false;
+          });
         }
       }
     }
@@ -220,6 +237,181 @@ struct ApprovalDetailPage {
               .border({ width: 0.5, color: this.colors().border })
               .shadow({ radius: 10, color: this.colors().shadowColor, offsetY: 1 })
 
+              if (this.card.specialKind === 'computer') {
+                Column({ space: 10 }) {
+                  if ((this.card.computerApps ?? []).length > 0) {
+                    Text(t('computerAppsTitle'))
+                      .fontSize(13)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.colors().textSecondary)
+                      .width('100%')
+                    Flex({ wrap: FlexWrap.Wrap }) {
+                      ForEach(this.card.computerApps ?? [], (appName: string) => {
+                        Button(appName)
+                          .height(30)
+                          .fontSize(12.5)
+                          .padding({ left: 10, right: 10 })
+                          .margin({ right: 6, bottom: 6 })
+                          .borderRadius(15)
+                          .backgroundColor(
+                            this.selectedApps.includes(appName)
+                              ? this.colors().accent
+                              : this.colors().bubble,
+                          )
+                          .fontColor(
+                            this.selectedApps.includes(appName)
+                              ? this.colors().onTone
+                              : this.colors().textPrimary,
+                          )
+                          .onClick(() => {
+                            if (this.selectedApps.includes(appName)) {
+                              this.selectedApps = this.selectedApps.filter((a) => a !== appName);
+                            } else {
+                              this.selectedApps = [...this.selectedApps, appName];
+                            }
+                          })
+                      })
+                    }
+                    .width('100%')
+                  }
+
+                  Text(t('computerDurationTitle'))
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors().textSecondary)
+                    .width('100%')
+                  Row({ space: 8 }) {
+                    ForEach(['15m', '1h', 'session'], (dur: string) => {
+                      Button(
+                        dur === '15m'
+                          ? t('duration15m')
+                          : dur === '1h'
+                            ? t('duration1h')
+                            : t('durationSession'),
+                      )
+                        .layoutWeight(1)
+                        .height(34)
+                        .fontSize(12.5)
+                        .borderRadius(17)
+                        .backgroundColor(
+                          this.grantDuration === dur ? this.colors().accent : this.colors().bubble,
+                        )
+                        .fontColor(
+                          this.grantDuration === dur
+                            ? this.colors().onTone
+                            : this.colors().textPrimary,
+                        )
+                        .onClick(() => {
+                          this.grantDuration = dur;
+                        })
+                    })
+                  }
+                  .width('100%')
+
+                  Row({ space: 10 }) {
+                    Text(t('foregroundAskLabel'))
+                      .fontSize(13)
+                      .fontColor(this.colors().textPrimary)
+                      .layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.foregroundAsk })
+                      .selectedColor(this.colors().accent)
+                      .onChange((isOn: boolean) => {
+                        this.foregroundAsk = isOn;
+                      })
+                  }
+                  .width('100%')
+                }
+                .width('100%')
+                .padding(14)
+                .borderRadius(16)
+                .backgroundColor(this.colors().card)
+                .border({ width: 0.5, color: this.colors().border })
+              }
+
+              if (this.card.specialKind === 'login' && (this.card.loginAccounts ?? []).length > 0) {
+                Column({ space: 8 }) {
+                  Text(t('loginAccountTitle'))
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors().textSecondary)
+                    .width('100%')
+                  ForEach(
+                    this.card.loginAccounts ?? [],
+                    (acc: LoginAccountOption) => {
+                      Row({ space: 10 }) {
+                        Text(acc.label)
+                          .fontSize(14)
+                          .fontColor(this.colors().textPrimary)
+                          .layoutWeight(1)
+                        if (this.selectedCredentialId === acc.id) {
+                          PiBotIcon({
+                            name: 'check',
+                            iconColor: this.colors().accent,
+                            iconSize: 18,
+                            iconStrokeWidth: 2.2,
+                          })
+                        }
+                      }
+                      .width('100%')
+                      .padding(10)
+                      .borderRadius(10)
+                      .backgroundColor(
+                        this.selectedCredentialId === acc.id
+                          ? this.colors().accentBg
+                          : this.colors().bubble,
+                      )
+                      .onClick(() => {
+                        this.selectedCredentialId = acc.id;
+                      })
+                    },
+                    (acc: LoginAccountOption) => acc.id,
+                  )
+                }
+                .width('100%')
+                .padding(14)
+                .borderRadius(16)
+                .backgroundColor(this.colors().card)
+                .border({ width: 0.5, color: this.colors().border })
+              }
+
+              if (this.card.specialKind === 'draft') {
+                Column({ space: 8 }) {
+                  Text(t('draftPreviewTitle'))
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors().textSecondary)
+                    .width('100%')
+                  if (this.loadingDraftReview) {
+                    Text(t('draftLoadingPreview'))
+                      .fontSize(13)
+                      .fontColor(this.colors().textSecondary)
+                  } else if (this.draftReview) {
+                    if (this.draftReview.target.length > 0) {
+                      Text(`${t('draftTargetLabel')}: ${this.draftReview.target}`)
+                        .fontSize(12.5)
+                        .fontColor(this.colors().textSecondary)
+                        .width('100%')
+                    }
+                    if (this.draftReview.content.length > 0) {
+                      Text(this.draftReview.content)
+                        .fontSize(13.5)
+                        .lineHeight(20)
+                        .fontColor(this.colors().textPrimary)
+                        .width('100%')
+                        .padding(10)
+                        .borderRadius(10)
+                        .backgroundColor(this.colors().bubble)
+                        .copyOption(CopyOptions.LocalDevice)
+                    }
+                  }
+                }
+                .width('100%')
+                .padding(14)
+                .borderRadius(16)
+                .backgroundColor(this.colors().card)
+                .border({ width: 0.5, color: this.colors().border })
+              }
+
               if (this.card.policySteps.length > 0) {
                 Button(this.showSteps ? t('hideSteps') : t('showSteps'))
                   .height(34)
@@ -261,7 +453,7 @@ struct ApprovalDetailPage {
                   .width('100%')
               } else {
                 Row({ space: 10 }) {
-                  Button(t('deny'))
+                  Button(this.card.specialKind === 'draft' ? t('draftDiscardBtn') : t('deny'))
                     .layoutWeight(1)
                     .height(44)
                     .borderRadius(22)
@@ -277,7 +469,13 @@ struct ApprovalDetailPage {
                         }
                       }
                     })
-                  Button(this.card.riskLevel === 'dangerous' ? t('faceConfirm') : t('allow'))
+                  Button(
+                    this.card.specialKind === 'draft'
+                      ? t('draftSendBtn')
+                      : this.card.riskLevel === 'dangerous'
+                        ? t('faceConfirm')
+                        : t('allow'),
+                  )
                     .layoutWeight(1)
                     .height(44)
                     .borderRadius(22)
@@ -289,7 +487,16 @@ struct ApprovalDetailPage {
                     .fontColor(this.colors().onTone)
                     .onClick(async () => {
                       if (this.card) {
-                        const ok = await PiBotStore.get().decideApproval(this.card, 'allow');
+                        const ok = await PiBotStore.get().decideApproval(this.card, 'allow', {
+                          selectedApps: this.card.specialKind === 'computer' ? this.selectedApps : undefined,
+                          duration: this.card.specialKind === 'computer' ? this.grantDuration : undefined,
+                          foregroundAsk: this.card.specialKind === 'computer' ? this.foregroundAsk : undefined,
+                          credentialId: this.card.specialKind === 'login' ? this.selectedCredentialId : undefined,
+                          reviewedDigest:
+                            this.card.specialKind === 'draft' && this.draftReview
+                              ? this.draftReview.contentDigest
+                              : undefined,
+                        });
                         if (ok) {
                           router.back();
                         } else {

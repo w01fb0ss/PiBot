@@ -265,6 +265,8 @@ struct Index {
   @State routineProposals: Array<RoutineProposalView> = [];
   @State heldPlans: Array<HeldPlanView> = [];
   @State desktopVersion: string = '';
+  @State lastRttMs: number = -1;
+  @State measuringRtt: boolean = false;
   @State tasks: Array<TaskRunView> = [];
   @State routinesPausedUntil: string | null = null;
   @State nextRoutineName: string = '';
@@ -406,6 +408,7 @@ struct Index {
     this.heldPlans = [...store.heldPlans];
     this.routineProposals = [...store.routineProposals];
     this.desktopVersion = store.desktopVersion;
+    this.lastRttMs = store.lastRttMs;
     this.tasks = [...store.tasks];
     this.routinesPausedUntil = store.routinesPausedUntil;
     this.nextRoutineName = store.nextRoutineName;
@@ -1890,6 +1893,23 @@ struct Index {
                           .borderRadius(8)
                           .backgroundColor(this.colors().approvalsTint.washTop)
                       }
+                      Button(this.tr('viewEvidenceBtn'))
+                        .height(26)
+                        .fontSize(11.5)
+                        .backgroundColor(this.colors().bubble)
+                        .fontColor(this.colors().textPrimary)
+                        .borderRadius(13)
+                        .padding({ left: 8, right: 8 })
+                        .onClick(() => {
+                          router.pushUrl({
+                            url: 'pages/GroupEvidencePage',
+                            params: {
+                              groupId: plan.groupId,
+                              groupName: plan.groupName,
+                              workflowRunId: plan.workflowRunId,
+                            },
+                          });
+                        })
                     }
                     .width('100%')
 
@@ -2377,6 +2397,71 @@ struct Index {
                   .fontSize(12.5)
                   .lineHeight(18)
                   .fontColor(this.colors().textSecondary)
+              }
+              .width('100%')
+
+              // Network Diagnostics Panel (desktop version, path, RTT, relay reason)
+              Divider().color(this.colors().border).margin({ top: 4, bottom: 4 })
+              Column({ space: 6 }) {
+                Row() {
+                  Text(this.tr('netDiagTitle'))
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.colors().textPrimary)
+                    .layoutWeight(1)
+                  Button(this.measuringRtt ? this.tr('netDiagMeasuring') : this.tr('netDiagMeasureBtn'))
+                    .height(26)
+                    .fontSize(11.5)
+                    .enabled(!this.measuringRtt && this.isOnline())
+                    .backgroundColor(this.colors().bubble)
+                    .fontColor(this.colors().textPrimary)
+                    .borderRadius(13)
+                    .padding({ left: 10, right: 10 })
+                    .onClick(async () => {
+                      this.measuringRtt = true;
+                      await PiBotStore.get().measureLinkRtt();
+                      this.measuringRtt = false;
+                    })
+                }
+                .width('100%')
+
+                Row() {
+                  Text(this.tr('netDiagDesktopVersion'))
+                    .fontSize(12)
+                    .fontColor(this.colors().textSecondary)
+                    .layoutWeight(1)
+                  Text(this.desktopVersion ? `v${this.desktopVersion}` : this.tr('netDiagUnknown'))
+                    .fontSize(12)
+                    .fontColor(this.colors().textPrimary)
+                }
+                .width('100%')
+
+                Row() {
+                  Text(this.tr('netDiagRttLabel'))
+                    .fontSize(12)
+                    .fontColor(this.colors().textSecondary)
+                    .layoutWeight(1)
+                  Text(this.lastRttMs > 0 ? `${this.lastRttMs} ms` : '—')
+                    .fontSize(12)
+                    .fontColor(this.lastRttMs > 0 ? this.colors().ok : this.colors().textSecondary)
+                }
+                .width('100%')
+
+                if (this.lanDiag.length > 0) {
+                  Row({ space: 8 }) {
+                    Text(this.tr('netDiagRelayReason'))
+                      .fontSize(12)
+                      .fontColor(this.colors().textSecondary)
+                    Text(this.lanDiag)
+                      .fontSize(11.5)
+                      .fontColor(this.colors().textSecondary)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                      .textAlign(TextAlign.End)
+                  }
+                  .width('100%')
+                }
               }
               .width('100%')
             }

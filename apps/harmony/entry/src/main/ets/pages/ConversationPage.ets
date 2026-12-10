@@ -4,7 +4,9 @@ import { router } from '@kit.ArkUI';
 import {
   ApprovalView,
   AttachmentPreviewData,
+  AuditEntryView,
   AvatarLookView,
+  BackgroundCommandView,
   ChangedFileView,
   ChatControlsView,
   CheckpointView,
@@ -42,6 +44,7 @@ type ActiveSheet =
   | 'plan'
   | 'changes'
   | 'checkpoints'
+  | 'run_logs'
   | 'yolo'
   | 'plus'
   | 'mode'
@@ -122,6 +125,10 @@ struct ConversationPage {
   @State loadingReceipt: boolean = false;
   @State checkpoints: Array<CheckpointView> = [];
   @State loadingCheckpoints: boolean = false;
+  @State runLogTab: 'commands' | 'audit' = 'commands';
+  @State bgCommands: Array<BackgroundCommandView> = [];
+  @State auditEntries: Array<AuditEntryView> = [];
+  @State loadingRunLogs: boolean = false;
   @State pendingApprovals: Array<ApprovalView> = [];
   @State groupMembers: Array<ConversationView> = [];
   @State answeredQuestions: Record<string, string> = {};
@@ -408,11 +415,31 @@ struct ConversationPage {
     }
     this.previewLoading = true;
     try {
+      const lower = att.name.toLowerCase();
+      const isOffice =
+        lower.endsWith('.docx') ||
+        lower.endsWith('.xlsx') ||
+        lower.endsWith('.pptx') ||
+        lower.endsWith('.doc') ||
+        lower.endsWith('.xls') ||
+        lower.endsWith('.ppt') ||
+        lower.endsWith('.pdf');
+      if (isOffice) {
+        const officeText = await PiBotStore.get().previewOfficeAttachment(att.id);
+        if (officeText) {
+          this.previewData = {
+            kind: 'text',
+            encoding: 'utf8',
+            data: officeText,
+          };
+          return;
+        }
+      }
       const data = await PiBotStore.get().readAttachmentPreview(msgId, att.id);
       if (data) {
         this.previewData = data;
       } else {
-        this.previewError = t('previewLoadFailed');
+        this.previewError = isOffice ? t('officePreviewFailed') : t('previewLoadFailed');
       }
     } finally {
       this.previewLoading = false;
@@ -1488,6 +1515,134 @@ struct ConversationPage {
               this.checkpoints = await PiBotStore.get().listCheckpoints(this.conversationId);
               this.loadingCheckpoints = false;
             })
+            this.sheetActionRow('terminal', t('runLogsAction'), async () => {
+              this.activeSheet = 'run_logs';
+              this.loadingRunLogs = true;
+              const store = PiBotStore.get();
+              const res = await Promise.all([
+                store.listBackgroundCommands(this.conversationId),
+                store.listAuditEntries(this.conversationId),
+              ]);
+              this.bgCommands = res[0];
+              this.auditEntries = res[1];
+              this.loadingRunLogs = false;
+            })
+          }
+        } else if (this.activeSheet === 'run_logs') {
+          Text(t('runLogsTitle'))
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.colors().textPrimary)
+            .width('100%')
+          Row({ space: 8 }) {
+            Button(t('bgCommandsTab'))
+              .layoutWeight(1)
+              .height(32)
+              .fontSize(12.5)
+              .borderRadius(16)
+              .backgroundColor(
+                this.runLogTab === 'commands' ? this.colors().accent : this.colors().bubble,
+              )
+              .fontColor(
+                this.runLogTab === 'commands' ? this.colors().onTone : this.colors().textPrimary,
+              )
+              .onClick(() => {
+                this.runLogTab = 'commands';
+              })
+            Button(t('auditLogTab'))
+              .layoutWeight(1)
+              .height(32)
+              .fontSize(12.5)
+              .borderRadius(16)
+              .backgroundColor(
+                this.runLogTab === 'audit' ? this.colors().accent : this.colors().bubble,
+              )
+              .fontColor(
+                this.runLogTab === 'audit' ? this.colors().onTone : this.colors().textPrimary,
+              )
+              .onClick(() => {
+                this.runLogTab = 'audit';
+              })
+          }
+          .width('100%')
+
+          if (this.loadingRunLogs) {
+            Text(t('loading'))
+              .fontSize(13.5)
+              .fontColor(this.colors().textSecondary)
+              .padding({ top: 14, bottom: 14 })
+          } else if (this.runLogTab === 'commands') {
+            if (this.bgCommands.length === 0) {
+              Text(t('noRunLogs'))
+                .fontSize(13.5)
+                .fontColor(this.colors().textSecondary)
+                .padding({ top: 14, bottom: 14 })
+            } else {
+              Scroll() {
+                Column({ space: 8 }) {
+                  ForEach(
+                    this.bgCommands,
+                    (cmd: BackgroundCommandView) => {
+                      Column({ space: 4 }) {
+                        Text(cmd.command)
+                          .fontSize(13)
+                          .fontColor(this.colors().textPrimary)
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .width('100%')
+                        Text(`${cmd.status} · ${cmd.startedAt.slice(0, 16).replace('T', ' ')}`)
+                          .fontSize(11.5)
+                          .fontColor(this.colors().textSecondary)
+                          .width('100%')
+                      }
+                      .width('100%')
+                      .padding(10)
+                      .borderRadius(10)
+                      .backgroundColor(this.colors().bubble)
+                    },
+                    (cmd: BackgroundCommandView) => cmd.id,
+                  )
+                }
+              }
+              .constraintSize({ maxHeight: 300 })
+              .width('100%')
+            }
+          } else {
+            if (this.auditEntries.length === 0) {
+              Text(t('noRunLogs'))
+                .fontSize(13.5)
+                .fontColor(this.colors().textSecondary)
+                .padding({ top: 14, bottom: 14 })
+            } else {
+              Scroll() {
+                Column({ space: 8 }) {
+                  ForEach(
+                    this.auditEntries,
+                    (entry: AuditEntryView) => {
+                      Column({ space: 4 }) {
+                        Text(entry.summary)
+                          .fontSize(13)
+                          .fontColor(this.colors().textPrimary)
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          .width('100%')
+                        Text(`${entry.outcome} · ${entry.at.slice(0, 16).replace('T', ' ')}`)
+                          .fontSize(11.5)
+                          .fontColor(this.colors().textSecondary)
+                          .width('100%')
+                      }
+                      .width('100%')
+                      .padding(10)
+                      .borderRadius(10)
+                      .backgroundColor(this.colors().bubble)
+                    },
+                    (entry: AuditEntryView) => entry.id,
+                  )
+                }
+              }
+              .constraintSize({ maxHeight: 300 })
+              .width('100%')
+            }
           }
         } else if (this.activeSheet === 'checkpoints') {
           Text(t('checkpointsTitle'))
