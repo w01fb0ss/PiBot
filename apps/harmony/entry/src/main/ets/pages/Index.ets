@@ -52,7 +52,7 @@ struct Index {
     { index: 1, label: 'todos', icon: 'calendar' },
     { index: 2, label: 'tasks', icon: 'clock' },
     { index: 3, label: 'approvals', icon: 'inbox' },
-    { index: 4, label: 'devices', icon: 'devices' },
+    { index: 4, label: 'devices', icon: 'laptop' },
   ];
 
   private tr(key: string): string {
