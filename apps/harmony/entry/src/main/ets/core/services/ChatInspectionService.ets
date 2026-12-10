@@ -169,7 +169,7 @@ export class ChatInspectionService {
   async listAuditEntries(botId?: string): Promise<Array<AuditEntryView>> {
     if (!this.ctx.session) return [];
     try {
-      const params: AuditListParams = { botId, limit: 40 };
+      const params: AuditListParams = { botId, limit: 100 };
       const raw = await this.ctx.session.callJson('audit.list', JSON.stringify(params));
       const rows = JSON.parse(raw) as Array<RawAuditEntry>;
       if (!Array.isArray(rows)) return [];

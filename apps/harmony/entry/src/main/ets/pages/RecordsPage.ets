@@ -4,7 +4,7 @@ import { PiBotStore } from '../core/PiBotStore';
 import { AuditEntryView, ConversationView } from '../core/model/ViewModels';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 import { PiBotIcon } from '../components/PiBotIcon';
-import { formatListTime, getLanguage, t } from '../core/I18n';
+import { formatClockTime, formatListTime, getLanguage, t, t1 } from '../core/I18n';
 
 type RecordFilter = 'all' | 'chat' | 'routine' | 'command' | 'connector' | 'failed';
 
@@ -28,8 +28,11 @@ struct RecordsPage {
   @State loading: boolean = true;
   @State isRefreshing: boolean = false;
   @State expandedId: string = '';
+  @State syncedAt: string = '';
+  @State toastText: string = '';
 
   private unsubscribe: (() => void) | null = null;
+  private toastTimer: number = -1;
   private readonly filterItems: Array<FilterChipItem> = [
     { key: 'all', labelKey: 'recordFilterAll' },
     { key: 'chat', labelKey: 'recordFilterChat' },
@@ -47,10 +50,25 @@ struct RecordsPage {
   }
 
   aboutToDisappear(): void {
+    if (this.toastTimer >= 0) {
+      clearTimeout(this.toastTimer);
+      this.toastTimer = -1;
+    }
     if (this.unsubscribe) {
       this.unsubscribe();
       this.unsubscribe = null;
     }
+  }
+
+  private showToast(msg: string): void {
+    this.toastText = msg;
+    if (this.toastTimer >= 0) {
+      clearTimeout(this.toastTimer);
+    }
+    this.toastTimer = setTimeout(() => {
+      this.toastText = '';
+      this.toastTimer = -1;
+    }, 1800);
   }
 
   private syncFromStore(store: PiBotStore): void {
@@ -76,11 +94,23 @@ struct RecordsPage {
     );
   }
 
-  private async loadRecords(): Promise<void> {
+  private async loadRecords(manual: boolean = false): Promise<void> {
+    if (!this.isOnline()) {
+      this.loading = false;
+      this.isRefreshing = false;
+      if (manual) {
+        this.showToast(this.tr('recordsOffline'));
+      }
+      return;
+    }
     this.loading = true;
     try {
       const botFilter = this.selectedBotId.length > 0 ? this.selectedBotId : undefined;
       this.entries = await PiBotStore.get().listAuditEntries(botFilter);
+      this.syncedAt = new Date().toISOString();
+      if (manual) {
+        this.showToast(this.tr('toastRefreshed'));
+      }
     } finally {
       this.loading = false;
       this.isRefreshing = false;
@@ -123,6 +153,7 @@ struct RecordsPage {
   }
 
   build() {
+    Stack({ alignContent: Alignment.Top }) {
     Column() {
       // NavBar
       Row({ space: 10 }) {
@@ -150,7 +181,11 @@ struct RecordsPage {
             .fontSize(17.5)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.colors().textPrimary)
-          Text(this.tr('recordsNote'))
+          Text(
+            this.syncedAt.length > 0
+              ? t1('recordsSynced', 'time', formatClockTime(this.syncedAt), this.uiLang)
+              : this.tr('recordsNote'),
+          )
             .fontSize(11.5)
             .fontColor(this.colors().textSecondary)
             .maxLines(1)
@@ -160,18 +195,26 @@ struct RecordsPage {
         .layoutWeight(1)
 
         Button({ type: ButtonType.Circle }) {
-          PiBotIcon({
-            name: 'refresh',
-            iconColor: this.colors().textPrimary,
-            iconSize: 18,
-            iconStrokeWidth: 1.9,
-          })
+          if (this.loading) {
+            LoadingProgress()
+              .width(18)
+              .height(18)
+              .color(this.colors().tasksTint.ink)
+          } else {
+            PiBotIcon({
+              name: 'refresh',
+              iconColor: this.colors().textPrimary,
+              iconSize: 18,
+              iconStrokeWidth: 1.9,
+            })
+          }
         }
         .width(36)
         .height(36)
         .backgroundColor(Color.Transparent)
+        .enabled(!this.loading)
         .onClick(() => {
-          this.loadRecords();
+          this.loadRecords(true);
         })
       }
       .width('100%')
@@ -372,12 +415,25 @@ struct RecordsPage {
       }
       .layoutWeight(1)
       .onRefreshing(() => {
-        this.loadRecords();
+        this.loadRecords(true);
       })
     }
     .width('100%')
     .height('100%')
     .backgroundColor(this.colors().bg)
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+
+    if (this.toastText.length > 0) {
+      Text(this.toastText)
+        .fontSize(13)
+        .fontColor(this.colors().onTone)
+        .backgroundColor(this.colors().toastBg)
+        .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+        .borderRadius(18)
+        .margin({ top: this.statusBarHeight + 58 })
+    }
+    }
+    .width('100%')
+    .height('100%')
   }
 }
