@@ -77,11 +77,14 @@ export function mergedText(
   return parts.join("");
 }
 
+export function decodeText(raw: string) {
+  if (!raw.includes("&")) return raw;
+  return raw.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/gu, unescapeOne);
+}
+
 function decodeLeaf(xml: XmlPart, node: Element) {
   if (node.children.length || node.complexText || node.closeStart === node.end) return "";
-  return xml.source
-    .slice(node.openEnd, node.closeStart)
-    .replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/gu, unescapeOne);
+  return decodeText(xml.source.slice(node.openEnd, node.closeStart));
 }
 function unescapeOne(_whole: string, code: string) {
   if (code === "amp") return "&";

@@ -1,6 +1,6 @@
 import { OfficeError } from "../errors.ts";
 import type { OfficePackage } from "../ooxml/package.ts";
-import { applyEdits } from "./xml-text.ts";
+import { applyEdits, decodeText, escapeText } from "./xml-text.ts";
 
 /**
  * A loop block was replaced by `produced` rows where the template had `count` rows starting at `from`
@@ -14,8 +14,267 @@ export interface RowShift {
 }
 
 const ROW = /(\$?[A-Z]{1,3})(\$?)(\d+)/gu;
-const QUALIFIED =
-  /((?:'(?:[^']|'')+'|[^!,'"()=;{}\s]+))!((?:\$?[A-Z]{1,3}\$?\d+)(?::(?:\$?[A-Z]{1,3}\$?\d+))?)/gu;
+const A1_REF = /^(\$?[A-Z]{1,3})(\$?)([1-9]\d*)(?::(\$?[A-Z]{1,3})(\$?)([1-9]\d*))?/iu;
+const WHOLE_COL = /^\$?[A-Z]{1,3}:\$?[A-Z]{1,3}/iu;
+const NUMBER_LITERAL = /^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/u;
+const UNQUOTED_SHEET_3D = /^([\p{L}\p{N}_.]+):([\p{L}\p{N}_.]+)!/u;
+const UNQUOTED_SHEET = /^([\p{L}\p{N}_.]+)!/u;
+const ERROR_LITERAL = /^#(?:N\/A|GETTING_DATA|[A-Z0-9_/]+[!?])/iu;
+const IDENTIFIER = /^[\p{L}\p{N}_.$]+/u;
+const IDENT_CHAR = /[\p{L}\p{N}_.$]/u;
+
+interface ParsedCell {
+  readonly col: string;
+  readonly abs: string;
+  readonly row: number;
+}
+
+interface ParsedRef {
+  readonly raw: string;
+  readonly length: number;
+  readonly head: ParsedCell;
+  readonly tail?: ParsedCell;
+}
+
+function isExcelColumn(letters: string) {
+  const bare = letters.startsWith("$") ? letters.slice(1) : letters;
+  let index = 0;
+  for (const char of bare.toUpperCase()) index = index * 26 + (char.charCodeAt(0) - 64);
+  return index >= 1 && index <= 16_384;
+}
+
+function hasCleanRefBoundary(text: string, end: number) {
+  const next = text[end];
+  return next === undefined || (!IDENT_CHAR.test(next) && next !== "(" && next !== "!");
+}
+
+function matchA1Ref(text: string, offset: number): ParsedRef | undefined {
+  const match = A1_REF.exec(text.slice(offset));
+  if (!match) return undefined;
+  const [, headCol, headAbs, headRow, tailCol, tailAbs, tailRow] = match;
+  if (!headCol || !headRow || !isExcelColumn(headCol)) return undefined;
+  if (tailCol && tailRow) {
+    if (!isExcelColumn(tailCol) || !hasCleanRefBoundary(text, offset + match[0].length))
+      return undefined;
+    return {
+      raw: match[0],
+      length: match[0].length,
+      head: { col: headCol, abs: headAbs ?? "", row: Number(headRow) },
+      tail: { col: tailCol, abs: tailAbs ?? "", row: Number(tailRow) },
+    };
+  }
+  if (!hasCleanRefBoundary(text, offset + match[0].length)) return undefined;
+  return {
+    raw: match[0],
+    length: match[0].length,
+    head: { col: headCol, abs: headAbs ?? "", row: Number(headRow) },
+  };
+}
+
+function matchWholeCol(text: string, offset: number) {
+  const match = WHOLE_COL.exec(text.slice(offset));
+  if (!match) return undefined;
+  const [first = "", second = ""] = match[0].split(":");
+  if (!isExcelColumn(first) || !isExcelColumn(second)) return undefined;
+  return hasCleanRefBoundary(text, offset + match[0].length) ? match[0].length : undefined;
+}
+
+function formatRef(ref: ParsedRef, mapCell: (cell: ParsedCell, edge: "start" | "end") => number) {
+  const head = `${ref.head.col}${ref.head.abs}${mapCell(ref.head, "start")}`;
+  if (!ref.tail) return head;
+  return `${head}:${ref.tail.col}${ref.tail.abs}${mapCell(ref.tail, "end")}`;
+}
+
+function rewriteXmlFormula(raw: string, transform: (decoded: string) => string) {
+  const decoded = decodeText(raw);
+  const shifted = transform(decoded);
+  return shifted === decoded ? raw : escapeText(shifted);
+}
+
+interface FormulaRewriteOptions {
+  readonly targetSheet?: string;
+  readonly shiftUnqualified: boolean;
+  readonly shiftQualified: (sheet: string) => boolean;
+  readonly strictTarget: boolean;
+  readonly mapCell: (cell: ParsedCell, edge: "start" | "end") => number;
+}
+
+/**
+ * Single-pass lexical formula rewriter. Preserves double-quoted strings, bracketed table/workbook
+ * references, function calls (`LOG10(...)`, `ATAN2(...)`), numeric/scientific literals (`1E5`),
+ * named identifiers, and sheet prefixes (`Q2!`, `'FY2'!`) while shifting real A1 references.
+ */
+function rewriteFormula(text: string, options: FormulaRewriteOptions) {
+  const target = options.targetSheet?.toLowerCase();
+  const matchesTarget = (sheet: string) => target !== undefined && sheet.toLowerCase() === target;
+  let out = "";
+  let i = 0;
+  let afterBracket = false;
+
+  const consumeQualifiedTarget = (prefix: string, sheet: string, unsupported: boolean) => {
+    out += prefix;
+    const ref = matchA1Ref(text, i);
+    if (unsupported) {
+      if (ref) {
+        out += ref.raw;
+        i += ref.length;
+      }
+      return;
+    }
+    if (ref) {
+      out += options.shiftQualified(sheet) ? formatRef(ref, options.mapCell) : ref.raw;
+      i += ref.length;
+      return;
+    }
+    const wholeCol = matchWholeCol(text, i);
+    if (wholeCol !== undefined) {
+      out += text.slice(i, i + wholeCol);
+      i += wholeCol;
+      return;
+    }
+    if (options.strictTarget && matchesTarget(sheet)) {
+      throw new OfficeError("office_template_unsupported");
+    }
+  };
+
+  while (i < text.length) {
+    const char = text[i] as string;
+
+    if (char === '"') {
+      const start = i++;
+      while (i < text.length) {
+        if (text[i++] !== '"') continue;
+        if (text[i] === '"') {
+          i++;
+          continue;
+        }
+        break;
+      }
+      out += text.slice(start, i);
+      afterBracket = false;
+      continue;
+    }
+
+    if (char === "[") {
+      const start = i++;
+      let depth = 1;
+      while (i < text.length && depth > 0) {
+        const current = text[i++];
+        if (current === "[") depth++;
+        else if (current === "]") depth--;
+      }
+      out += text.slice(start, i);
+      afterBracket = true;
+      continue;
+    }
+
+    if (char === "#") {
+      const err = ERROR_LITERAL.exec(text.slice(i));
+      if (err) {
+        out += err[0];
+        i += err[0].length;
+        afterBracket = false;
+        continue;
+      }
+    }
+
+    if (char === "'") {
+      const start = i++;
+      while (i < text.length) {
+        if (text[i++] !== "'") continue;
+        if (text[i] === "'") {
+          i++;
+          continue;
+        }
+        break;
+      }
+      const rawQuoted = text.slice(start, i);
+      if (text[i] === "!") {
+        i++;
+        const unescaped = rawQuoted.slice(1, -1).replaceAll("''", "'");
+        const isComplex = unescaped.includes("[") || unescaped.includes(":");
+        if (isComplex) {
+          const sheetSpec = unescaped.replace(/^\[[^\]]*\]/u, "");
+          if (options.strictTarget && sheetSpec.split(":").some((part) => matchesTarget(part))) {
+            throw new OfficeError("office_template_unsupported");
+          }
+          consumeQualifiedTarget(`${rawQuoted}!`, unescaped, true);
+        } else {
+          consumeQualifiedTarget(`${rawQuoted}!`, unescaped, false);
+        }
+      } else {
+        out += rawQuoted;
+      }
+      afterBracket = false;
+      continue;
+    }
+
+    if (IDENT_CHAR.test(char)) {
+      const rest = text.slice(i);
+      const sheet3d = char !== "$" ? UNQUOTED_SHEET_3D.exec(rest) : null;
+      if (sheet3d) {
+        const [, first = "", second = ""] = sheet3d;
+        i += sheet3d[0].length;
+        if (options.strictTarget && (matchesTarget(first) || matchesTarget(second))) {
+          throw new OfficeError("office_template_unsupported");
+        }
+        consumeQualifiedTarget(sheet3d[0], first, true);
+        afterBracket = false;
+        continue;
+      }
+
+      const sheetMatch = char !== "$" ? UNQUOTED_SHEET.exec(rest) : null;
+      if (sheetMatch) {
+        const sheetName = sheetMatch[1] as string;
+        i += sheetMatch[0].length;
+        if (afterBracket) {
+          if (options.strictTarget && matchesTarget(sheetName)) {
+            throw new OfficeError("office_template_unsupported");
+          }
+          consumeQualifiedTarget(sheetMatch[0], sheetName, true);
+        } else {
+          consumeQualifiedTarget(sheetMatch[0], sheetName, false);
+        }
+        afterBracket = false;
+        continue;
+      }
+
+      if (char >= "0" && char <= "9") {
+        const num = NUMBER_LITERAL.exec(rest);
+        if (num && hasCleanRefBoundary(text, i + num[0].length)) {
+          out += num[0];
+          i += num[0].length;
+          afterBracket = false;
+          continue;
+        }
+      }
+
+      if (!afterBracket) {
+        const ref = matchA1Ref(text, i);
+        if (ref) {
+          out += options.shiftUnqualified ? formatRef(ref, options.mapCell) : ref.raw;
+          i += ref.length;
+          afterBracket = false;
+          continue;
+        }
+      }
+
+      const ident = IDENTIFIER.exec(rest);
+      if (ident) {
+        out += ident[0];
+        i += ident[0].length;
+        afterBracket = false;
+        continue;
+      }
+    }
+
+    out += char;
+    i++;
+    afterBracket = false;
+  }
+
+  return out;
+}
 
 function mapRow(row: number, shift: RowShift, edge: "start" | "end") {
   if (row < shift.from) return row;
@@ -52,33 +311,28 @@ function shiftList(value: string, shift: RowShift) {
     .join(" ");
 }
 
-function escapeName(name: string) {
-  return name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-}
-
-function assertResolved(text: string, name: string) {
-  const marker = new RegExp(`(?:'${escapeName(name)}'|${escapeName(name)})!`, "gu");
-  for (const match of text.matchAll(marker)) {
-    const rest = text.slice((match.index ?? 0) + match[0].length);
-    if (!/^\$?[A-Z]{1,3}(?:\$?\d+|:\$?[A-Z]{1,3})/u.test(rest))
-      throw new OfficeError("office_template_unsupported");
-  }
-}
-
 /** Rewrites `Sheet!$A$1:$B$5` (and quoted sheet names) that point at the shifted sheet. */
 export function shiftFormula(text: string, name: string, shift: RowShift) {
   const target = name.toLowerCase();
-  const out = text.replace(QUALIFIED, (match, sheet: string, reference: string) => {
-    const bare = sheet.startsWith("'") ? sheet.slice(1, -1).replaceAll("''", "'") : sheet;
-    return bare.toLowerCase() === target ? `${sheet}!${shiftRef(reference, shift)}` : match;
+  return rewriteFormula(text, {
+    targetSheet: name,
+    shiftUnqualified: false,
+    shiftQualified: (sheet) => sheet.toLowerCase() === target,
+    strictTarget: true,
+    mapCell: (cell, edge) => mapRow(cell.row, shift, edge),
   });
-  // A mention we cannot parse (3-D or external reference) would silently keep the old rows.
-  assertResolved(out, name);
-  return out;
 }
 
-const CELL =
-  /(?:('(?:[^']|'')+'|[^!,'"()=;{}[\]\s]+)!)?(\$?[A-Z]{1,3}\$?\d+)(?::(\$?[A-Z]{1,3}\$?\d+))?/gu;
+/** Shifts only relative row references while preserving `$` rows, functions, numbers, and sheet names. */
+export function shiftRelativeFormula(formula: string, delta: number) {
+  if (!delta) return formula;
+  return rewriteFormula(formula, {
+    shiftUnqualified: true,
+    shiftQualified: () => true,
+    strictTarget: false,
+    mapCell: (cell) => (cell.abs ? cell.row : Math.max(1, cell.row + delta)),
+  });
+}
 
 /**
  * Rewrites the cell references of one formula with the same expand/shift rule as sheet ranges, so a
@@ -87,20 +341,13 @@ const CELL =
  */
 function shiftFormulaBody(body: string, name: string, shift: RowShift, onlyQualified: boolean) {
   const target = name.toLowerCase();
-  return body
-    .split('"')
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part.replace(CELL, (match, sheet: string | undefined, head: string, tail?: string) => {
-            if (sheet === undefined)
-              return onlyQualified ? match : shiftRef(tail ? `${head}:${tail}` : head, shift);
-            const bare = sheet.startsWith("'") ? sheet.slice(1, -1).replaceAll("''", "'") : sheet;
-            if (bare.toLowerCase() !== target) return match;
-            return `${sheet}!${shiftRef(tail ? `${head}:${tail}` : head, shift)}`;
-          }),
-    )
-    .join('"');
+  return rewriteFormula(body, {
+    targetSheet: name,
+    shiftUnqualified: !onlyQualified,
+    shiftQualified: (sheet) => sheet.toLowerCase() === target,
+    strictTarget: false,
+    mapCell: (cell, edge) => mapRow(cell.row, shift, edge),
+  });
 }
 
 const FORMULA = /(<f\b[^>]*>)([^<]*)(<\/f>)/gu;
@@ -121,7 +368,9 @@ function formulaEdits(source: string, name: string, shift: RowShift, skipGenerat
     for (const formula of row[0].matchAll(FORMULA)) {
       const open = formula[1] ?? "";
       const body = formula[2] ?? "";
-      const shifted = shiftFormulaBody(body, name, shift, !skipGenerated);
+      const shifted = rewriteXmlFormula(body, (decoded) =>
+        shiftFormulaBody(decoded, name, shift, !skipGenerated),
+      );
       if (shifted === body) continue;
       const start = rowStart + (formula.index ?? 0) + open.length;
       edits.push({ start, end: start + body.length, value: shifted });
@@ -152,7 +401,9 @@ function textEdits(source: string, tag: string, shift: RowShift, name?: string) 
   const edits: Edit[] = [];
   for (const match of source.matchAll(pattern)) {
     const body = match[2] as string;
-    const shifted = name ? shiftFormula(body, name, shift) : shiftList(body, shift);
+    const shifted = name
+      ? rewriteXmlFormula(body, (decoded) => shiftFormula(decoded, name, shift))
+      : shiftList(body, shift);
     if (shifted === body) continue;
     edits.push({
       start: match.index,
@@ -225,7 +476,7 @@ function shiftNames(pkg: OfficePackage, name: string, shift: RowShift) {
   const edits: Edit[] = [];
   for (const match of source.matchAll(pattern)) {
     const body = match[2] as string;
-    const shifted = shiftFormula(body, name, shift);
+    const shifted = rewriteXmlFormula(body, (decoded) => shiftFormula(decoded, name, shift));
     if (shifted === body) continue;
     edits.push({
       start: match.index,

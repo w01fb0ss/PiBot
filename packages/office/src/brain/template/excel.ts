@@ -13,8 +13,8 @@ import {
   type TemplateScope,
   type TemplateValue,
 } from "./engine.ts";
-import { applyRowShift, type RowShift } from "./excel-ranges.ts";
-import { applyEdits, attribute, escapeText, find } from "./xml-text.ts";
+import { applyRowShift, type RowShift, shiftRelativeFormula } from "./excel-ranges.ts";
+import { applyEdits, attribute, decodeText, escapeText, find } from "./xml-text.ts";
 
 export interface ExcelTemplateStats {
   fields: TemplateField[];
@@ -81,23 +81,6 @@ function columnOf(reference: string) {
   return /^[A-Z]+/u.exec(reference)?.[0] ?? "A";
 }
 
-/** Shifts only relative row references; absolute ones ($5) and whole-column ranges stay put. */
-function shiftFormula(formula: string, delta: number) {
-  if (!delta) return formula;
-  return formula
-    .split('"')
-    .map((part, index) =>
-      index % 2 === 1
-        ? part
-        : part.replace(
-            /(\$?[A-Z]{1,3})(\$?)(\d+)/gu,
-            (match, letters: string, absolute: string, digits: string) =>
-              absolute ? match : `${letters}${Number(digits) + delta}`,
-          ),
-    )
-    .join('"');
-}
-
 function renumber(source: string, element: Element, row: number) {
   let xml = source.slice(element.start, element.end);
   const base = element.start;
@@ -132,9 +115,14 @@ function renumberXml(xml: string, row: number, delta: number) {
     );
   if (!delta) return tagged;
   return tagged.replace(
-    /(<f[^>]*>)([\s\S]*?)(<\/f>)/gu,
-    (_match, open: string, body: string, close: string) =>
-      `${open}${shiftFormula(body, delta)}${close}`,
+    /(<f\b[^>]*>)([\s\S]*?)(<\/f>)/gu,
+    (_match, open: string, body: string, close: string) => {
+      const decoded = decodeText(body);
+      const shifted = shiftRelativeFormula(decoded, delta);
+      return shifted === decoded
+        ? `${open}${body}${close}`
+        : `${open}${escapeText(shifted)}${close}`;
+    },
   );
 }
 
