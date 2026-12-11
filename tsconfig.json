@@ -77,6 +77,9 @@
       "path": "./packages/external-agents-contract"
     },
     {
+      "path": "./apps/harmony"
+    },
+    {
       "path": "./packages/i18n"
     },
     {
@@ -99,6 +102,9 @@
     },
     {
       "path": "./apps/mobile"
+    },
+    {
+      "path": "./packages/mobile-core"
     },
     {
       "path": "./packages/models"

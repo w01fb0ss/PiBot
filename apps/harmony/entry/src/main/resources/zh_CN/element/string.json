@@ -1,0 +1,21 @@
+{
+  "string": [
+    { "name": "app_name", "value": "Pi Bot" },
+    { "name": "module_desc", "value": "Pi Bot 鸿蒙版手机端" },
+    { "name": "entry_ability_desc", "value": "Pi Bot 主入口" },
+    {
+      "name": "perm_biometric_reason",
+      "value": "用于在批准危险操作、放宽权限或删除记忆前验证身份。"
+    },
+    { "name": "perm_camera_reason", "value": "用于扫描电脑配对二维码或拍照发送附件。" },
+    { "name": "tab_chat", "value": "对话" },
+    { "name": "tab_todos", "value": "待办" },
+    { "name": "tab_tasks", "value": "任务" },
+    { "name": "tab_approvals", "value": "审批" },
+    { "name": "tab_devices", "value": "设备" },
+    {
+      "name": "sms_unsupported_harmony",
+      "value": "鸿蒙 NEXT 系统不对第三方应用开放短信读取权限，因此不支持自动读取短信验证码。"
+    }
+  ]
+}

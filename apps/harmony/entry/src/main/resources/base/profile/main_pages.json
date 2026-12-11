@@ -1,0 +1,19 @@
+{
+  "src": [
+    "pages/Index",
+    "pages/ConversationPage",
+    "pages/ApprovalDetailPage",
+    "pages/PairingPage",
+    "pages/EndpointCapabilitiesPage",
+    "pages/PhoneDataPage",
+    "pages/OfflineSettingsPage",
+    "pages/ShareReceivePage",
+    "pages/ContactsPage",
+    "pages/GroupSettingsPage",
+    "pages/BotSettingsPage",
+    "pages/TaskDetailPage",
+    "pages/BrowserPage",
+    "pages/GroupEvidencePage",
+    "pages/RecordsPage"
+  ]
+}

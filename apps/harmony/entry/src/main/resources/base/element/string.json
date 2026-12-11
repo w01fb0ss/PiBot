@@ -1,0 +1,23 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "Pi Bot HarmonyOS NEXT client" },
+    { "name": "entry_ability_desc", "value": "Pi Bot main entry ability" },
+    {
+      "name": "perm_biometric_reason",
+      "value": "Verify identity before allowing dangerous Bot approvals or sensitive changes."
+    },
+    {
+      "name": "perm_camera_reason",
+      "value": "Scan desktop pairing QR codes or capture photos for chat."
+    },
+    { "name": "tab_chat", "value": "Chats" },
+    { "name": "tab_todos", "value": "To-dos" },
+    { "name": "tab_tasks", "value": "Tasks" },
+    { "name": "tab_approvals", "value": "Approvals" },
+    { "name": "tab_devices", "value": "Devices" },
+    {
+      "name": "sms_unsupported_harmony",
+      "value": "HarmonyOS NEXT does not allow third-party apps to read SMS messages."
+    }
+  ]
+}
