@@ -2,7 +2,7 @@
 
 The **Connections** page (bottom left) manages the outside capabilities your Bots can use, all installed on this computer:
 
-- **Apps**: the local calendar, local contacts and so on.
+- **Apps**: the local calendar, local contacts, interface language packs and so on.
 - **MCP**: MCP servers (Model Context Protocol) that add tools.
 - **Skills**: written step-by-step methods a Bot follows when they fit the task.
 - **Knowledge**: an Obsidian vault or Notion, read only by default.
@@ -10,6 +10,7 @@ The **Connections** page (bottom left) manages the outside capabilities your Bot
 On this page:
 
 - [Apps](#apps)
+- [Language packs](#language-packs)
 - [The Add menu](#the-add-menu)
 - [MCP](#mcp)
 - [Skills](#skills)
@@ -26,6 +27,25 @@ On this page:
 Click **Connect** on **Local calendar** (read and create events) or **Local contacts** (find contacts). The data stays on this computer. Once connected, Bots reading or writing events and contacts still go through your permissions, and the local calendar can trigger routines.
 
 **Douyin (read-only)**: built-in connection backed by Douyin's official read-only program; scan a QR code to let Bots read your own videos, captions and favorites. It asks for confirmation before running and removes the program when you disconnect. If a connection has no authentication configured yet, Pi Bot says so clearly instead of prompting sign-in repeatedly.
+
+### Language packs
+
+Besides 中文 and English, Pi Bot can show its interface in other languages through **Language packs**, a built-in app under Connections › Apps (marked **Built in**). You can also reach it from Settings › General › Language & appearance › **Language packs** › **Manage language packs**.
+
+A language pack is a translation file that only changes the text you see. To add a language:
+
+1. Open **Language packs** and choose **Export English text**. Pi Bot saves a JSON file with all the interface text, including the phone app's.
+2. Translate the text in that file (a Bot can do it for you) and set its `locale` to the language's code, for example `ja` for Japanese (not `zh` or `en`).
+3. Choose **Import language pack** and pick the translated file (up to 4 MB). Before importing, Pi Bot shows how much of the interface it translates, and how many lines it will ignore; choose **Import**.
+4. Under **Imported languages**, choose **Use** to switch to it; the one in use is marked **In use**. **Remove** deletes a pack; if it was in use, the interface goes back to following the system language.
+
+Imported languages also appear in the language choices of Settings › General and your avatar menu. A paired phone shows the same language and keeps it while the computer is away.
+
+For safety, wording about approvals, permissions and keys is never replaced: it stays in English, so a bad translation can't make a risky step look harmless. Lines that try to change that wording have no effect, and anything not translated yet, or that doesn't match the original, stays in English.
+
+**Ask Pi instead**: you can tell Pi "switch the interface to Japanese", "import this language pack" (with the file), "remove the Japanese pack" or "make a Korean language pack". Switching between languages that are already imported happens right away. Importing, removing and making a pack each show a card you confirm yourself. To make a pack, Pi translates the English text in batches with the current model; the card shows how many lines, the model, and the estimated tokens and time first, and Pi asks again before importing the finished pack. If you ask for a language that isn't imported yet, Pi says so: import its pack first, or have Pi make one.
+
+> Screenshot to be added: the Language packs panel with an imported language.
 
 ## The Add menu
 

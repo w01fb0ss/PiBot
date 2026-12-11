@@ -1395,6 +1395,9 @@ importers:
       '@pibot/plugins-contract':
         specifier: workspace:0.0.0
         version: link:../plugins-contract
+      '@pibot/protocol-base':
+        specifier: workspace:0.0.0
+        version: link:../protocol-base
       '@pibot/remote-contract':
         specifier: workspace:0.0.0
         version: link:../remote-contract
@@ -1719,6 +1722,9 @@ importers:
       '@pibot/policy':
         specifier: workspace:0.0.0
         version: link:../policy
+      '@pibot/protocol-base':
+        specifier: workspace:0.0.0
+        version: link:../protocol-base
       '@pibot/renderer-kit':
         specifier: workspace:0.0.0
         version: link:../renderer-kit

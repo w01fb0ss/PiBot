@@ -303,6 +303,11 @@ export interface UnattendedAuthorization {
   resumed(context: ToolRunContext, prepared: PreparedTool, isolated: boolean): boolean | undefined;
   /** Public network domains pre-authorized specifically for this routine (never local/private). */
   allowedDomains?(context: ToolRunContext): string[];
+  /**
+   * Access tokens (name + value revision) this routine may use without asking, saved by the
+   * person's "Always allow for this routine". Empty for trials and for a routine that is off.
+   */
+  secretGrants?(context: ToolRunContext): Array<{ name: string; revision: number }>;
   /** Per-routine auto-approve switch and Windows no-sandbox acknowledgement. */
   autoApprove?(context: ToolRunContext): { enabled: boolean; windowsAcknowledged: boolean };
   /** Audit one operation automatically allowed by the routine's auto-approve switch. */
@@ -485,6 +490,7 @@ export type ToolExecutor = (
     approvalId?: string;
     assertCurrent(): void;
     recordInputTranslation?(text: string): void;
+    reportProgress?(summary: string): void;
     /**
      * What this call's own prepare-phase policy hook returned alongside its requests
      * (e.g. which connections were judged). Per call, so concurrent calls cannot see each other.

@@ -13,6 +13,7 @@ const icons: Record<string, IconName> = {
   write_file: "edit",
   edit_file: "edit",
   apply_patch: "edit",
+  trash_file: "trash",
   office_create: "edit",
   office_edit: "edit",
   review_finding: "edit",
@@ -78,6 +79,9 @@ const icons: Record<string, IconName> = {
   pi_repair: "shield",
   settings_read: "settings",
   settings_change: "settings",
+  language_pack_import: "globe",
+  language_pack_remove: "trash",
+  language_pack_create: "globe",
 
   image_generation: "image",
   image_result: "image",

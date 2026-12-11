@@ -8,7 +8,12 @@ import {
 import { phoneToolGroup, phoneTools, runnerToolGroup, runnerTools } from "@pibot/remote-contract";
 import { routineToolGroup, routineTools } from "@pibot/routines-contract";
 import { skillReferenceTools } from "@pibot/skills-contract";
-import { piHealthTools, piManagerTools, piSettingsTools } from "@pibot/teams-contract";
+import {
+  piHealthTools,
+  piLanguagePackTools,
+  piManagerTools,
+  piSettingsTools,
+} from "@pibot/teams-contract";
 
 import { videoToolGroup, videoTools } from "@pibot/videos-contract";
 
@@ -29,6 +34,7 @@ export const capabilityTools = {
   ...piManagerTools,
   ...piHealthTools,
   ...piSettingsTools,
+  ...piLanguagePackTools,
   ...videoTools,
 } as const satisfies Record<string, CapabilityToolSpec>;
 

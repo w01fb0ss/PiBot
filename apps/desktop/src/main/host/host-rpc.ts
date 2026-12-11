@@ -46,6 +46,10 @@ export function registerHostRpc(
     logger: Logger;
     updateProxy?(url: string | null | undefined): Promise<void>;
     openExternal(url: string): Promise<void>;
+    trashPath?(
+      params: HostParams["host.trashPath"],
+      signal: AbortSignal,
+    ): Promise<HostResults["host.trashPath"]>;
     setLoginItem(openAtLogin: boolean): Promise<void>;
     onBusyChange?(busy: boolean): void;
     memoryOllama?(
@@ -333,6 +337,11 @@ export function registerHostRpc(
   handle("host.revealPath", async (params) => {
     await capabilities().revealPath(params);
     return null;
+  });
+  handle("host.trashPath", (params, signal) => {
+    const trash = options.trashPath;
+    if (!trash) throw new RpcError(RpcErrorCodes.unsupported, "trash_unavailable");
+    return trash(params, signal);
   });
   handle("host.attachments.image", async (params) => {
     if (!options.attachments)

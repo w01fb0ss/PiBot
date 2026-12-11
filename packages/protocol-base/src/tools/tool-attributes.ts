@@ -57,6 +57,7 @@ export const KERNEL_TOOL_ATTRIBUTES = {
   browser_diagnostics: { permission: "web" },
   browser_download_list: { permission: "web" },
   browser_inspect: { permission: "web" },
+  browser_keys: { permission: "web" },
   browser_login: { permission: "web" },
   browser_open: { permission: "web" },
   browser_screenshot: { permission: "web", output: "image" },
@@ -67,6 +68,7 @@ export const KERNEL_TOOL_ATTRIBUTES = {
   browser_submit: { permission: "web" },
   browser_tabs: { permission: "web" },
   browser_type: { permission: "web" },
+  browser_upload: { permission: "web" },
   browser_wait: { permission: "web" },
   check_command_propose: {},
   code_map: { permission: "read_file" },
@@ -131,6 +133,7 @@ export const KERNEL_TOOL_ATTRIBUTES = {
   todo_pause: {},
   todo_update: {},
   tool_discover: {},
+  trash_file: { permission: "write_file" },
   // Network state is read-only; a ping is judged by its own local-network card.
   local_network: { readOnly: true },
   ui_action: { permission: "computer" },

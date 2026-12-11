@@ -119,12 +119,19 @@ export class SandboxBlockRegistry {
   systemService(call: { command: string; cwd?: string }) {
     const record = this.records.get(SandboxBlockRegistry.key(call.command, call.cwd));
     if (!record || record.consumed) return undefined;
-    for (const item of record.block.items) {
-      if (item.kind !== "system_service") continue;
+    // A single-service mach-lookup card can only unblock the command when every refused system
+    // service is a rememberable mach-lookup bundle ID (never mach_register, keychain, pasteboard,
+    // or Apple Events; those must offer "run once outside isolation" instead).
+    const systemItems = record.block.items.filter((item) => item.kind === "system_service");
+    if (!systemItems.length) return undefined;
+    let first: string | undefined;
+    for (const item of systemItems) {
+      if (item.rule === "mach_register") return undefined;
       const service = item.rule.includes(".") ? item.rule : item.target;
-      if (rememberableSystemService(service)) return service;
+      if (!service.includes(".") || !rememberableSystemService(service)) return undefined;
+      first ??= service;
     }
-    return undefined;
+    return first;
   }
   repeatCount(call: { command: string; cwd?: string }, block: SandboxBlock) {
     return (

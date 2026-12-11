@@ -98,6 +98,8 @@ export function commandEnvironment(
     TERM: "dumb",
     SHELL: windows ? join(paths[1] as string, "powershell.exe") : "/bin/bash",
     TMPDIR: temp,
+    TMP: temp,
+    TEMP: temp,
     // Git's other global file is $XDG_CONFIG_HOME/git/config, and commands get a per-run
     // XDG folder they can write. Pinning the global file to HOME/.gitconfig (what Git reads anyway)
     // keeps a command from planting hooks/helpers there for a later Git command in the same run.
@@ -105,8 +107,6 @@ export function commandEnvironment(
     ...(windows
       ? {
           SystemRoot: systemRoot,
-          TEMP: temp,
-          TMP: temp,
           USERPROFILE: home,
           // Without PATHEXT PowerShell cannot resolve `git` to git.exe or `npm` to npm.cmd.
           PATHEXT: ".COM;.EXE;.BAT;.CMD",

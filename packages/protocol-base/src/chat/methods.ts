@@ -92,6 +92,18 @@ export const ChatEvents = {
       phase: z.literal("clear"),
     }),
   ]),
+  // A long history is summarized in parts; `current` is the one being worked on. `runId` names the
+  // reply that is waiting for it, `requestId` the user's own request.
+  "chat.compaction": z.strictObject({
+    botId: IdSchema,
+    conversationId: IdSchema,
+    groupId: IdSchema.optional(),
+    threadId: IdSchema.optional(),
+    runId: IdSchema.optional(),
+    requestId: IdSchema.optional(),
+    current: z.number().int().positive(),
+    total: z.number().int().positive(),
+  }),
   "chat.status": z.strictObject({
     botId: IdSchema,
     conversationId: IdSchema,

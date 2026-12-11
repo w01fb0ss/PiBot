@@ -36,6 +36,16 @@ Keys are encrypted with this computer's system secret store (macOS Keychain, Win
 
 Cloud providers (Amazon Bedrock, Azure, Google Vertex AI, Cloudflare) use cloud credentials rather than a single key; fill in the authentication method shown on their page.
 
+### Connect OpenRouter without copying a key
+
+OpenRouter can be connected in one click, here and in the welcome flow:
+
+1. Choose OpenRouter, then **Connect with OpenRouter**.
+2. Your browser opens OpenRouter's authorization page. Sign in and approve. OpenRouter creates an API key named Pi Bot, which is saved encrypted on this computer, and the model list is refreshed.
+3. With a free OpenRouter account, a free model is picked for you; you can change it any time. If OpenRouter says a free model doesn't match your privacy settings, allow free endpoints in OpenRouter's privacy settings.
+
+If the browser doesn't come back to Pi Bot (for example in a virtual machine or remote desktop), open **Browser didn't return to Pi Bot?**, paste the full address from the browser's address bar (it starts with `http://localhost`) or the authorization code, and choose **Finish connecting**. You can still use **Or paste an existing API key** instead.
+
 ## Sign in with a ChatGPT plan
 
 ![The ChatGPT plan selected in the welcome flow](../images/en/welcome-model-chatgpt.png)

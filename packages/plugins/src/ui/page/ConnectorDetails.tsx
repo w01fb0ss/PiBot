@@ -1,3 +1,4 @@
+import { type Language, pickLocalized, toIntlLocale } from "@pibot/i18n";
 import {
   type BuiltinApp,
   CAPABILITIES,
@@ -51,9 +52,9 @@ type Operations = ReturnType<typeof useConnectorOperations>;
 type Tab = "access" | "tools" | "confirm" | "activity" | "advanced";
 const MODES = ["read_write", "always_ask", "read_only"] as const;
 
-function relativeTime(at: string, language: "zh" | "en") {
+function relativeTime(at: string, language: Language) {
   const seconds = Math.round((Date.parse(at) - Date.now()) / 1000);
-  const format = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
+  const format = new Intl.RelativeTimeFormat(toIntlLocale(language), { numeric: "auto" });
   const steps: [Intl.RelativeTimeFormatUnit, number][] = [
     ["second", 60],
     ["minute", 60],
@@ -177,7 +178,7 @@ export function ConnectorDetails({
   const connector = detail.value?.connector;
   const pluginSettings = usePluginSettings(connector?.pluginInstallationId, snapshot);
   const name = connector
-    ? connectorName(connector, catalog.value?.items ?? [], language)
+    ? connectorName(connector, catalog.value?.items ?? [], language, t)
     : t("connectors.title");
   const app = catalog.value?.items.find((row) => row.id === connector?.appId);
   const localApp = app?.category === "local";
@@ -214,7 +215,7 @@ export function ConnectorDetails({
   // just connections, and where a connection overlaps a built-in tool the built-in one is used.
   const overlapNames = suggestedCapabilities.flatMap((capabilityId) => {
     const definition = CAPABILITIES.find(({ id }) => id === capabilityId);
-    return definition?.hasBuiltin ? [definition.name[language]] : [];
+    return definition?.hasBuiltin ? [pickLocalized(definition.name, language)] : [];
   });
   // Restart keeps the connector "stopping" until discovery completes. The
   // operation, rather than that snapshot status, identifies a cancellable start.
@@ -422,8 +423,10 @@ export function ConnectorDetails({
   const alwaysOutside =
     diagnostics.value?.outsideSandbox === "always" || app?.outsideSandbox === "always";
   const outsideNoticeText =
-    detail.value?.outsideSandboxNotice?.[language] ??
-    app?.outsideSandboxNotice?.[language] ??
+    (detail.value?.outsideSandboxNotice
+      ? pickLocalized(detail.value.outsideSandboxNotice, language)
+      : undefined) ??
+    (app?.outsideSandboxNotice ? pickLocalized(app.outsideSandboxNotice, language) : undefined) ??
     t("connectors.outsideSandbox.alwaysFallback", { name });
   const statusChip = connector && (
     <Chip

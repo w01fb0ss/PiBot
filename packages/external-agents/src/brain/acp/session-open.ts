@@ -20,6 +20,8 @@ export interface SessionOpenInput {
   sessionMeta?: Record<string, unknown>;
   /** Pi Bot's default mode when the user picked none (Claude: "default", which asks). */
   defaultMode?: string;
+  /** The model to use when the user picked none, if the agent lists it (DeepSeek Harness). */
+  defaultModel?: string;
   /** The session's `pibot` MCP server; new, loaded and resumed sessions alike. */
   mcpServers?: readonly unknown[];
 }
@@ -145,7 +147,11 @@ export async function openSession(
       .then(() => true, refused("session/set_mode"));
     if (done) session.options = withMode(session.options, mode);
   }
-  const model = input.preferences.model ?? session.pendingModel;
+  const fallback =
+    input.defaultModel && session.options.model?.options.some((o) => o.id === input.defaultModel)
+      ? input.defaultModel
+      : undefined;
+  const model = input.preferences.model ?? session.pendingModel ?? fallback;
   session.pendingModel = undefined;
   // Cursor can open a session before its model list has loaded (an empty list, current ""):
   // the saved model is applied when the agent announces its models, not refused now.

@@ -65,9 +65,10 @@ const LAST_PATH = /(?:^|\s)((?:\/|\.{1,2}\/)?[^\s'"`]*\/[^\s'"`]+)\s*$/;
 // Blocks without a path. Each pattern names one fixed rule; the text is never passed on.
 const SIGNALS: {
   pattern: RegExp;
-  kind: "network" | "system_service";
+  kind: "network" | "system_service" | "other";
   rule: string;
   target?: RegExp;
+  defaultTarget?: string;
 }[] = [
   {
     pattern: /connect to host (\S+) port (\d+): operation not permitted/i,
@@ -86,7 +87,30 @@ const SIGNALS: {
     kind: "system_service",
     rule: "apple_events",
   },
+  {
+    pattern:
+      /MachPortRendezvousServer|mach_port_rendezvous\.cc|bootstrap_check_in[^\n]{0,200}(?:Permission denied|1100|Operation not permitted)/i,
+    kind: "system_service",
+    rule: "mach_register",
+    defaultTarget: "sandbox",
+  },
+  {
+    pattern:
+      /Failed to create [^\n]{0,300}(?:SingletonSocket|SingletonLock|\/tmp\/\.org\.chromium\.|\/tmp\/\.com\.google\.Chrome\.)|(?:SingletonSocket|SingletonLock)[^\n]{0,120}(?:operation not permitted|permission denied)/i,
+    kind: "other",
+    rule: "system_temp",
+    defaultTarget: "sandbox",
+  },
 ];
+// Chromium / Electron abort with SIGTRAP when macOS Seatbelt blocks mach-register. Require both
+// a SIGTRAP crash indicator and Chromium/Electron/Mach-port context within recent lines. No bare
+// "sandbox" or "chrome": any program that traps (Swift fatalError, a failed assertion prints
+// `Trace/BPT trap: 5`) near such a word would be offered a run outside isolation for a crash it
+// has anyway.
+const SIGTRAP_CRASH =
+  /Trace\/BPT trap|(?:exited with|killed by|terminated with|received|signal[:\s]+['"]?)\s*SIGTRAP\b|\bstatus 133\b/i;
+const CHROMIUM_CONTEXT =
+  /\b(?:chromium|electron|remotion|puppeteer|playwright)\b|Google Chrome|Chrome for Testing|chrome_crashpad|browser process|mach_port|MachPortRendezvous|bootstrap_check_in/i;
 // Python names no path for a socket refusal; its traceback shows the call just before.
 const SOCKET_CALL = /\.(?:bind|listen|connect)\(/;
 const BARE_ERRNO = /PermissionError: \[Errno 1\] Operation not permitted\s*$/;
@@ -94,7 +118,7 @@ const WRAP_LINES = 8;
 const MAX_PATHS = 16;
 
 export interface DenialSignal {
-  kind: "network" | "system_service";
+  kind: "network" | "system_service" | "other";
   rule: string;
   target: string;
 }
@@ -127,7 +151,16 @@ export class SandboxDenials {
     if (this.recent.length > WRAP_LINES) this.recent.shift();
     for (const signal of SIGNALS)
       if (signal.pattern.test(value))
-        this.signal(signal.kind, signal.rule, signal.target?.exec(value)?.[1] ?? signal.rule);
+        this.signal(
+          signal.kind,
+          signal.rule,
+          signal.target?.exec(value)?.[1] ?? signal.defaultTarget ?? signal.rule,
+        );
+    if (
+      (SIGTRAP_CRASH.test(value) && this.recent.some((line) => CHROMIUM_CONTEXT.test(line))) ||
+      (CHROMIUM_CONTEXT.test(value) && this.recent.some((line) => SIGTRAP_CRASH.test(line)))
+    )
+      this.signal("system_service", "mach_register", "sandbox");
     if (!DENIAL.test(value)) return;
     if (BARE_ERRNO.test(value) && this.recent.some((line) => SOCKET_CALL.test(line)))
       this.signal("network", "local_bind", "socket");

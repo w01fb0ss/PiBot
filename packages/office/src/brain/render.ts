@@ -27,6 +27,7 @@ export async function renderOffice(input: {
   format: OfficeFormat;
   bytes: Uint8Array;
   revision: string;
+  expectedRevisionMismatch?: boolean;
   pages: number[];
   review: boolean;
   signal: AbortSignal;
@@ -116,6 +117,7 @@ export async function renderOffice(input: {
         format,
         status,
         revision: input.revision,
+        ...(input.expectedRevisionMismatch ? { expectedRevisionMismatch: true } : {}),
         ...check,
         requestedPages: input.pages,
         renderedPages: pages.map(({ page }) => page),

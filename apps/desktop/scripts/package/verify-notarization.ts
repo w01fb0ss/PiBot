@@ -76,14 +76,46 @@ async function checkCode(target: string, kind: "app" | "dmg"): Promise<Check[]> 
   ];
 }
 
+/**
+ * A bridge build (mac-bridge.ts) is signed with the old Apple Development certificate, so it is not
+ * notarized; it passes only if it is validly signed and the notarized app beside it, which stands
+ * for every later release, satisfies its designated requirement.
+ */
+async function checkBridge(app: string, notarized: string): Promise<Check[]> {
+  const codesign = await attempt("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
+  const shown = await attempt("/usr/bin/codesign", ["-d", "-r-", app], 30_000);
+  const requirement = /^designated => (.+)$/m.exec(shown.output)?.[1];
+  const accepts = requirement
+    ? await attempt("/usr/bin/codesign", ["--verify", `-R=${requirement}`, notarized])
+    : { ok: false, output: shown.output };
+  return [
+    {
+      target: APP,
+      check: "codesign --verify --deep --strict",
+      ok: codesign.ok,
+      detail: codesign.output,
+    },
+    {
+      target: APP,
+      check: "bridge accepts the notarized build",
+      ok: accepts.ok,
+      detail: accepts.ok ? "accepted" : accepts.output,
+    },
+  ];
+}
+
 /** The app inside the update zip is what an installed copy swaps in; it must carry the ticket too. */
-async function checkUpdateZip(zip: string): Promise<Check[]> {
+async function checkUpdateZip(zip: string, notarized: string): Promise<Check[]> {
   const folder = await mkdtemp(join(tmpdir(), "pibot-notarization-"));
   try {
     const extracted = await attempt("/usr/bin/ditto", ["-x", "-k", zip, folder], 10 * 60_000);
     if (!extracted.ok || !existsSync(join(folder, APP)))
       return [{ target: basename(zip), check: "extract", ok: false, detail: extracted.output }];
-    return (await checkCode(join(folder, APP), "app")).map((check) => ({
+    const app = join(folder, APP);
+    const bridge = (await signer(app)).startsWith("Apple Development:");
+    if (bridge)
+      console.info(`${basename(zip)} holds the bridge build for older installed releases.`);
+    return (await (bridge ? checkBridge(app, notarized) : checkCode(app, "app"))).map((check) => ({
       ...check,
       target: `${basename(zip)} → ${APP}`,
     }));
@@ -120,7 +152,7 @@ export async function verifyNotarization(directory: string, options: { require?:
   const checks: Check[] = [];
   for (const app of apps) checks.push(...(await checkCode(app, "app")));
   for (const dmg of dmgs) checks.push(...(await checkCode(dmg, "dmg")));
-  for (const zip of zips) checks.push(...(await checkUpdateZip(zip)));
+  for (const zip of zips) checks.push(...(await checkUpdateZip(zip, apps[0] as string)));
   for (const { target, check, ok, detail } of checks) {
     console.info(`${ok ? "PASS" : "FAIL"}  ${target}  ${check}`);
     if (!ok) console.info(`      ${detail.split("\n").join("\n      ")}`);

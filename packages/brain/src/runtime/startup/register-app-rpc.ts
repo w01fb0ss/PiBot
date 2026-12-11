@@ -22,6 +22,7 @@ import type { startBrain } from "../../index.ts";
 import type { SearchService } from "../../integrations/search/search-service.ts";
 import { AppUpdates } from "../../integrations/system/app-updates.ts";
 import { feedbackIssueUrl } from "../../integrations/system/feedback.ts";
+import { LanguagePackService } from "../../integrations/system/language-packs.ts";
 import type { NetworkProxyService } from "../../integrations/system/network-proxy.ts";
 import type { LocalService } from "../../local-service.ts";
 import type { RunRetention } from "../history/run-retention.ts";
@@ -63,6 +64,28 @@ export function registerAppRpc(ctx: StartupContext) {
     platform: ctx.opts.platform,
     arch: process.arch,
     signal: ctx.capabilities.shutdown.signal,
+  });
+  const languagePacks = new LanguagePackService({
+    dataDir: ctx.dataDir,
+    logger: ctx.capabilities.deps.logger,
+  });
+  ctx.handle("languagePacks.list", async () => languagePacks.state());
+  ctx.handle("languagePacks.read", async ({ locale, part }) => languagePacks.read(locale, part));
+  ctx.handle("languagePacks.import", async ({ json, coverage }, context) => {
+    if (context.phone || context.source === "acp")
+      throw new RpcError(RpcErrorCodes.unsupported, "desktop_only");
+    const entry = await languagePacks.import(json, coverage);
+    ctx.peer.emit("languagePacks.changed", await languagePacks.state());
+    return entry;
+  });
+  ctx.handle("languagePacks.remove", async ({ locale }, context) => {
+    if (context.phone || context.source === "acp")
+      throw new RpcError(RpcErrorCodes.unsupported, "desktop_only");
+    await languagePacks.remove(locale);
+    if (ctx.settings.get().language === locale)
+      ctx.peer.emit("settings.changed", ctx.settings.set({ language: "system" }));
+    ctx.peer.emit("languagePacks.changed", await languagePacks.state());
+    return { ok: true as const };
   });
   ctx.handle("app.openFeedback", async (input) => {
     if (!ctx.opts.host.openExternal)

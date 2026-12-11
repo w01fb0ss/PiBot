@@ -4,7 +4,7 @@
 // fields that carry nothing are dropped: null, blank strings, empty arrays, and for ui_action the
 // fields the named `action` never reads. `action` is required and says which form the call takes,
 // so nothing is guessed; the strict schema still checks the result, policy sees the normalised
-// call, and two meaningful values for one choice (keys text + combo) still fail.
+// call. Meaningful keys text + combo is a valid "type, then press" call.
 
 type Args = Record<string, unknown>;
 
@@ -58,14 +58,21 @@ function normalizeUiAction(args: Args): Args {
 }
 
 function normalizeKeys(args: Args): Args {
-  const combo = Array.isArray(args.combo) && args.combo.length > 0;
-  return without(args, (key, value) => {
+  // A placeholder shortcut such as [""] carries no key; keep only the named ones.
+  const keys = Array.isArray(args.combo)
+    ? args.combo.filter((key) => !(typeof key === "string" && !key.trim()))
+    : args.combo;
+  const combo = Array.isArray(keys) && keys.length > 0;
+  const trimmed = without(args, (key, value) => {
     if (key === "app") return false;
     // Whitespace typed next to a shortcut is filler; on its own it is a real space to type.
     if (key === "text") return value === null || value === "" || (combo && !String(value).trim());
-    if (key === "combo") return value === null || (Array.isArray(value) && !value.length);
+    if (key === "combo") return value === null || (Array.isArray(keys) && !keys.length);
     return empty(value);
   });
+  return combo && Array.isArray(args.combo) && keys.length !== args.combo.length
+    ? { ...trimmed, combo: keys }
+    : trimmed;
 }
 
 /**

@@ -47,5 +47,10 @@ export interface PibotAndroidModule {
     senderHint: string | null,
     sinceMs: number,
   ): Promise<{ code: string; senderLast4: string | null } | null>;
+  /** The newest code in the default SMS app's notifications since `sinceMs`; null without access. */
+  recentNotificationCode(
+    senderHint: string | null,
+    sinceMs: number,
+  ): Promise<{ code: string; senderLast4: string | null } | null>;
 }
 export const pibotAndroid = requireOptionalNativeModule<PibotAndroidModule>("PibotAndroid");

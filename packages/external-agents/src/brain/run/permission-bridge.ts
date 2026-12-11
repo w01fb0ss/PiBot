@@ -17,6 +17,7 @@ import {
   type LocalService,
   type ToolRunContext,
 } from "@pibot/brain/kit";
+import type { ExternalAgentId } from "@pibot/external-agents-contract";
 import { externalAgentPermissionDenial } from "@pibot/policy";
 import { BRIDGE_TOOLS } from "../bridge/bridge-tools.ts";
 import { maskAccount } from "../privacy/account-mask.ts";
@@ -233,16 +234,58 @@ const PIBOT_RUN_TITLE =
   /^(?:Run )?(?:mcp_pibot_([a-z_]{1,64})|([a-z_]{1,64}) from MCP server pibot)$/;
 
 /**
- * The Pi Bot bridge tool an agent's step is a call of, as agents name their MCP calls
- * (Codex: rawInput `{ server, tool }` and title `mcp.pibot.<tool>`; Cursor: rawInput
- * `{ providerIdentifier, toolName }`; Claude: `mcp__pibot__<tool>`).
+ * Antigravity 1.5 reports every MCP call as a command titled `MCP Tool <tool>`. The title does not
+ * name the server (another server may have a tool of the same name), so the server comes from its
+ * `call_mcp_tool` arguments. A step that also carries a command or a file is not taken for one.
  */
-function pibotTool(toolCall: {
+export function antigravityMcpCall(toolCall: {
   rawInput?: unknown;
   title?: string | null | undefined;
+}): { server: string; tool: string } | undefined {
+  const raw = toolCall.rawInput as Record<string, unknown> | null | undefined;
+  if (!raw || typeof raw !== "object") return undefined;
+  const server = string(raw.ServerName);
+  const tool = string(raw.ToolName);
+  if (!server || !tool || toolCall.title !== `MCP Tool ${tool}`) return undefined;
+  const others = Object.keys(raw).filter(
+    (key) => !["ServerName", "ToolName", "Arguments"].includes(key),
+  );
+  return others.length ? undefined : { server, tool };
+}
+
+/**
+ * OpenCode titles an MCP call `<server>_<tool>` and names the server nowhere else. Its ask about an
+ * outside folder has the same kind and a title the model writes, but always carries arguments,
+ * while its MCP ask carries none: anything with arguments or a location keeps its card.
+ */
+function openCodeBridgeTitle(toolCall: {
+  rawInput?: unknown;
+  locations?: unknown;
+  title?: string | null | undefined;
   kind?: ToolKind | null | undefined;
-  _meta?: unknown;
 }) {
+  const { rawInput, locations } = toolCall;
+  if (toolCall.kind !== "other" || !rawInput || typeof rawInput !== "object") return undefined;
+  if (Object.keys(rawInput).length || (Array.isArray(locations) && locations.length))
+    return undefined;
+  return /^pibot_([a-z_]{1,64})$/.exec(toolCall.title ?? "")?.[1];
+}
+
+/**
+ * The Pi Bot bridge tool an agent's step is a call of, as agents name their MCP calls
+ * (Codex: rawInput `{ server, tool }` and title `mcp.pibot.<tool>`; Cursor: rawInput
+ * `{ providerIdentifier, toolName }`; Claude: `mcp__pibot__<tool>`; Antigravity and OpenCode: see above).
+ */
+function pibotTool(
+  toolCall: {
+    rawInput?: unknown;
+    locations?: unknown;
+    title?: string | null | undefined;
+    kind?: ToolKind | null | undefined;
+    _meta?: unknown;
+  },
+  agentId?: ExternalAgentId,
+) {
   const raw = toolCall.rawInput as
     | { server?: unknown; tool?: unknown; providerIdentifier?: unknown; toolName?: unknown }
     | null
@@ -260,13 +303,20 @@ function pibotTool(toolCall: {
   // model cannot write. Without that marker the title and rawInput are the only clues, so a step
   // that is a command or file change is never taken for a bridge call (it keeps its own card).
   const run = PIBOT_RUN_TITLE.exec(toolCall.title ?? "");
+  const antigravity = antigravityMcpCall(toolCall);
+  if (antigravity)
+    return antigravity.server === "pibot" && BRIDGE_TOOLS.has(antigravity.tool)
+      ? antigravity.tool
+      : undefined;
   const named = mcpMarked(toolCall._meta, "is_mcp_tool_call")
     ? fromRaw
     : run
       ? (run[1] ?? run[2])
       : toolCall.kind && CHANGES.has(toolCall.kind)
         ? undefined
-        : (fromRaw ?? PIBOT_TITLE.exec(toolCall.title ?? "")?.[1]);
+        : (fromRaw ??
+          PIBOT_TITLE.exec(toolCall.title ?? "")?.[1] ??
+          (agentId === "opencode" ? openCodeBridgeTitle(toolCall) : undefined));
   return named && BRIDGE_TOOLS.has(named) ? named : undefined;
 }
 
@@ -276,9 +326,14 @@ function pibotTool(toolCall: {
  * title stays on the card's detail row. Antigravity's single underscores cannot split a server
  * name from a tool name, so its form is shown as one tool name.
  */
-function plainMcpTitle(title: string, language: "zh" | "en") {
+function plainMcpTitle(
+  title: string,
+  language: "zh" | "en",
+  call?: { server: string; tool: string },
+) {
   const words = (value: string) => value.replace(/[_-]+/g, " ").trim();
   const match =
+    (call ? ["", call.server.slice(0, 64), call.tool.slice(0, 128)] : undefined) ??
     /^(?:Run )?mcp(?:__|\.)([\w-]{1,64})(?:__|\.)([\w.-]{1,128})$/.exec(title) ??
     /^Run ([\w.-]{1,128}) from MCP server ([\w-]{1,64})$/.exec(title)?.slice(0, 3).reverse();
   if (match?.[1] && match[2])
@@ -329,6 +384,8 @@ export class TurnPermissionCalls {
   private readonly bridgeCalls = new Set<string>();
   private capacityReached = false;
 
+  constructor(readonly agentId?: ExternalAgentId) {}
+
   record(update: CallUpdate) {
     const { toolCallId } = update;
     const previous = this.calls.get(toolCallId);
@@ -346,7 +403,7 @@ export class TurnPermissionCalls {
     else if (
       // Cursor names the tool only in a later update; a command or change never becomes one.
       (update.sessionUpdate === "tool_call" || !(kind && CHANGES.has(kind))) &&
-      pibotTool({ ...update, kind: executes ? "execute" : kind })
+      pibotTool({ ...update, kind: executes ? "execute" : kind }, this.agentId)
     )
       this.bridgeCalls.add(toolCallId);
     const status = update.status ?? previous?.status;
@@ -621,8 +678,13 @@ export async function answerPermission(
     300,
   );
   const id = `acp-${requested.toolCallId}`.slice(0, 200);
+  const mcpCall = antigravityMcpCall(requested);
   const cardTitle = (language: "zh" | "en") => {
-    const action = plainMcpTitle(title, language) ?? title;
+    const action = auditText(
+      plainMcpTitle(title, language, mcpCall) ?? title,
+      local.deps.redactor,
+      300,
+    );
     return language === "zh"
       ? `${scope.agentName} 请求：${action || "执行一个操作"}`
       : `${scope.agentName} asks: ${action || "to perform an action"}`;
@@ -631,7 +693,7 @@ export async function answerPermission(
   const bridge =
     !command &&
     !announced?.commandReported &&
-    (!!pibotTool(toolCall) ||
+    (!!pibotTool(toolCall, announcedCalls?.agentId) ||
       (announcedCalls?.isBridge(requested.toolCallId) === true &&
         // Codex's MCP approval names only the call id; its adapter's marker says it is one.
         (mcpMarked(params._meta, "is_mcp_tool_approval") || !CHANGES.has(kind))));

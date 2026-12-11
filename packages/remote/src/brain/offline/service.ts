@@ -95,9 +95,10 @@ export class RemoteOfflineService {
       );
       models.push({
         providerId: candidate.providerId,
-        providerName: (
-          this.models.providerName(candidate.providerId) || candidate.providerId
-        ).slice(0, 200),
+        providerName: (catalog.providerName(candidate.providerId) || candidate.providerId).slice(
+          0,
+          200,
+        ),
         modelId: candidate.modelId,
         modelName: (
           (await this.models.modelName(candidate.providerId, candidate.modelId, catalog)) ||

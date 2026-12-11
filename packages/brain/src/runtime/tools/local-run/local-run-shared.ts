@@ -53,6 +53,7 @@ export function approvalResult<T extends { canRemember?: boolean }>(
 
 export interface State {
   inputTranslation?: string;
+  progressSummary?: string;
   settingsAction?: import("@pibot/protocol-base").ToolSettingsAction;
   timing: ToolTimer;
   call: LocalToolCall;

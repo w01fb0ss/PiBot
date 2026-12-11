@@ -11,7 +11,7 @@ import { rulesGuard, type UserBrowser } from "@pibot/browser/host";
 import { inboxTotal } from "@pibot/client-core";
 import { childNodeRuntime, unpackedPath } from "@pibot/execution";
 import { matchesFileIdentity } from "@pibot/execution/file-identity";
-import { createTranslator, resolveLanguage } from "@pibot/i18n";
+import { createTranslator, resolveLanguage, toBuiltinLanguage } from "@pibot/i18n";
 import { detectKnowledge, openKnowledgeNote } from "@pibot/plugins/host";
 import {
   BackgroundBrainReplySchema,
@@ -46,6 +46,7 @@ import { registerHostRpc } from "../host/host-rpc.ts";
 import { trashKnowledgeNote } from "../host/knowledge-trash.ts";
 import { trashOnLinux } from "../host/linux-trash.ts";
 import { memoryOllamaApplication } from "../host/ollama-application.ts";
+import { trashHostPath } from "../host/trash-path.ts";
 import { createLinkBridge } from "../link-bridge/index.ts";
 import { desktopRegistrationSkipReason } from "../window/login-item-scope.ts";
 import { createBackgroundControl } from "./background-control.ts";
@@ -122,7 +123,7 @@ export function startBrainHost(options: BrainHostOptions) {
     },
   });
   const systemLocale = options.systemLocale ?? app.getLocale();
-  let language: "zh" | "en" = resolveLanguage("system", systemLocale);
+  let language: "zh" | "en" = toBuiltinLanguage("system", systemLocale);
   let mainPeer: MainPeer | undefined;
   const requirePeer = () => {
     if (!mainPeer) throw new RpcError(RpcErrorCodes.closed, "brain_disconnected");
@@ -162,8 +163,31 @@ export function startBrainHost(options: BrainHostOptions) {
     }),
     ...nativeHost,
     logger: options.logger,
-    fallback: (botId, runId) =>
-      void mainPeer?.call("browserExtension.fallback", { botId, runId }).catch(() => undefined),
+    fallback: (botId, runId, reason) => {
+      if (!mainPeer) {
+        options.logger.warn(
+          JSON.stringify({ module: "browser-extension", event: "fallback_unsent", botId, runId }),
+        );
+        return;
+      }
+      // The notice is a side line in the chat; a failure must not fail the page step, but it is
+      // logged so a missing line can be traced.
+      mainPeer
+        .call("browserExtension.fallback", { botId, runId, ...(reason ? { reason } : {}) })
+        .catch((error: unknown) =>
+          options.logger.warn(
+            JSON.stringify({
+              module: "browser-extension",
+              event: "fallback_failed",
+              botId,
+              runId,
+              reason: reason ?? null,
+              code: error instanceof RpcError ? error.code : null,
+              message: error instanceof RpcError ? error.message : "internal",
+            }),
+          ),
+        );
+    },
     changed: () => undefined,
   }).then(
     (value) => {
@@ -178,13 +202,15 @@ export function startBrainHost(options: BrainHostOptions) {
   const userBrowserPort: UserBrowser = {
     extension: () => userBrowser?.extension(),
     browserId: () => userBrowser?.browserId?.(),
+    connection: () => userBrowser?.connection?.(),
+    needsApproval: () => userBrowser?.needsApproval?.() ?? false,
     record: (input) =>
       mainPeer?.call("browserExtension.record", input).then(() => undefined) ?? Promise.resolve(),
     ensureConnected: (signal) => userBrowser?.ensureConnected?.(signal) ?? Promise.resolve(false),
     supported: () => userBrowser?.supported() ?? false,
     navigation: async (rules, href, request) =>
       (await userBrowserReady)?.navigation(rules, href, request) ?? { kind: "site", url: href },
-    fallback: (botId, runId) => userBrowser?.fallback(botId, runId),
+    fallback: (botId, runId, reason) => userBrowser?.fallback(botId, runId, reason),
     takeStop: (botId) => userBrowser?.takeStop?.(botId) ?? false,
     status: async () =>
       (await userBrowserReady)?.status() ?? {
@@ -409,6 +435,17 @@ export function startBrainHost(options: BrainHostOptions) {
         if (options.gui) await options.gui.call("gui.openExternal", { url });
         else await shell.openExternal(url);
       },
+      trashPath: (params, signal) =>
+        trashHostPath(
+          params,
+          signal,
+          app.getPath("home"),
+          (path) => shell.trashItem(path),
+          process.platform === "linux"
+            ? (path) =>
+                trashOnLinux(path, app.getPath("home"), options.originalEnv.XDG_DATA_HOME, signal)
+            : undefined,
+        ),
       setLoginItem: loginItem,
       onBusyChange: (busy) => watchdog.setBusy(busy),
       attachments,
@@ -610,7 +647,10 @@ export function startBrainHost(options: BrainHostOptions) {
       ) {
         const settings = SettingsSchema.safeParse(message.settings);
         if (settings.success) {
-          language = resolveLanguage(settings.data.language, systemLocale);
+          language = toBuiltinLanguage(
+            resolveLanguage(settings.data.language, systemLocale),
+            systemLocale,
+          );
           options.onSettings(settings.data);
         }
       }

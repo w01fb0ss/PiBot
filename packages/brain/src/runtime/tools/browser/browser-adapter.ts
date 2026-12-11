@@ -57,12 +57,23 @@ export function createBrowserToolPort(run: LocalRun): BrowserToolPort {
       );
     },
     action: async (input, signal) => {
-      const result = await service().action(
-        context.botId,
-        input as BrowserActionInput,
-        signal,
-        context.runId,
-      );
+      const triedUserBrowser = () => {
+        context.browserFailures ??= {};
+        context.browserFailures.userBrowserTried = true;
+      };
+      if (input.tool === "browser_open" && input.args.userBrowser) triedUserBrowser();
+      const result = await service()
+        .action(context.botId, input as BrowserActionInput, signal, context.runId)
+        .catch((error: unknown) => {
+          // The extension cannot do this step: computer use on that browser is the way on.
+          if (
+            error instanceof RpcError &&
+            (error.message === "browser_extension_update_required" ||
+              error.message === "browser_user_browser_step_unsupported")
+          )
+            triedUserBrowser();
+          throw error;
+        });
       if (["browser_network", "browser_request", "browser_secret"].includes(input.tool)) {
         const args = input.args as {
           origin?: string;

@@ -35,6 +35,14 @@ export interface PhoneSmsSource {
     waitMs: number,
     signal: AbortSignal,
   ): Promise<PhoneSmsCode>;
+  /**
+   * A code that arrived just before the request (the page sends the SMS first), from the inbox
+   * when READ_SMS is on, else from the SMS app's notifications when that category is on.
+   */
+  lookBack?(
+    senderHint: string | undefined,
+    sources: { inbox: boolean; notifications: boolean },
+  ): Promise<PhoneSmsCode | null>;
   /** READ_SMS fallback: newest code of the last 10 minutes, polling until `waitMs` passes. */
   scanRecent(
     senderHint: string | undefined,
@@ -153,9 +161,19 @@ export function phoneDataHandler(deps: PhoneDataDeps): DesktopCallHandler {
       return refuse("sms_code", "phone_permission_denied");
     waiting = true;
     try {
-      const code = caps.consent
-        ? await deps.sms.waitConsent(input.senderHint, input.waitMs, signal)
-        : await deps.sms.scanRecent(input.senderHint, input.waitMs, signal);
+      // Google's consent sheet only sees messages that arrive after it starts listening.
+      const earlier = caps.consent
+        ? await deps.sms.lookBack?.(input.senderHint, {
+            inbox: fallback && caps.readSms === "granted",
+            notifications: prefs.notifications,
+          })
+        : undefined;
+      signal.throwIfAborted();
+      const code =
+        earlier ??
+        (caps.consent
+          ? await deps.sms.waitConsent(input.senderHint, input.waitMs, signal)
+          : await deps.sms.scanRecent(input.senderHint, input.waitMs, signal));
       await note("sms_code", 1, "allowed");
       return code;
     } catch (error) {

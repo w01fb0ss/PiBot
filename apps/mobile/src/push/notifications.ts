@@ -31,16 +31,15 @@ export function pushAvailability(): PushAvailability {
   return isDevice ? "ready" : "unsupported";
 }
 /** Needs notification permission already granted (local.ts asks for it). */
-export async function expoPushToken(signal: AbortSignal) {
+export async function expoPushToken() {
   const id = projectId();
   if (!id || pushAvailability() !== "ready") throw new Error("push_unavailable");
   if (Platform.OS === "android" && pibotAndroid && !(await pibotAndroid.googleServicesAvailable()))
     throw new Error("push_unavailable");
   const token = await nativeWait(
     Notifications.getExpoPushTokenAsync({ projectId: id }),
-    signal,
-    20_000,
+    new AbortController().signal,
+    30_000,
   );
-  signal.throwIfAborted();
   return token.data;
 }

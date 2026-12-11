@@ -9,7 +9,7 @@ import {
   type ToolPaths,
 } from "@pibot/client-core";
 import { AgentReplyFacts } from "@pibot/external-agents/ui";
-import { agentTurnFacts } from "@pibot/external-agents-contract";
+import { agentProviderKeyText, agentTurnFacts } from "@pibot/external-agents-contract";
 import {
   AGENT_SETUP_ERROR_CODES,
   answeredOnPhone,
@@ -291,6 +291,8 @@ export const ChatMessage = memo(function ChatMessage({
   const permissionFailure = failureCode === "permission_denied";
   const providerFailure = failureCode && providerFailureText(message, t);
   const failed = !!failureCode;
+  // An agent whose model provider has no key saved in the agent: what to set up, and where.
+  const agentProviderKey = failed ? agentProviderKeyText(agentTurnFacts(message.usage)) : undefined;
   const interrupted = interruptedMessage(message);
   const stoppedGroupCause =
     imageActor?.groupId &&
@@ -529,13 +531,15 @@ export const ChatMessage = memo(function ChatMessage({
             <p>
               {permissionFailure
                 ? chatPermissionFailureText(message.usage, !!agentFacts, t)
-                : failureCode === "secrets_unavailable"
-                  ? t(keychainShortKey())
-                  : failureCode === "image_unsupported" && (agentFacts || bot?.kind === "agent")
-                    ? t("errors.agentImageUnsupported", {
-                        agent: agentFacts?.name ?? bot?.name ?? "",
-                      })
-                    : t(`errors.${failureCode ?? "internal"}`)}
+                : agentProviderKey
+                  ? t(agentProviderKey.key, agentProviderKey.values)
+                  : failureCode === "secrets_unavailable"
+                    ? t(keychainShortKey())
+                    : failureCode === "image_unsupported" && (agentFacts || bot?.kind === "agent")
+                      ? t("errors.agentImageUnsupported", {
+                          agent: agentFacts?.name ?? bot?.name ?? "",
+                        })
+                      : t(`errors.${failureCode ?? "internal"}`)}
             </p>
             {(providerFailure || agentFacts?.errorDetail) && (
               <details className={styles.errorDetails}>

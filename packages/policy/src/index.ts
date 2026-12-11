@@ -57,6 +57,7 @@ export { agentLaunchPolicy } from "./core/agent-launch.ts";
 export { commandLiteralPaths } from "./core/command-path-risk.ts";
 export {
   BOT_SEND_CONFIRMATION_REASON,
+  LANGUAGE_PACK_CONFIRM,
   PRIVATE_NETWORK_REASON,
   SETTINGS_SECURITY_CONFIRM,
   WINDOWS_ORDINARY_COMMAND,
@@ -161,7 +162,11 @@ export {
 } from "./paths/paths.ts";
 export { protectedPaths } from "./paths/protected-paths.ts";
 export { browserSecretPolicy } from "./secrets/browser-secret-policy.ts";
-export { type SecretUsePolicyInput, secretUsePolicy } from "./secrets/secret-use.ts";
+export {
+  SECRET_ROUTINE_GRANT_MATCHED,
+  type SecretUsePolicyInput,
+  secretUsePolicy,
+} from "./secrets/secret-use.ts";
 export { secretWriteOutDenied } from "./secrets/secret-write-out.ts";
 export {
   browserPrivateNetworkHost,

@@ -69,7 +69,7 @@ export async function clickPoint(cdp: Cdp, { x, y }: { x: number; y: number }) {
     await cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
 }
 
-const SECRET_FIELD = `function () {
+export const SECRET_FIELD = `function () {
   return this instanceof HTMLInputElement &&
     (this.type === "password" || /(password|one-time-code|cc-number|cc-csc|cc-exp)/i.test(this.autocomplete || ""));
 }`;

@@ -4,15 +4,23 @@
 // folder, reads nothing Pi Bot protects except the exact exceptions below, and reaches only its
 // own service. The agent's own sandbox is off (macOS cannot nest Seatbelt; Linux bwrap
 // cannot create a user namespace inside SRT), so this boundary must start or nothing runs.
-import { realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 import { SandboxRuntimeConfigSchema } from "@anthropic-ai/sandbox-runtime/dist/sandbox/sandbox-config.js";
-import { canonicalPath, checkedRoot, denyTargets, within } from "../core/paths.ts";
+import {
+  canonicalPath,
+  checkedRoot,
+  denyTargets,
+  samePathSpelling,
+  within,
+} from "../core/paths.ts";
 import { ExecError } from "../core/types.ts";
 import { gitDefaultWriteDenies, gitMetadataWriteDenies } from "../git/git-init-sandbox.ts";
 import { linuxGitWriteDenies } from "../git/git-protected-paths.ts";
-import { bundledNodePath } from "../runtime/child-node.ts";
+import { bundledNodePath, childNodeRuntime, unpackedPath } from "../runtime/child-node.ts";
 import { createSandboxDependencies, SAFE_SYSTEM_SERVICES } from "../sandbox/sandbox-config.ts";
 import { sensitiveReadBoundary } from "../sandbox/sensitive-paths.ts";
 import { commandTempBoundary } from "../sandbox/temp-boundary.ts";
@@ -34,6 +42,8 @@ const EXCEPTIONS: Readonly<Record<string, "readWrite" | "readOnly">> = {
   // servers and plugins there run later outside any sandbox). The rest of ~/.gemini stays hidden.
   ".gemini/antigravity-cli": "readWrite",
   ".gemini/config": "readOnly",
+  // DeepSeek Harness: its profiles, sessions and saved DeepSeek key.
+  ".dsh": "readWrite",
   // The login keychain file only, never the Keychains folder (Claude and Cursor keep
   // their token there). Note: securityd then serves every item this program's ACL allows.
   "Library/Keychains/login.keychain-db": "readOnly",
@@ -152,18 +162,65 @@ function bridgeAllowance(
 }
 
 /**
- * The folders of the relay program, read-only. Only Pi Bot's own packaged files qualify: each must
- * resolve inside the packaged resources (or, running from the workspace, be one of its files),
- * so no caller-supplied path can open a folder.
+ * The exact relay files Pi Bot itself uses outside a packaged resources folder (unpackaged
+ * `pnpm dev` and workspace plain-Node runs): the resolved child Node executable and Pi Bot's own
+ * `pibot-mcp-bridge` entry. Packaged Electron (`source: "bundled"`) returns nothing here.
  */
-async function bridgeRelayReads(bridge: AgentBridgeEndpoint | undefined, resourcesDir?: string) {
+async function knownDevRelayFiles(): Promise<string[]> {
+  let runtime: ReturnType<typeof childNodeRuntime>;
+  try {
+    runtime = childNodeRuntime();
+  } catch {
+    // No helper Node: nothing is opened, and the relay check below refuses the files.
+    return [];
+  }
+  if (runtime.source === "bundled") return [];
+  const candidates = [
+    runtime.executable,
+    unpackedPath(fileURLToPath(new URL("./pibot-mcp-bridge.js", import.meta.url))),
+    fileURLToPath(
+      new URL("../../../external-agents/src/bridge/pibot-mcp-bridge.ts", import.meta.url),
+    ),
+    fileURLToPath(
+      new URL("../../../../apps/desktop/out/main/pibot-mcp-bridge.js", import.meta.url),
+    ),
+  ];
+  const resolved = await Promise.all(
+    candidates.map((candidate) => realpath(candidate).catch(() => undefined)),
+  );
+  return [...new Set(resolved.filter((file): file is string => file !== undefined))];
+}
+
+/**
+ * The folders of the relay program, read-only. In a packaged build, every file must resolve inside
+ * the packaged resources folder. In unpackaged dev/workspace runs (where `resourcesDir` is either
+ * absent or holds only dev native assets like ripgrep/wasm without the bundled helper Node), only
+ * Pi Bot's own resolved child Node and `pibot-mcp-bridge` entry qualify, so no caller-supplied
+ * path can open an arbitrary folder.
+ */
+async function bridgeRelayReads(
+  bridge: AgentBridgeEndpoint | undefined,
+  resourcesDir: string | undefined,
+  platform: NodeJS.Platform,
+) {
   if (!bridge?.relay?.length) return [];
   const resources = resourcesDir ? await realpath(resourcesDir) : undefined;
+  const packagedResources =
+    resources !== undefined &&
+    (await access(
+      bundledNodePath(resources, platform),
+      platform === "win32" ? constants.R_OK : constants.X_OK,
+    )
+      .then(() => true)
+      .catch(() => false));
+  const devFiles = packagedResources ? [] : await knownDevRelayFiles();
   const folders: string[] = [];
   for (const file of bridge.relay) {
     if (!isAbsolute(file)) throw new ExecError("invalid_input");
     const real = await realpath(file);
-    if (resources && !within(resources, real)) throw new ExecError("invalid_input");
+    const insideResources = resources !== undefined && within(resources, real);
+    const knownDev = devFiles.some((allowed) => samePathSpelling(allowed, real));
+    if (!insideResources && !knownDev) throw new ExecError("invalid_input");
     folders.push(dirname(real));
   }
   return [...new Set(folders)];
@@ -273,7 +330,7 @@ export async function externalAgentSandboxConfig(
   if (domains.some((domain) => !DOMAIN.test(domain))) throw new ExecError("invalid_input");
   const bridge = bridgeAllowance(input.platform, input.bridge, [...roots, ...writable]);
   if (bridge.domain) domains.push(bridge.domain);
-  const relayReads = await bridgeRelayReads(input.bridge, input.resourcesDir);
+  const relayReads = await bridgeRelayReads(input.bridge, input.resourcesDir, input.platform);
   input.signal.throwIfAborted();
 
   // OS temp and Pi Bot's exec temp are unreadable (other runs' namespaces, other agents' private

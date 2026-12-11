@@ -486,6 +486,85 @@ export async function prepareRequestFacts(
     kind: request.category === "write_file" ? "write" : "read",
     value: path.path,
   });
+  if (request.category === "write_file" && request.trash) {
+    const lexical = pathApi(context.platform).resolve(
+      context.cwd,
+      expandHome(request.path, context.home),
+    );
+    const workplaceRoots = [
+      ...new Set([
+        ...context.roots,
+        ...(input.boundary?.readRoots ?? []),
+        ...(input.boundary?.writeRoots ?? []),
+      ]),
+    ];
+    if (
+      workplaceRoots.some(
+        (root) =>
+          containsPath(path.path, root, context.platform) ||
+          containsPath(lexical, root, context.platform),
+      )
+    )
+      return {
+        result: deny(result, "trash_workplace_root_denied", trace),
+        incomplete: false,
+      };
+    if (
+      /(?:^|[\\/])\.git(?:[\\/]|$)/i.test(path.path) ||
+      /(?:^|[\\/])\.git(?:[\\/]|$)/i.test(lexical)
+    )
+      return { result: deny(result, "protected_path", trace), incomplete: false };
+    const sensitiveTrash = input.sensitiveReadRoots?.find(
+      (root) =>
+        containsPath(root, path.path, context.platform) ||
+        containsPath(path.path, root, context.platform) ||
+        containsPath(root, lexical, context.platform) ||
+        containsPath(lexical, root, context.platform),
+    );
+    if (sensitiveTrash) return { result: deny(result, "protected_path", trace), incomplete: false };
+    if (input.botData) {
+      const touches = (root: string) =>
+        containsPath(root, path.path, context.platform) ||
+        containsPath(path.path, root, context.platform) ||
+        containsPath(root, lexical, context.platform) ||
+        containsPath(lexical, root, context.platform);
+      const within = (root: string) =>
+        containsPath(root, path.path, context.platform) ||
+        containsPath(root, lexical, context.platform);
+      const roots = (
+        await Promise.all(
+          input.botData.roots.map(async (root) => (await canonicalPath(root, context)).path),
+        )
+      ).filter((root) => root);
+      const allowed = (
+        await Promise.all(
+          input.botData.allowed.map(async (root) => (await canonicalPath(root, context)).path),
+        )
+      ).filter((root) => root);
+      if (
+        roots.some(touches) &&
+        (!allowed.some(within) ||
+          allowed.some(
+            (root) =>
+              containsPath(path.path, root, context.platform) ||
+              containsPath(lexical, root, context.platform),
+          ))
+      )
+        return { result: deny(result, "protected_path", trace), incomplete: false };
+    }
+    if (path.root) {
+      const root = path.root;
+      const extra = input.protectedWriteRoots
+        ? (await input.protectedWriteRoots(context.signal)).filter(
+            (entry) => !containsPath(entry, root, context.platform),
+          )
+        : [];
+      const protection = await protectedPaths(context, extra);
+      if (protection.covers(path.path) || protection.covers(lexical))
+        return { result: deny(result, "protected_path", trace), incomplete: false };
+    }
+    result.facts.push({ kind: "warning", value: "move_to_trash" });
+  }
   if (result.category === "read_ai_config") return { result, incomplete: false };
   if (request.category !== "write_file") {
     for (const root of input.skillsRoots ?? (input.skillsRoot ? [input.skillsRoot] : [])) {
@@ -521,7 +600,11 @@ export async function prepareRequestFacts(
     result.decision !== "deny" &&
     ((path.root &&
       !input.boundary.writeRoots.some((r) => containsPath(r, path.path, context.platform))) ||
-      input.boundary.denyWriteRoots.some((r) => containsPath(r, path.path, context.platform)))
+      input.boundary.denyWriteRoots.some(
+        (r) =>
+          containsPath(r, path.path, context.platform) ||
+          (request.trash === true && containsPath(path.path, r, context.platform)),
+      ))
   )
     deny(result, "readonly_workplace", trace);
   // An outside write is allowed once and never becomes a reusable folder grant.

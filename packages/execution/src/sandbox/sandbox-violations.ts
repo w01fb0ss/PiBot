@@ -6,6 +6,7 @@ import { isIP } from "node:net";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { within } from "../core/paths.ts";
 import type { SandboxBlockItem } from "../core/types.ts";
+import { tempReadItem } from "./sandbox-temp-items.ts";
 import { CREDENTIAL_STORES } from "./sensitive-paths.ts";
 
 /** Seatbelt detail: `ls(88342) deny(1) file-read-metadata /Users/x/.aws`. */
@@ -53,6 +54,8 @@ export interface ViolationContext {
   homes: readonly string[];
   /** Literal read denies of this call (canonical). */
   denyRead: readonly string[];
+  /** Canonical OS temp roots (`/private/tmp`, `/private/var/folders/.../T`), if any. */
+  tempRoots?: readonly string[];
   platform: NodeJS.Platform;
   quietLoginKeychainMetadata?: boolean;
   /** Write classification shared with the output-candidate path. */
@@ -123,6 +126,8 @@ function seatbelt(detail: string, context: ViolationContext): ViolationItem | un
       )
     )
       return undefined;
+    const temp = tempReadItem(target, context);
+    if (temp) return temp;
     return { item: readItem(target, context), strong: true };
   }
   if (operation.startsWith("file-write")) {
@@ -148,6 +153,16 @@ function seatbelt(detail: string, context: ViolationContext): ViolationItem | un
       target,
     };
     return { item, strong: false };
+  }
+  if (operation === "mach-register") {
+    // Chromium / Electron register a MachPortRendezvousServer port via bootstrap_check_in at start
+    // and abort with SIGTRAP when Seatbelt denies mach-register. Never open mach-register globally
+    // in the default sandbox or via a mach-lookup card: classify it so Pi Bot surfaces the reason
+    // and routes to explicit user-confirmed "run once outside isolation".
+    return {
+      item: { kind: "system_service", rule: "mach_register", target: "sandbox" },
+      strong: target.includes("MachPortRendezvousServer"),
+    };
   }
   if (operation === "mach-lookup") {
     if (!SERVICE.test(target)) return undefined;

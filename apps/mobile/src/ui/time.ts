@@ -1,3 +1,4 @@
+import { toIntlLocale } from "@pibot/i18n";
 import { useLanguage, useText } from "../runtime/context.tsx";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -8,7 +9,7 @@ function startOfDay(date: Date) {
 export function useTimeText() {
   const t = useText(),
     language = useLanguage();
-  const locale = language === "zh" ? "zh-CN" : "en";
+  const locale = toIntlLocale(language);
   const clock = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
   const list = (iso: string, now = new Date()) => {
     const date = new Date(iso);

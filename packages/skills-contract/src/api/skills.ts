@@ -275,9 +275,10 @@ export type SkillCatalogItem = z.output<typeof SkillCatalogItemSchema>;
  */
 export function skillLabels(
   skill: { name: string; description: string; builtinLabels?: SkillLabels },
-  language: "zh" | "en",
+  language: string,
 ): { name: string; description: string } {
-  return skill.builtinLabels?.[language] ?? { name: skill.name, description: skill.description };
+  const builtin = language.toLowerCase().startsWith("zh") ? "zh" : "en";
+  return skill.builtinLabels?.[builtin] ?? { name: skill.name, description: skill.description };
 }
 const skillSecretBinding = z.strictObject({
   variable: SecretNameSchema,

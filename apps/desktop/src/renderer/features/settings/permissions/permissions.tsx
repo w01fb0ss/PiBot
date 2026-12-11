@@ -10,15 +10,17 @@ import {
   SettingsLinkRow,
   SettingsPage,
   SettingsSection,
+  useSettings,
   useT,
 } from "@pibot/renderer-kit";
-import { Button } from "@pibot/ui";
+import { Button, Icon } from "@pibot/ui";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { CommandProtectionCard } from "./CommandProtectionCard.tsx";
 import { DockerPermissions } from "./docker-permissions.tsx";
 import { AllowedDomains, CommandNetworkRows } from "./network-permissions.tsx";
 import { PathPermissions } from "./path-permissions.tsx";
 import { LevelRow } from "./permission-operations.tsx";
+import permissionStyles from "./permissions.module.css";
 import { SandboxOutsideCommandsRow, StrictSandboxRow } from "./sandbox-escape.tsx";
 import { SandboxRemembered } from "./sandbox-remembered.tsx";
 import { SshHosts } from "./ssh-hosts.tsx";
@@ -37,8 +39,15 @@ type SubPage = "sandbox" | "ssh" | "domains" | "accounts" | "direct-runs";
  * open as second-level pages, so each function shows in exactly one place.
  */
 export function PermissionsSettings({ target }: { target?: "passwords" | "direct-runs" }) {
-  const t = useT();
+  const { t, language } = useSettings();
   const settings = usePermissions();
+  const externalLanguagePackActive = language !== "zh" && language !== "en";
+  const lockNotice = externalLanguagePackActive ? (
+    <p role="note" className={permissionStyles.languageLockNotice}>
+      <Icon name="shield" size={14} />
+      <span>{t("languagePacks.lockNotice")}</span>
+    </p>
+  ) : null;
   const [sub, setSub] = useState<SubPage | undefined>(target === "passwords" ? "accounts" : target);
   const root = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each page switch starts at the top.
@@ -72,6 +81,7 @@ export function PermissionsSettings({ target }: { target?: "passwords" | "direct
       <SettingsBack label={t("settings.permissions")} onClick={() => setSub(undefined)} />
       <h2 className={layoutStyles.subTitle}>{title}</h2>
       {lead && <p className={layoutStyles.lead}>{lead}</p>}
+      {lockNotice}
       {body}
     </div>
   );
@@ -126,6 +136,7 @@ export function PermissionsSettings({ target }: { target?: "passwords" | "direct
   return (
     <div ref={root}>
       <SettingsPage lead={t("permissions.note")}>
+        {lockNotice}
         {status}
         {data && settings.global && (
           <>

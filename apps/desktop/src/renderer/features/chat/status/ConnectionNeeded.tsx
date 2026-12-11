@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import type { ChatNotice, ConnectionAvailability, ConnectionTarget } from "@pibot/protocol";
 import { connectionNeedsUser } from "@pibot/protocol";
 import { useNavigation, useRpc, useRpcEvent, useSettings } from "@pibot/renderer-kit";
@@ -83,7 +84,7 @@ export function ConnectionNeeded({
       : value.reason === "not_connected" || value.reason === "error"
         ? "connect"
         : "settings";
-  const name = value.name[language];
+  const name = pickLocalized(value.name, language);
   return (
     <section className={styles.card} aria-label={t(`connectors.reason.${reasonKey}`, { name })}>
       <div className={styles.cardHead}>

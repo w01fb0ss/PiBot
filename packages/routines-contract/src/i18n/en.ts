@@ -39,6 +39,9 @@ export const routinesEn = {
     "None yet. On the first run, you'll be asked once for each action; choosing “Always allow for this routine” saves it here so scheduled runs won't ask again.",
   "routines.canDo.learnedHint": "Saved when you chose “Always allow for this routine”",
   "routines.canDo.scriptHint": "Will ask again if the script content changes",
+  "routines.canDo.secretGrant": "Use access token {name}",
+  "routines.canDo.secretHint":
+    "Saved when you chose “Always allow for this routine”; asks again if the token’s value changes",
   "routines.canDo.revoke": "Revoke",
   "routines.canDo.revokeShort": "Revoke",
   "routines.canDo.nonRememberableTitle": "Operations that can never be remembered",
@@ -152,6 +155,7 @@ export const routinesEn = {
   "routines.scope.apps": "Operate app(s): {apps}",
   "routines.scope.connector": "Use connected app {connector}",
   "routines.scope.sendTarget": "Send to {target} via {tool}",
+  "routines.scope.secrets": "Use token {names} (asks again if a value changes)",
   "routines.blockedSteps.title": "{count} step(s) skipped after unanswered approval",
   "routines.blockedSteps.note":
     "Remaining independent work continued; you can allow and rerun each blocked step individually.",

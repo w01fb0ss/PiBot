@@ -1,6 +1,13 @@
 import { explainPolicyResult } from "../core/explain.ts";
 import type { PolicyResult } from "../core/types.ts";
 
+/**
+ * Every secret use matched a token grant of the routine this unattended run belongs to (same name
+ * and same value revision). Routine auto-approve looks for exactly this step: a Bot's chat grant
+ * never answers for a routine.
+ */
+export const SECRET_ROUTINE_GRANT_MATCHED = "secret_routine_grant_matched";
+
 export interface SecretUsePolicyInput {
   /**
    * `command`: the Bot injects the secrets into a command it wrote. `connector_config`: the
@@ -10,6 +17,12 @@ export interface SecretUsePolicyInput {
   uses: Array<{ name: string; revision: number }>;
   /** Every use is covered by a live per-secret grant of this Bot. */
   granted: boolean;
+  /**
+   * Every use is covered by a token grant of the running routine with the same value revision.
+   * Maintainers 2026-12-09: "Always allow for this routine" on a card whose command used tokens
+   * lets that routine use the same tokens again until their values change.
+   */
+  routineGranted?: boolean;
   yolo: boolean;
   /** Remembering secrets is offered only outside routines and never for a dangerous call. */
   rememberable: boolean;
@@ -32,13 +45,19 @@ export function secretUsePolicy(result: PolicyResult, input: SecretUsePolicyInpu
     {
       ...result,
       secretUses: input.uses,
-      decision: !input.granted && !input.yolo ? "ask" : result.decision,
+      decision: !input.granted && !input.routineGranted && !input.yolo ? "ask" : result.decision,
       canRemember: false,
       canRememberSecrets: input.rememberable,
       // No programs grant may survive into a combined secret approval.
       grantScope: undefined,
     },
     "secret",
-    input.granted ? "secret_grant_matched" : input.yolo ? "secret_yolo" : "secret_grant_required",
+    input.routineGranted
+      ? SECRET_ROUTINE_GRANT_MATCHED
+      : input.granted
+        ? "secret_grant_matched"
+        : input.yolo
+          ? "secret_yolo"
+          : "secret_grant_required",
   );
 }

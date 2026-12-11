@@ -262,6 +262,9 @@ function GroupPlanContent({
             </ListCard>
           </>
         )}
+        {step.mark === "done" && !!step.files.length && (
+          <SheetText text={shared("group.plan.outputs", { files: step.files.join(" · ") })} />
+        )}
         <StepResult groupId={page.scope.id} step={step} />
         {progress && !progress.collaboration && runtime.supportsGroupEvidence() ? (
           <>

@@ -167,7 +167,8 @@ export async function sortUserMemories(
           JSON.stringify(sameContent.parse(original)) !== JSON.stringify(sameContent.parse(note))
         )
           continue;
-        const created = proposeScopeMove(memory, db, note);
+        // Owner-started: moves that failed to confirm may be offered again.
+        const created = proposeScopeMove(memory, db, note, true);
         proposals += created;
         if (created) moves++;
       }

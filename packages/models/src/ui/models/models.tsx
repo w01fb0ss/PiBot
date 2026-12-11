@@ -195,12 +195,15 @@ export function ModelsSettings({
   const inDetail = Boolean(chosenIdentity || activeSubPage);
   // A saved model that has left the catalog cannot be tested; fall back to the provider default for
   // both the request and the label so they always name the same model.
-  const testModelId = resolveTestModelId({
-    providerId: chosen?.id,
-    models: allModels,
-    defaultModel: settings?.defaultModel,
-    mainBot: pi,
-  });
+  // A model the user chose for this provider comes first; a free OpenRouter account otherwise
+  // starts from its free model, which is all it can call.
+  const testModelId =
+    resolveTestModelId({
+      providerId: chosen?.id,
+      models: allModels,
+      defaultModel: settings?.defaultModel,
+      mainBot: pi,
+    }) ?? chosen?.freeModel?.id;
   const detailKey = chosenIdentity ?? activeSubPage;
   useLayoutEffect(() => {
     const scroller = root.current?.closest<HTMLElement>("[data-settings-scroll]");

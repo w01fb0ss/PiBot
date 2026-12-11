@@ -212,6 +212,10 @@ export interface BrainHost {
     params: { path: string; allowedRoots: string[] },
     signal?: AbortSignal,
   ): Promise<void>;
+  trashPath?(
+    params: KernelHostParams["host.trashPath"],
+    signal?: AbortSignal,
+  ): Promise<KernelHostResults["host.trashPath"]>;
   attachments?: AttachmentHost;
   /** Bot browser overlay controls; absent where no browser host runs. */
   browserView?: BrowserViewHost;
@@ -971,7 +975,14 @@ export async function startBrain(opts: {
     let sleep: BrainSleep | undefined;
     const requests = new Set<Promise<unknown>>();
     const interactiveRequests = new Set<Promise<unknown>>();
-    const offlineAllowed = new Set<string>(["settings.get", "settings.set"]);
+    const offlineAllowed = new Set<string>([
+      "settings.get",
+      "settings.set",
+      "languagePacks.list",
+      "languagePacks.import",
+      "languagePacks.remove",
+      "languagePacks.read",
+    ]);
     const backgroundPrefixes: string[] = [];
     function handle<K extends keyof typeof KernelMethods>(
       method: K,
@@ -1013,6 +1024,7 @@ export async function startBrain(opts: {
       chat,
       agent,
       redactor,
+      progress: (event) => peer.emit("chat.compaction", event),
       changed: (botId, topicId, forked) => {
         peer.emit("sidebar.changed", {});
         // Only a handoff creates a topic to switch to. Navigating after an in-place compaction

@@ -1,6 +1,23 @@
-import { createTranslator, resolveLanguage } from "@pibot/i18n";
-import { type NetworkProxyConfig, type Settings, SettingsSchema } from "@pibot/protocol";
-import { SettingsContext, useRpc, useRpcEvent } from "@pibot/renderer-kit";
+import { readLanguagePack } from "@pibot/client-core";
+import {
+  type CompiledLanguagePack,
+  compileLanguagePack,
+  createTranslator,
+  resolveLanguage,
+  toIntlLocale,
+} from "@pibot/i18n";
+import {
+  type LanguagePackState,
+  type NetworkProxyConfig,
+  type Settings,
+  SettingsSchema,
+} from "@pibot/protocol";
+import {
+  type AvailableLanguageOption,
+  SettingsContext,
+  useRpc,
+  useRpcEvent,
+} from "@pibot/renderer-kit";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useStartupDisplay } from "./startup-display.tsx";
@@ -27,6 +44,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   // while it was in flight (the welcome page can change language before the first read returns).
   const writes = useRef(0);
   const [network, setNetwork] = useState<NetworkProxyConfig>();
+  const [languagePacks, setLanguagePacks] = useState<LanguagePackState>();
+  const [activePack, setActivePack] = useState<CompiledLanguagePack | null>(null);
   const display = useStartupDisplay();
   const initial = display?.snapshot;
   const setReadSettled = display?.setReadSettled;
@@ -69,6 +88,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [peer, applySettings, setReadSettled]);
   useRpcEvent("settings.changed", applySettings);
   useRpcEvent("network.changed", setNetwork);
+  useRpcEvent("languagePacks.changed", setLanguagePacks);
+
   useEffect(() => {
     if (!peer) return;
     let active = true;
@@ -80,6 +101,22 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {
         /* A disconnected or older brain cannot expose network controls. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [peer]);
+
+  useEffect(() => {
+    if (!peer) return;
+    let active = true;
+    void peer
+      .call("languagePacks.list", undefined)
+      .then((state) => {
+        if (active) setLanguagePacks(state);
+      })
+      .catch(() => {
+        // Disconnected meanwhile; the next connection asks again.
       });
     return () => {
       active = false;
@@ -110,14 +147,56 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     [peer, applySettings],
   );
 
+  const availableLanguagePacks = useMemo<readonly AvailableLanguageOption[]>(
+    () =>
+      (languagePacks?.entries ?? []).map((entry) => ({
+        locale: entry.locale,
+        name: entry.name,
+        label:
+          entry.name === entry.englishName ? entry.name : `${entry.name} (${entry.englishName})`,
+      })),
+    [languagePacks],
+  );
+
+  const availableLocales = useMemo(
+    () => availableLanguagePacks.map((entry) => entry.locale),
+    [availableLanguagePacks],
+  );
+
   const language = resolveLanguage(
     appearance.language,
     display?.systemLocale ?? navigator.language,
+    availableLocales.length > 0 ? availableLocales : undefined,
   );
+
+  // Importing the same language again changes the stamp and reloads its text.
+  const packStamp = languagePacks?.entries.find((entry) => entry.locale === language)?.importedAt;
+
+  useEffect(() => {
+    if (!peer || !packStamp) {
+      setActivePack(null);
+      return;
+    }
+    let active = true;
+    void readLanguagePack((part) => peer.call("languagePacks.read", { locale: language, part }))
+      .then((pack) => {
+        if (active)
+          setActivePack(pack && compileLanguagePack(language, pack.strings, pack.direction));
+      })
+      .catch(() => {
+        // Disconnected meanwhile: English stays until the next connection reads it again.
+        if (active) setActivePack(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [peer, language, packStamp]);
+
+  const packOverrides = activePack?.locale === language ? activePack.overrides : undefined;
   // Display snapshot updates also render this provider. A new translator would restart metadata
   // reads and schedule another snapshot capture every 500 ms even when nothing changed.
   const t = useMemo<ReturnType<typeof createTranslator>>(() => {
-    const translate = createTranslator(language);
+    const translate = createTranslator(language, packOverrides);
     return (key, vars) =>
       translate(
         key,
@@ -125,14 +204,25 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           ? { address: network?.address ?? translate("network.unknown"), ...vars }
           : vars,
       );
-  }, [language, network?.address]);
+  }, [language, packOverrides, network?.address]);
+
   useEffect(() => {
-    document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
-  }, [language]);
+    document.documentElement.lang = toIntlLocale(language);
+    document.documentElement.dir = activePack?.locale === language ? activePack.direction : "ltr";
+  }, [language, activePack]);
 
   return (
     <SettingsContext.Provider
-      value={{ settings, network, update, language, theme: appearance.theme, t }}
+      value={{
+        settings,
+        network,
+        update,
+        language,
+        theme: appearance.theme,
+        t,
+        languagePacks,
+        availableLanguagePacks,
+      }}
     >
       {children}
     </SettingsContext.Provider>

@@ -245,8 +245,9 @@ export class BridgeTurn {
    * A command the agent's own terminal ran and its sandbox refused while it ran (owner
    * 2026-12-05). The block is recorded for exactly this command in this turn's run, then Pi Bot
    * reruns it as its own `run_command` outside the sandbox (or with the refused writes outside
-   * the agent's folders), through the same gate, card, executor and audit as for its own Bots and
-   * in this turn's queue. The agent's sandbox stays as launched. `offered` is false when no rerun
+   * the agent's folders, or, refused only for websites, in Pi Bot's own sandbox reaching just the
+   * websites its card names), through the same gate, card, executor and audit as for its own
+   * Bots and in this turn's queue. The agent's sandbox stays as launched. `offered` is false when no rerun
    * may be offered (policy, strict sandbox, platform, protected locations).
    */
   runBlockedForAgent(
@@ -254,6 +255,8 @@ export class BridgeTurn {
     block: SandboxBlock,
     /** Called once Pi Bot will run the command (card or not), before it waits for the card. */
     offering?: () => void,
+    /** The network allowlist the agent's sandbox was launched with. */
+    agentNetwork?: readonly string[],
   ) {
     const work = this.queue.then(async () => {
       if (!this.live) return { offered: false as const, noticed: false };
@@ -269,25 +272,42 @@ export class BridgeTurn {
         },
         block,
         this.context.signal,
+        agentNetwork,
       );
       if (!rerun) return { offered: false as const, noticed };
       offering?.();
-      const outcome = await this.run.runSynthetic(
-        {
-          id: `agent_rerun_${randomUUID()}`,
-          tool: "run_command",
-          input: { command: input.command, cwd: input.cwd, ...rerun },
-        },
-        this.context.signal,
-      );
+      const id = `agent_rerun_${randomUUID()}`;
+      const networkOnly = "networkOnly" in rerun;
+      if (networkOnly) this.context.delegatedNetworkCalls ??= new Set();
+      const limited = networkOnly ? this.context.delegatedNetworkCalls : undefined;
+      limited?.add(id);
+      let outcome: Awaited<ReturnType<ToolRun["runSynthetic"]>>;
+      try {
+        outcome = await this.run.runSynthetic(
+          {
+            id,
+            tool: "run_command",
+            input: { command: input.command, cwd: input.cwd, ...(networkOnly ? {} : rerun) },
+          },
+          this.context.signal,
+        );
+      } finally {
+        limited?.delete(id);
+      }
       finish?.(!outcome.allowed ? "refused" : outcome.result.isError ? "failed" : "done");
       this.note({
         event: "agent_sandbox_rerun",
-        route: "outsideSandbox" in rerun ? "outside" : "writes",
+        route: networkOnly ? "network" : "outsideSandbox" in rerun ? "outside" : "writes",
         outcome: !outcome.allowed ? "refused" : outcome.result.isError ? "error" : "ok",
         ms: Math.round(performance.now() - started),
       });
-      return { offered: true as const, noticed, outside: "outsideSandbox" in rerun, outcome };
+      return {
+        offered: true as const,
+        noticed,
+        outside: "outsideSandbox" in rerun,
+        network: networkOnly,
+        outcome,
+      };
     });
     this.queue = work.catch(() => undefined);
     return work;

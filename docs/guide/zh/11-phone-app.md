@@ -16,13 +16,21 @@
 
 ## 安装
 
-手机 App 目前提供安卓版安装包（APK），可从[官网下载](https://pibot.space/cn/download/)。安装后，打开 Pi Bot，从首次启动界面开始配对。
+安卓版提供安装包（APK），可从[官网下载](https://pibot.space/cn/download/)。安装后，打开 Pi Bot，从首次启动界面开始配对。
 
-### iOS：已提交 Apple 审核（也可自己编译）
+### iPhone：公开测试（TestFlight）
 
-iOS 版的代码已经开源，和安卓版是同一套（`apps/mobile`），支持 iPhone 配对电脑、和 Bot 聊天以及用面容 ID 批准操作。0.2.0 的 iOS 版已经提交给 Apple 审核，通过后会在官网开放 TestFlight 测试。
+iOS 版正通过 Apple 的 TestFlight 公开测试，和安卓版是同一套代码（`apps/mobile`）：iPhone 可以配对电脑、和 Bot 聊天、用面容 ID 批准操作，并接收任务通知。测试版只通过 TestFlight 安装，App Store 上没有上架。
 
-在 TestFlight 开放之前，有 Mac 和 Xcode 也可以自己编译，装到 iOS 16.4 或更高版本的 iPhone、iPad 上：
+1. 在 iPhone 上从 App Store 安装 Apple 的 TestFlight。
+2. 在 iPhone 上打开测试链接 [https://testflight.apple.com/join/uUHRmfsu](https://testflight.apple.com/join/uUHRmfsu)，点「接受」，再点「安装」。
+3. 打开 Pi Bot，按下面[在电脑上打开远控](#在电脑上打开远控)和[配对](#配对)的步骤扫码配对，和安卓版一样。
+
+测试版更新时，TestFlight 会提醒你安装新版本，聊天和配对会保留。
+
+### 自己编译 iOS 版
+
+有 Mac 和 Xcode 也可以自己编译，装到 iOS 16.4 或更高版本的 iPhone、iPad 上：
 
 1. 在 App Store 安装 Xcode 并打开一次；安装 CocoaPods（`brew install cocoapods`）；在仓库根目录运行 `pnpm install`。
 2. 生成 iOS 工程：`cd apps/mobile && npx expo prebuild --platform ios --clean`。
@@ -97,6 +105,8 @@ iOS 版的代码已经开源，和安卓版是同一套（`apps/mobile`），支
    ![「审批」页的空状态。Bot 发出审批请求后，此处会出现审批卡。](../images/zh/android-approvals-guide.png)
 
 - **设备**：配对的电脑和执行端、手机开放给电脑的数据、通知、语言和外观。
+
+  **短信验证码**（安卓）：在手机开放给电脑的数据里打开后，Bot 登录网站需要短信验证码时，安卓系统一般会问你是否允许交出这一条短信；Bot 只拿到验证码和发件号码后四位。Bot 开口要之前两分钟内收到的验证码短信也算，不会因为短信比 Bot 先到而漏掉。iPhone 上 Bot 会请你手动输入验证码。
 
 放宽某个 Bot 的权限、删除记忆、把 Bot 移出群这类操作也要先解锁手机。
 

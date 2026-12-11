@@ -69,6 +69,7 @@ After choosing **Once at a specified time**, click **Pick a date and time**:
 **What this routine can do (Permissions)**: you may be away when a routine runs. Its first run is the trial: approval cards default to **Always allow for this routine**, narrowed to a specific folder, command or website, so later scheduled runs run quietly. The routine editor lists every granted permission in plain words with a **Revoke** button beside each item that takes effect immediately. You can also:
 
 - **Turn on Auto-approve per routine**: sandboxed actions for this routine run without asking; `sudo`, dangerous operations, and changes to Pi Bot's own data or keys are still blocked, and every auto-approved step goes into the activity log.
+- **Access tokens**: when a command in the routine uses access tokens (see [8 · Connections](08-connections.md#access-tokens)), choosing **Always allow for this routine** also remembers those tokens for this routine; the card names them. Later runs of the same routine use the same tokens without asking. Another routine, another token or a changed token value still asks, and dangerous commands always ask. Each token is listed as "Use access token …" with its own **Revoke**.
 - **Allow specific apps for computer use**: click **Choose apps** to let this routine operate only chosen apps (such as Calendar or Finder); any other app still asks.
 - **Script content check**: if an allowed script changes later, the routine asks you again before running it.
 

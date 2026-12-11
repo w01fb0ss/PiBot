@@ -74,6 +74,7 @@ export {
   matchesPathSpelling,
   owningWriteRoot,
   samePathSpelling,
+  within,
 } from "./core/paths.ts";
 export * from "./core/types.ts";
 export {
@@ -116,6 +117,12 @@ export { PatchRecoveryError } from "./files/patch-publish.ts";
 export type { TextEdit } from "./files/replace-text.ts";
 export { applyEdits } from "./files/replace-text.ts";
 export { boundDiff as boundFileDiff, textDiff } from "./files/text-diff.ts";
+export {
+  BULK_TEMP_DIR_NAMES,
+  inspectTrashTarget,
+  MAX_TRASH_DIRECTORY_ENTRIES,
+  type TrashTargetInspection,
+} from "./files/trash-target.ts";
 export type { WorkspacePage, WorkspaceStat } from "./files/workspace-metadata.ts";
 export * from "./git/git-config-candidate.ts";
 export * from "./git/git-config-facts.ts";

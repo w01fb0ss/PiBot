@@ -48,7 +48,8 @@ const failures: Partial<Record<ComputerFailureCode, string>> = {
     "找不到可用的窗口（原因见括号：关闭、隐藏、最小化或在另一个桌面空间）。不要反复重试同一个调用：关闭或隐藏时用 open_app 打开，最小化或在别的桌面空间时请用户把它恢复到当前桌面 / " +
     "No usable window (reason in brackets: closed, hidden, minimized or on another Space). Do not keep retrying the same call: if closed or hidden use open_app; if minimized or on another Space ask the user to bring it back to the current desktop",
   permission_missing:
-    "Pi Bot 缺少系统授权（辅助功能或屏幕录制），请用户在设置 · 电脑里授权 / Pi Bot lacks a system permission (Accessibility or Screen Recording); ask the user to grant it in Settings · Computer",
+    "Pi Bot 缺少系统授权（辅助功能或屏幕录制），请用户在设置 · 电脑里授权。在 macOS 上如果用户说系统设置里 Pi Bot 已经是打开的，告诉用户：更新后系统可能还记着旧版的授权，请在系统设置的那个列表里选中 Pi Bot 点「−」移除，再点「+」加回来，然后回来重试（屏幕录制可能还要重新打开 Pi Bot） / " +
+    "Pi Bot lacks a system permission (Accessibility or Screen Recording); ask the user to grant it in Settings · Computer. On macOS, if the user says Pi Bot is already on in System Settings, tell them: after an update macOS may still remember the old version's permission, so select Pi Bot in that list, click − to remove it, click + to add it back, then come back and retry (Screen Recording may also need Pi Bot reopened)",
   unsupported:
     "这个操作在这里做不了（原因见括号），不要重试同样的调用。换个办法：用元素列出的动作（actions）、用 keys 发快捷键或输入，或在用户允许截图点击时截图后用 pointer 点击 / " +
     "This cannot be done here (reason in brackets); do not retry the same call. Instead use an action the element lists (actions), use keys for a shortcut or typing, or, if screenshot clicks are allowed, take a screenshot and click with pointer",
@@ -197,13 +198,13 @@ const details: [prefix: string, text: string][] = [
   ],
   [
     "screen_recording_not_effective",
-    "系统设置里屏幕录制看似已开启，但对现在这个 Pi Bot 没有生效（重装后常见）。请用户在 系统设置 › 隐私与安全性 › 屏幕与系统音频录制 里把 Pi Bot 关掉再打开（或删掉后重新添加），然后退出并重新打开 Pi Bot；在此之前用 ui_tree 读界面 / " +
-      "Screen Recording looks enabled but is not in effect for this copy of Pi Bot (common after reinstalling). Ask the user to turn Pi Bot off and on again (or remove and re-add it) in System Settings › Privacy & Security › Screen & System Audio Recording, then quit and reopen Pi Bot; until then read the screen with ui_tree",
+    "系统设置里屏幕录制看似已开启，但对现在这个 Pi Bot 没有生效（更新或重装后系统可能还记着旧版的授权）。请用户在 系统设置 › 隐私与安全性 › 屏幕与系统音频录制 里选中 Pi Bot，点「−」移除，再点「+」加回来，然后退出并重新打开 Pi Bot；在此之前用 ui_tree 读界面 / " +
+      "Screen Recording looks enabled but is not in effect for this copy of Pi Bot (after an update or reinstall macOS may still remember the old version's permission). Ask the user to select Pi Bot in System Settings › Privacy & Security › Screen & System Audio Recording, click − to remove it, click + to add it back, then quit and reopen Pi Bot; until then read the screen with ui_tree",
   ],
   [
     "screen_recording",
-    "Pi Bot 没有屏幕录制权限，截不了图。请用户在设置 · 电脑里打开屏幕录制（系统设置 › 隐私与安全性 › 屏幕与系统音频录制）；在此之前用 ui_tree 读界面 / " +
-      "Pi Bot has no Screen Recording permission, so screenshots fail. Ask the user to enable it in Settings · Computer (System Settings › Privacy & Security › Screen & System Audio Recording); until then read the screen with ui_tree",
+    "Pi Bot 没有屏幕录制权限，截不了图。请用户在设置 · 电脑里打开屏幕录制（系统设置 › 隐私与安全性 › 屏幕与系统音频录制）；如果那里 Pi Bot 已经是打开的（更新后系统可能还记着旧版的授权），请用户选中 Pi Bot 点「−」移除，再点「+」加回来，然后重新打开 Pi Bot。在此之前用 ui_tree 读界面 / " +
+      "Pi Bot has no Screen Recording permission, so screenshots fail. Ask the user to enable it in Settings · Computer (System Settings › Privacy & Security › Screen & System Audio Recording); if Pi Bot is already on there (after an update macOS may still remember the old version's permission), ask them to select Pi Bot, click − to remove it, click + to add it back, then reopen Pi Bot. Until then read the screen with ui_tree",
   ],
   [
     "window_covered_by_other_windows",

@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import {
   type ComputerApp,
   type Permissions,
@@ -120,6 +121,11 @@ export function RoutinePermissionsSection({
     () => activeRecords.filter((item) => item.operation.category !== "computer"),
     [activeRecords],
   );
+  // Tokens remembered on a card; only a saved routine has them.
+  const secretGrants = useMemo(
+    () => (routineId ? (summary?.secretGrants ?? []).filter((item) => !item.revokedAt) : []),
+    [routineId, summary?.secretGrants],
+  );
   const draftGeneralOps = useMemo(
     () => draftPreauth.filter((op) => op.category !== "computer"),
     [draftPreauth],
@@ -156,7 +162,9 @@ export function RoutinePermissionsSection({
   const requiresWindowsWarning =
     summary?.autoApprove.requiresWindowsWarning ??
     (platform === "win32" || permissions?.isolation.reason === "windows_unisolated");
-  const windowsWarningText = summary?.autoApprove.confirmation.windowsWarning?.[language];
+  const windowsWarningText = summary?.autoApprove.confirmation.windowsWarning
+    ? pickLocalized(summary.autoApprove.confirmation.windowsWarning, language)
+    : undefined;
 
   const handleToggleAutoApprove = (next: boolean) => {
     if (disabled || action.disabled) return;
@@ -220,6 +228,18 @@ export function RoutinePermissionsSection({
       });
   };
 
+  const handleRevokeSecretGrant = (grantId: string) => {
+    if (!peer || !routineId || disabled || action.disabled) return;
+    void action
+      .run(() => peer.call("routines.secretGrants.revoke", { id: grantId }))
+      .then((ok) => {
+        if (ok) {
+          summaryRemote.refresh();
+          onPreauthUpdated?.();
+        }
+      });
+  };
+
   const handleRemoveDraftOp = (targetKey: string) => {
     onDraftPreauthChange(draftPreauth.filter((op) => operationKey(op) !== targetKey));
   };
@@ -272,7 +292,9 @@ export function RoutinePermissionsSection({
       });
   };
 
-  const generalCount = routineId ? generalRecords.length : draftGeneralOps.length;
+  const generalCount = routineId
+    ? generalRecords.length + secretGrants.length
+    : draftGeneralOps.length;
   const computerLevel = permissions?.effective?.levels.computer;
   const computerSupported = computerPreauthSupported();
   const canEditComputer = computerLevel !== "never" && computerSupported;
@@ -312,7 +334,9 @@ export function RoutinePermissionsSection({
               <ul className={styles.permList}>
                 {routineId
                   ? generalRecords.map((entry) => {
-                      const title = entry.summary?.[language] ?? operationText(entry.operation, t);
+                      const title =
+                        (entry.summary ? pickLocalized(entry.summary, language) : undefined) ??
+                        operationText(entry.operation, t);
                       const subtitle = entry.invalidReason
                         ? t(invalidReasonKey(entry.invalidReason))
                         : isScriptPinned(entry.operation)
@@ -363,6 +387,23 @@ export function RoutinePermissionsSection({
                         </li>
                       );
                     })}
+                {routineId &&
+                  secretGrants.map((grant) => (
+                    <li key={grant.id} className={styles.permItem}>
+                      <div className={styles.permItemText}>
+                        <strong>{t("routines.canDo.secretGrant", { name: grant.name })}</strong>
+                        <small>{t("routines.canDo.secretHint")}</small>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        className={styles.revokeLink}
+                        disabled={disabled || action.disabled}
+                        onClick={() => handleRevokeSecretGrant(grant.id)}
+                      >
+                        {t("routines.canDo.revokeShort")}
+                      </Button>
+                    </li>
+                  ))}
               </ul>
             </div>
           )}

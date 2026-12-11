@@ -29,6 +29,12 @@ const SIGNATURES = [
     reason:
       "HTTPS 证书校验失败，可能是证书链或系统信任服务问题；不要关闭 TLS 校验或自动安装 CA。 / HTTPS certificate verification failed, possibly because of the certificate chain or system trust service. Do not disable TLS verification or automatically install a CA.",
   },
+  {
+    pattern:
+      /MachPortRendezvousServer|mach_port_rendezvous\.cc|bootstrap_check_in[^\n]{0,200}(?:Permission denied|1100|Operation not permitted)/i,
+    reason:
+      "Electron / Chromium 在 macOS 沙箱中无法注册进程间通信端口（mach-register / MachPortRendezvousServer），导致进程异常退出（如 SIGTRAP）。 / Electron / Chromium cannot register its Mach IPC port (mach-register / MachPortRendezvousServer) inside the macOS sandbox, causing it to abort (for example with SIGTRAP).",
+  },
 ] as const;
 
 const REPORT =

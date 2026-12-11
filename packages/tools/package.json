@@ -13,6 +13,7 @@
     "./files": "./src/files/file-tools.ts",
     "./patch": "./src/files/patch.ts",
     "./reveal": "./src/host/reveal-in-folder.ts",
+    "./trash": "./src/host/trash-file.ts",
     "./runtime": "./src/runtime/tool-runtime.ts",
     "./web": "./src/web/web-fetch.ts"
   },

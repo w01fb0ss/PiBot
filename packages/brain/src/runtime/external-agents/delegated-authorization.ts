@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import type { LocalToolCall } from "@pibot/agent";
-import { isSharedTempItem, type SandboxBlock } from "@pibot/execution";
+import { isSharedTempItem, type SandboxBlock, type SandboxBlockKind } from "@pibot/execution";
 import {
   applyWindowsCommandConsent,
   applyYolo,
@@ -230,8 +230,17 @@ export async function delegatedWriteOutside(
   return result.decision !== "deny" && !!result.path && !result.path.root;
 }
 
-/** How Pi Bot reruns an agent's command its sandbox refused: outside it, or with these writes. */
-export type DelegatedRerun = { outsideSandbox: true } | { writePaths: string[] };
+/**
+ * How Pi Bot reruns an agent's command its sandbox refused: outside it, with these writes, or as
+ * its own sandboxed command that reaches only the websites its card names (`networkOnly`).
+ */
+export type DelegatedRerun =
+  | { outsideSandbox: true }
+  | { writePaths: string[] }
+  | { networkOnly: true };
+
+/** Refusals a run in Pi Bot's own sandbox can answer once the command's websites are let through. */
+const NETWORK_BLOCKS: ReadonlySet<SandboxBlockKind> = new Set(["network", "system_service"]);
 
 /**
  * A sandboxed agent's own command that its sandbox refused while it ran. That sandbox is fixed at
@@ -249,6 +258,8 @@ export async function recordDelegatedSandboxBlock(
   call: LocalToolCall,
   block: SandboxBlock,
   signal: AbortSignal,
+  /** The network allowlist the agent's sandbox was launched with; undefined: not known. */
+  agentNetwork?: readonly string[],
 ): Promise<{
   noticed: boolean;
   rerun?: DelegatedRerun;
@@ -264,13 +275,26 @@ export async function recordDelegatedSandboxBlock(
   if (prepared.result.decision === "deny") return { noticed: false };
   recordSandboxNotices(local, context, prepared, block);
   const noticed = !!context.conversationId;
+  const finish = (outcome: "done" | "failed" | "refused") =>
+    markSandboxRerun(local, context, { command, cwd }, prepared.cwd, outcome);
+  // A command refused only for websites outside the agent's allowlist (owner 2026-12-09: a plain
+  // curl must not need the "runs as you" card) is Pi Bot's own sandboxed command that reaches just
+  // the websites it names, judged like any of its commands: site rules, rememberable grants.
+  // Anything else the sandbox refused keeps the route below.
+  if (
+    agentNetwork &&
+    block.kinds.length > 0 &&
+    block.kinds.every((kind) => NETWORK_BLOCKS.has(kind)) &&
+    !prepared.result.outsideWrites?.length &&
+    prepared.result.analysis?.network &&
+    prepared.result.analysis.domains.some((domain) => !agentAllows(domain, agentNetwork))
+  )
+    return { noticed, rerun: { networkOnly: true }, finish };
   if (
     new SettingsRepo(local.deps.db).get().strictSandbox === true ||
     (local.deps.platform !== "darwin" && local.deps.platform !== "linux")
   )
     return { noticed };
-  const finish = (outcome: "done" | "failed" | "refused") =>
-    markSandboxRerun(local, context, { command, cwd }, prepared.cwd, outcome);
   // A temp file the command's tool dropped into a temp folder shared with other runs (Apple's
   // diff in /tmp, a sibling of Pi Bot's own temp folders) cannot be opened on its own. Beside
   // writes the person can allow it must not turn the rerun into a run outside the sandbox; alone

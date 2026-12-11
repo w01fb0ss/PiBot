@@ -32,7 +32,20 @@ export const LocalBrowserFileReceiptSchema = z.strictObject({
 });
 export const HostBrowserTabIdSchema = z.string().regex(/^t[1-9][0-9]{0,5}$/);
 export const BrowserRefSchema = z.string().regex(/^e[1-9][0-9]{0,6}$/);
+/** Semantic element target, resolved brain-side to a snapshot ref (unique matches only). */
+export const BrowserTargetSchema = z
+  .strictObject({
+    role: z.string().trim().min(1).max(64).optional(),
+    name: z.string().trim().min(1).max(500).optional(),
+    text: z.string().trim().min(1).max(500).optional(),
+  })
+  .refine((value) => !!(value.role || value.name || value.text), "Give role, name or text");
+export type BrowserTarget = z.infer<typeof BrowserTargetSchema>;
 const clickRef = z.strictObject({ ref: BrowserRefSchema, tab: HostBrowserTabIdSchema.optional() });
+const clickSemantic = z.strictObject({
+  target: BrowserTargetSchema,
+  tab: HostBrowserTabIdSchema.optional(),
+});
 const clickPoint = z.strictObject({
   screenshotId: IdSchema,
   x: z.number().finite().min(0).max(12_000),
@@ -40,12 +53,13 @@ const clickPoint = z.strictObject({
   tab: HostBrowserTabIdSchema.optional(),
 });
 /** Coordinates refer to pixels in a host-issued viewport screenshot, never desktop pixels. */
-const clickTarget = z.union([clickRef, clickPoint]);
+const clickTarget = z.union([clickRef, clickPoint, clickSemantic]);
 export type BrowserClick = z.infer<typeof clickTarget>;
 // Keep a root object for model vendors that reject a root anyOf as a tool's parameter schema.
 export const BrowserClickSchema = z
   .strictObject({
     ref: BrowserRefSchema.optional(),
+    target: BrowserTargetSchema.optional(),
     screenshotId: IdSchema.optional(),
     x: clickPoint.shape.x.optional(),
     y: clickPoint.shape.y.optional(),
@@ -55,9 +69,13 @@ export const BrowserClickSchema = z
   // 2026-11-20: ref "e1" plus an all-zero screenshotId and 0,0, rejected three times until the
   // step stopped). The ref names the element, so it wins and the coordinates are ignored.
   .transform((value) =>
-    value.ref ? { ref: value.ref, ...(value.tab ? { tab: value.tab } : {}) } : value,
+    value.ref
+      ? { ref: value.ref, ...(value.tab ? { tab: value.tab } : {}) }
+      : value.target
+        ? { target: value.target, ...(value.tab ? { tab: value.tab } : {}) }
+        : value,
   )
-  .refine((value) => clickTarget.safeParse(value).success, "Choose ref or screenshotId/x/y")
+  .refine((value) => clickTarget.safeParse(value).success, "Choose ref, target or screenshotId/x/y")
   .transform((value) => clickTarget.parse(value));
 const SitesSchema = z.union([z.literal("all"), z.array(DomainSchema).max(1000)]);
 
@@ -182,7 +200,30 @@ export const BrowserExtensionStatusSchema = z.strictObject({
    * folder, the manifests belong to another Pi Bot, or the operating system rejected setup.
    */
   registration: z.enum(["separate_data_dir", "other_instance", "registration_failed"]).optional(),
+  /**
+   * The extension connected before with a version that predates its new permission and has not
+   * come back: the browser most likely disabled it until the user accepts that permission.
+   */
+  needsApproval: z.literal(true).optional(),
 });
+/**
+ * One key of a `browser_keys` press: a modifier (cmd = Command on macOS, Ctrl elsewhere), a named
+ * key, or one printable character. Lower case so the model's spelling does not matter.
+ */
+export const BrowserKeyNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(16)
+  .transform((value) => (value.length === 1 ? value : value.toLowerCase()))
+  .refine(
+    (value) =>
+      value.length === 1 ||
+      /^(?:cmd|command|meta|ctrl|control|alt|option|shift|enter|return|tab|escape|esc|backspace|delete|space|home|end|pageup|pagedown|arrowup|arrowdown|arrowleft|arrowright|up|down|left|right|f(?:[1-9]|1[0-2]))$/.test(
+        value,
+      ),
+    "Unknown key",
+  );
 export const HostBrowserTabSchema = z.strictObject({
   tab: HostBrowserTabIdSchema,
   url: text(8192),
@@ -290,6 +331,11 @@ export const BrowserHostMethods = {
       ...bot,
       url: z.string().min(1).max(8192),
       newTab: z.boolean().optional(),
+      /**
+       * Open in the user's own browser through the extension and keep this Bot's run there. Never
+       * served by the Bot browser: without the extension the call fails with a clear code.
+       */
+      userBrowser: z.boolean().optional(),
     }),
     result: page.extend({ localFile: LocalBrowserFileReceiptSchema.optional() }),
   },
@@ -332,6 +378,17 @@ export const BrowserHostMethods = {
       ref: BrowserRefSchema,
       text: z.string().max(10_000),
       submit: z.boolean().optional(),
+    }),
+    /** `verified`: the field's value read back equals the text (absent when it could not be read). */
+    result: page.extend({ verified: z.boolean().optional() }),
+  },
+  /** Press one key combination in the page, after focusing `ref` when given. */
+  "host.browser.keys": {
+    params: z.strictObject({
+      ...bot,
+      ...tab,
+      ref: BrowserRefSchema.optional(),
+      keys: z.array(BrowserKeyNameSchema).min(1).max(5),
     }),
     result: page,
   },
@@ -384,11 +441,27 @@ export const BrowserHostMethods = {
     params: z.strictObject({
       ...bot,
       ...tab,
-      for: z.enum(["load", "text", "ref"]),
+      // "request": a response whose URL contains `value` (only its status is reported).
+      for: z.enum(["load", "text", "ref", "request"]),
       value: z.string().min(1).max(1000).optional(),
       timeoutMs: z.number().int().min(100).max(25_000).optional(),
     }),
-    result: z.strictObject({ page, matched: z.boolean() }),
+    result: z.strictObject({
+      page,
+      matched: z.boolean(),
+      status: z.number().int().min(0).max(999).optional(),
+    }),
+  },
+  /**
+   * The browser the user's extension is connected from right now. `exact` is false when only the
+   * engine family is known (the Chrome build also runs in Edge and other Chromium browsers).
+   */
+  "host.browser.extensionBrowser": {
+    params: z.union([z.undefined(), z.strictObject({})]),
+    result: z.strictObject({
+      browser: z.enum(["chrome", "edge", "brave", "chromium", "firefox", "ego"]).nullable(),
+      exact: z.boolean(),
+    }),
   },
   "host.browser.downloads": {
     params: z.strictObject(bot),

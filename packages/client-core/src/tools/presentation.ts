@@ -1,4 +1,10 @@
-import { type createTranslator, type Language, type TranslationKey, zh } from "@pibot/i18n";
+import {
+  type createTranslator,
+  type Language,
+  pickLocalized,
+  type TranslationKey,
+  zh,
+} from "@pibot/i18n";
 import type { Approval, ToolCallRecord } from "@pibot/protocol";
 import { policyCodeText, policyStepText } from "../approvals/explanation.ts";
 import type { LiveRunActivity } from "./activity-types.ts";
@@ -74,6 +80,7 @@ const names: Record<string, TranslationKey> = {
   project_notes: "tool.project_notes",
   write_file: "tool.write_file",
   edit_file: "tool.edit_file",
+  trash_file: "tool.trash_file",
   run_command: "tool.run_command",
   background_command: "tool.background_command",
   write_stdin: "tool.write_stdin",
@@ -101,6 +108,9 @@ const names: Record<string, TranslationKey> = {
   pi_repair: "tool.pi_repair",
   settings_read: "tool.settings_read",
   settings_change: "tool.settings_change",
+  language_pack_import: "tool.language_pack_import",
+  language_pack_remove: "tool.language_pack_remove",
+  language_pack_create: "tool.language_pack_create",
 };
 // A finished phone read names what came back ("读取了手机照片 3 张"), written by the
 // brain in the run's language; the row shows that sentence instead of the generic tool name.
@@ -122,10 +132,21 @@ const summaryLabels = new Set([
   "pi_repair",
   "settings_read",
   "settings_change",
+  "language_pack_import",
+  "language_pack_remove",
+  "language_pack_create",
 ]);
+const liveSummaryLabels = new Set(["language_pack_create"]);
 /** A row label taken from the tool's own summary (a skill use, a finished phone read). */
 export function toolSummaryLabel(tool: { tool: string; status: string; summary: string }) {
   if (tool.tool === "read_file" && /^(?:用了技能「.+」|Used skill ".+")$/.test(tool.summary))
+    return tool.summary;
+  if (
+    liveSummaryLabels.has(tool.tool) &&
+    tool.status === "running" &&
+    tool.summary &&
+    tool.summary !== tool.tool
+  )
     return tool.summary;
   return summaryLabels.has(tool.tool) && tool.status === "done" && tool.summary
     ? tool.summary
@@ -154,7 +175,7 @@ export function connectorToolLabel(
 ) {
   const key = `connectors.tool.${tool.tool}`;
   if (Object.hasOwn(zh, key)) return t(key as TranslationKey);
-  return tool.label?.[language] || tool.tool;
+  return (tool.label ? pickLocalized(tool.label, language) : undefined) || tool.tool;
 }
 
 /** Unknown tools use a neutral action rather than exposing an internal identifier. */
@@ -167,6 +188,7 @@ const activeToolKeys: Record<string, TranslationKey> = {
   read_file: "tool.active.read",
   write_file: "tool.active.write",
   edit_file: "tool.active.edit",
+  trash_file: "tool.active.trash",
   find_files: "tool.active.search",
   search_text: "tool.active.search",
   web_search: "tool.active.search",
@@ -223,6 +245,9 @@ export function runActivityText(
   if (activity.phase === "executing_tool" && activity.tool === "image_generation")
     return text.generatingImage(seconds);
   const tool = toolDisplayName(activity.tool, t);
+  // External agents never report how much of a step they have written.
+  if (activity.phase === "preparing_tool" && activity.characters === 0)
+    return t("chat.activity.preparingStep", { tool, seconds: String(seconds) });
   return activity.phase === "preparing_tool"
     ? text.preparing(tool, activity.characters.toLocaleString(), seconds)
     : text.executing(tool, seconds);
@@ -235,6 +260,10 @@ export function toolTarget(tool: string, summary: string) {
     // Historical write results keep a basename, not its original parent directories.
     const written = /^(?:写入了 (.+)（\d+ 字节）|Wrote (.+) \(\d+ bytes\))$/.exec(summary);
     return written?.[1] ?? written?.[2];
+  }
+  if (tool === "trash_file") {
+    const trashed = /^(?:已移到回收站：(.+)|Moved (.+) to Trash)$/.exec(summary);
+    return trashed?.[1] ?? trashed?.[2];
   }
   return undefined;
 }
@@ -274,6 +303,7 @@ export function displayToolTarget(tool: string, target: string, paths: ToolPaths
       "reveal_in_folder",
       "write_file",
       "edit_file",
+      "trash_file",
       "office_inspect",
       "office_read",
       "office_create",

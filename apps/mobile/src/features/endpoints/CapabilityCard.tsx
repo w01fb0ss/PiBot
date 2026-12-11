@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import { Text, View } from "react-native";
 import { useLanguage, useText } from "../../runtime/context.tsx";
 import { space, type } from "../../theme/scale.ts";
@@ -33,7 +34,7 @@ export function CapabilityRow({
     colors = useColors(),
     language = useLanguage(),
     time = useTimeText();
-  const name = row.name[language];
+  const name = pickLocalized(row.name, language);
   const enabled = row.state !== "off";
   const describe = (ids: string[] | null) =>
     t(ids === null ? "endpointsAll" : ids.length ? "endpointsSelected" : "endpointsNone", {

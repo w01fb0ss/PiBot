@@ -14,7 +14,7 @@ import { Icon, IconTile, Switch } from "@pibot/ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { DeleteConversationDialog } from "../workspace/topics/DeleteConversationDialog.tsx";
 import type { GroupSnapshot } from "./data.ts";
-import { GroupLimits } from "./GroupLimits.tsx";
+import { GROUP_LIMITS_SECTION_ID, GroupLimits } from "./GroupLimits.tsx";
 import styles from "./group.module.css";
 
 type Patch = Omit<MethodParams["groups.update"], "groupId">;
@@ -198,7 +198,7 @@ export function GroupSettings({
         </label>
       </section>
       {children}
-      <section className={panelStyles.section}>
+      <section className={panelStyles.section} id={GROUP_LIMITS_SECTION_ID}>
         <h2>{t("execution.limitsTitle")}</h2>
         <GroupLimits peer={peer} group={group} />
       </section>

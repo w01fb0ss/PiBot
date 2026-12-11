@@ -1,4 +1,5 @@
 // Registers the brain-side model and provider operations.
+import { AgentError } from "@pibot/agent";
 import type { CapabilityContext } from "@pibot/brain/kit";
 import {
   canonicalImageModelId,
@@ -6,6 +7,7 @@ import {
   isChatGPTPlanProvider,
   MAGPIE_PROVIDER,
   type MethodParams,
+  type ModelInfo,
   magpieBaseUrl,
   magpiePort,
   providerPlan,
@@ -17,6 +19,7 @@ import type { ProviderAuth } from "../auth/provider-auth.ts";
 import type { ModelSettings } from "../settings/model-settings.ts";
 import { detectMagpie, fetchMagpieCatalog, fetchMagpieModels } from "./magpie.ts";
 import { detectOllama } from "./ollama.ts";
+import { OPENROUTER_ID, type OpenRouterAccount } from "./openrouter-account.ts";
 import { type ProviderStore, providerScope } from "./providers.ts";
 
 export function registerModelProviderRpc(
@@ -24,6 +27,7 @@ export function registerModelProviderRpc(
   providers: ProviderStore,
   auth: ProviderAuth,
   modelSettings: ModelSettings,
+  openRouter: OpenRouterAccount,
 ) {
   const { agent, logger, redactor, peer } = ctx;
   const settings = new SettingsRepo(ctx.db);
@@ -41,12 +45,38 @@ export function registerModelProviderRpc(
       changed();
     }
   };
+  const learnTier = async (providerId: string, key: string, signal: AbortSignal) => {
+    if (providerId !== OPENROUTER_ID) return undefined;
+    try {
+      return (await openRouter.learn(key, signal))?.id;
+    } finally {
+      changed();
+    }
+  };
+  const freeModelOf = async (configured: boolean, listed: ModelInfo[]) => {
+    if (!configured || !openRouter.free) return undefined;
+    try {
+      const model = await openRouter.freeModel(listed);
+      return model && { id: model.id, name: model.name };
+    } catch (error) {
+      // The list still answers without a preselection; the reason is logged, not shown.
+      logger.warn(
+        JSON.stringify({
+          module: "providers",
+          event: "openrouter_free_model_failed",
+          code: error instanceof AgentError ? error.code : "internal",
+        }),
+      );
+      return undefined;
+    }
+  };
   handle("models.health", ({ models }) => recordedModelHealth(ctx.db, models));
   handle("providers.list", async () => {
     const envNames = new Set(await ctx.host.env.detect());
     // Use the same catalog as the model picker, including retirement and snapshot overlays.
     const modelCounts = new Map<string, number>();
-    for (const model of await agent.listModels())
+    const listed = await agent.listModels();
+    for (const model of listed)
       modelCounts.set(model.provider, (modelCounts.get(model.provider) ?? 0) + 1);
     const saved = providers.configs();
     const catalog = providers.catalog.map((entry) => {
@@ -77,6 +107,8 @@ export function registerModelProviderRpc(
           available: true,
         });
     }
+    const openRouterKey = providers.secrets.has(providerScope(OPENROUTER_ID), "apiKey");
+    const freeModel = await freeModelOf(openRouterKey, listed);
     return catalog.map((entry) => {
       if (entry.id === MAGPIE_PROVIDER.id)
         return {
@@ -106,12 +138,17 @@ export function registerModelProviderRpc(
         ...(isChatGPTPlanProvider(entry.id) ? { chatgpt: auth.chatgpt(entry.id) } : {}),
         envDetected:
           entry.auth === "apiKey" && !!entry.envVarName && envNames.has(entry.envVarName),
+        ...(entry.id === OPENROUTER_ID && entry.auth === "apiKey" && freeModel
+          ? { freeModel }
+          : {}),
       };
     });
   });
   handle("providers.setApiKey", async ({ providerId, apiKey }, { signal }) => {
     await providers.serialize(() => saveKey(providerId, apiKey, deadline(signal)));
-    return { ok: true };
+    auth.clearState(providerId);
+    const freeModel = await learnTier(providerId, apiKey, deadline(signal));
+    return { ok: true, ...(freeModel ? { freeModel } : {}) };
   });
   handle("providers.addModel", async ({ providerId, modelId }) => {
     // The pinned catalog already offers it: a duplicate entry would hide which one a Bot uses.
@@ -159,23 +196,28 @@ export function registerModelProviderRpc(
     return { ok: true };
   });
   handle("providers.importFromEnv", async ({ providerId }, { signal }) => {
-    await providers.serialize(async () => {
+    const imported = await providers.serialize(async () => {
       providers.assertWritable(providerId);
       const entry = providers.catalog.find((p) => p.id === providerId && p.auth === "apiKey");
       if (!entry?.envVarName) throw new RpcError(-32602, "No importable environment variable");
       const key = await ctx.host.env.read(entry.envVarName);
       if (key === undefined) throw new RpcError(-32602, "Environment variable unavailable");
       await saveKey(providerId, key, deadline(signal));
+      return key;
     });
-    return { ok: true };
+    const freeModel = await learnTier(providerId, imported, deadline(signal));
+    return { ok: true, ...(freeModel ? { freeModel } : {}) };
   });
   handle("providers.remove", async ({ providerId, auth: mode }) => {
     if (mode) {
       await providers.serialize(async () => {
         if (!providers.catalog.some((p) => p.id === providerId && p.auth === mode))
           throw new RpcError(-32602, "unsupported_auth");
-        if (mode === "apiKey") providers.secrets.remove(providerScope(providerId), "apiKey");
-        else {
+        if (mode === "apiKey") {
+          providers.secrets.remove(providerScope(providerId), "apiKey");
+          auth.clearState(providerId);
+          if (providerId === OPENROUTER_ID) openRouter.clear();
+        } else {
           auth.vault.secrets.remove(`provider:${providerId}:cloud`, "credential");
           const { cloud: _cloud, ...config } = providers.repo.get(providerId)?.config ?? {};
           providers.repo.upsert({
@@ -190,6 +232,8 @@ export function registerModelProviderRpc(
     }
     if (isChatGPTPlanProvider(providerId) && auth.has(providerId, "oauth"))
       await auth.logout(providerId);
+    auth.clearState(providerId);
+    if (providerId === OPENROUTER_ID) openRouter.clear();
     auth.vault.secrets.remove(`provider:${providerId}:cloud`, "credential");
     await providers.serialize(async () => providers.remove(providerId));
     changed();

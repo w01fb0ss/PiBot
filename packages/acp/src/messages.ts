@@ -4,11 +4,9 @@
  */
 import type { AcpApproval, AcpMcpPreview } from "./types.ts";
 
-export function language(value: "system" | "zh" | "en") {
-  if (value !== "system") return value;
-  return Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith("zh")
-    ? "zh"
-    : "en";
+export function language(value: string): "zh" | "en" {
+  const effective = value === "system" ? Intl.DateTimeFormat().resolvedOptions().locale : value;
+  return effective.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
 export function approvalText(approval: AcpApproval, locale: "zh" | "en") {

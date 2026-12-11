@@ -111,7 +111,7 @@ Ways to add memory:
 
 When you mention a lasting fact about yourself in chat (your job, a standing preference), the Bot remembers it on the spot and tells you in its reply what it saved; anything that needs your confirmation is explained in the conversation. You can also correct a Bot directly, for example by saying “Put the conclusion first in future reports.” With extraction on and **Remember** selected, Pi Bot prioritizes corrections and lasting preferences it recognizes. Once saved, **Remembered** appears under the original reply, where you can choose **Undo**. If the model is busy, this may take longer. With **Ask first**, you get a suggestion to confirm.
 
-**When it learns something new** can be **Remember** or **Ask first**. With Ask first, the Bot shows a plain-language memory approval card ("Will remember…") spelling out what will be saved and where, waiting for you to click **Remember** or **Deny**. **Sort into place** in About you moves memories that belong to one Bot's work back to that Bot; the move proposals appear in the Inbox for you to confirm one by one.
+**When it learns something new** can be **Remember** or **Ask first**. With Ask first, the Bot shows a plain-language memory approval card ("Will remember…") spelling out what will be saved and where, waiting for you to click **Remember** or **Deny**. **Sort into place** in About you moves memories that belong to one Bot's work back to that Bot; the move proposals appear in the Inbox for you to confirm one by one. A move you declined on purpose isn't proposed again; one that failed because of an error is offered once more the next time you choose **Sort into place**.
 
 ![Plain-language memory approval card](../images/en/memory-approval.png)
 
@@ -127,12 +127,13 @@ Memory is stored only on this computer and can be edited or deleted any time. Ea
 
 ## External agents
 
-Coding agents already installed on your computer (Codex, Claude Agent, Cursor, OpenCode, Antigravity, or any agent that supports ACP) can join Pi Bot as Bots. In "Pick a role", choose the **External agents** category: Pi Bot checks which ones are installed (only their paths and versions; it never reads their accounts or chats). Pick one and follow **Add … as a Bot**.
+Coding agents already installed on your computer (Codex, Claude Agent, Cursor, OpenCode, Antigravity, DeepSeek Harness (a developer preview), or any agent that supports ACP) can join Pi Bot as Bots. In "Pick a role", choose the **External agents** category: Pi Bot checks which ones are installed (only their paths and versions; it never reads their accounts or chats). Pick one and follow **Add … as a Bot**.
 
 - It uses its own sign-in and billing; Pi Bot never reads or stores its tokens.
 - It runs in Pi Bot's sandbox and can only write to the topic's working folder. Windows has no command sandbox, so the card is marked **Runs without sandbox**.
 - It gets the same Pi Bot tools as an ordinary Bot: files, browser, memory, routines and so on. Creating a routine shows a card for you to confirm; Claude Code's own scheduler stays off.
-- Every request it makes is judged by Pi Bot's permission rules, every Codex command goes through Pi Bot's approval cards, and the commands it runs go into the activity records. When isolation blocks a command, Pi Bot asks whether to run it once outside the sandbox, or writes files outside the working folder for the agent after you allow it and reports back.
+- Every request it makes is judged by Pi Bot's permission rules, every Codex and DeepSeek Harness command goes through Pi Bot's approval cards, and the commands it runs go into the activity records. When isolation blocks a command, Pi Bot asks whether to run it once outside the sandbox, or writes files outside the working folder for the agent after you allow it and reports back. A command blocked only because it tried to reach a website is rerun inside Pi Bot's own sandbox instead, reaching only the websites it names, under your usual website rules and cards.
+- **DeepSeek Harness** (DeepSeek's `dsh`): models you set up in dsh web, such as OpenRouter, are available to the Bot too. Save each provider's key in dsh web (Settings › Models); Pi Bot doesn't pass your terminal's environment variables to it, so if a key lives only there, the chat tells you how to save it in dsh web, then send again.
 - The `/` menu also lists Pi Bot's apps, MCP tools and skills; usage reported by the external agent (steps, commands, files changed, approvals — counts only) is recorded in the work receipt.
 
 ![External coding agent (Codex) command approval card](../images/en/codex-approval.png)

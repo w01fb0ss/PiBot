@@ -20,14 +20,32 @@ const REF_ROLES = new Set([
   "PopUpButton",
 ]);
 const STATES = ["checked", "selected", "expanded", "disabled", "required", "invalid", "pressed"];
+// A form field has no text of its own (textContent is ""), so without this every input was listed
+// as "" and a Bot could not tell a code box from the search box. What a field contains is never
+// used as its name: it can hold what the person typed.
+function fieldName(element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement) {
+  const labelledBy = (element.getAttribute("aria-labelledby") ?? "")
+    .split(/\s+/)
+    .map((id) => (id ? document.getElementById(id)?.innerText : undefined))
+    .filter(Boolean)
+    .join(" ");
+  const labels = Array.from(element.labels ?? [])
+    .map((label) => label.innerText)
+    .join(" ");
+  const placeholder = "placeholder" in element ? element.placeholder : "";
+  return [labelledBy, labels, placeholder, element.title].find((text) => text?.trim()) ?? "";
+}
 function named(element: Element): string {
-  return (
-    element.getAttribute("aria-label") ??
-    element.textContent ??
-    ("value" in element ? String((element as HTMLInputElement).value) : "")
-  )
-    .trim()
-    .replace(/\s+/g, " ");
+  const label = element.getAttribute("aria-label");
+  const name =
+    label ||
+    (element instanceof HTMLInputElement ||
+    element instanceof HTMLTextAreaElement ||
+    element instanceof HTMLSelectElement
+      ? fieldName(element)
+      : element.textContent?.trim() || element.getAttribute("title")) ||
+    "";
+  return name.trim().replace(/\s+/g, " ");
 }
 /** The ARIA role a screen reader would announce: explicit, else the element's implicit one. */
 function roleOf(element: Element): string | undefined {
@@ -55,9 +73,67 @@ function roleOf(element: Element): string | undefined {
   }
   return undefined;
 }
+/**
+ * Controls a site draws itself (a div or span with a pointer cursor, a tab stop or an onclick),
+ * such as a custom agreement checkbox or a "send code" link, have no role and would otherwise be
+ * invisible. Same rules as the Bot browser's snapshot, minus listener detection, which content
+ * scripts cannot do: only visible ones in the viewport, the control itself and not every child
+ * that inherits its cursor, and a bounded walk so a large page stays cheap.
+ */
+function customClickables(listed: ReadonlySet<Element>): HTMLElement[] {
+  const found: HTMLElement[] = [];
+  const walk = document.createTreeWalker(document.body ?? document, NodeFilter.SHOW_ELEMENT);
+  let seen = 0;
+  for (
+    let node = walk.nextNode();
+    node && ++seen <= 5000 && found.length < 80;
+    node = walk.nextNode()
+  ) {
+    const element = node as HTMLElement;
+    if (
+      !(element instanceof HTMLElement) ||
+      listed.has(element) ||
+      /^(SCRIPT|STYLE|INPUT|TEXTAREA|SELECT|OPTION|BUTTON|A|BODY|HTML)$/.test(element.tagName) ||
+      element.isContentEditable ||
+      element.closest("button,a[href]")
+    )
+      continue;
+    const style = getComputedStyle(element);
+    const pointer = style.cursor === "pointer";
+    if (!pointer && element.tabIndex < 0 && !element.hasAttribute("onclick")) continue;
+    const parent = element.parentElement;
+    if (
+      pointer &&
+      element.tabIndex < 0 &&
+      !element.hasAttribute("onclick") &&
+      parent &&
+      getComputedStyle(parent).cursor === "pointer"
+    )
+      continue;
+    const box = element.getBoundingClientRect();
+    if (
+      !box.width ||
+      !box.height ||
+      style.visibility !== "visible" ||
+      style.display === "none" ||
+      style.pointerEvents === "none" ||
+      box.bottom <= 0 ||
+      box.right <= 0 ||
+      box.top >= innerHeight ||
+      box.left >= innerWidth
+    )
+      continue;
+    found.push(element);
+  }
+  return found;
+}
 function snapshot() {
   let next = 1;
   const lines: string[] = [];
+  const listed = new Set<Element>();
+  // Refs from an earlier snapshot would let a stale element answer a new ref.
+  for (const old of Array.from(document.querySelectorAll<HTMLElement>("[data-pibot-ref]")))
+    delete old.dataset.pibotRef;
   for (const element of Array.from(
     document.querySelectorAll<Element>("button,a,input,textarea,select,[role]"),
   )) {
@@ -65,12 +141,28 @@ function snapshot() {
     if (!role || !REF_ROLES.has(role)) continue;
     const ref = `e${next++}`;
     (element as HTMLElement).dataset.pibotRef = ref;
+    listed.add(element);
     const states = STATES.filter((state) => element.getAttribute(`aria-${state}`) === "true").join(
       " ",
     );
     lines.push(
       `${role} "${named(element).slice(0, 500)}"${states ? ` [${states}]` : ""} [ref=${ref}]`,
     );
+  }
+  for (const element of customClickables(listed)) {
+    const ref = `e${next++}`;
+    element.dataset.pibotRef = ref;
+    const own = (
+      element.getAttribute("aria-label") ??
+      element.getAttribute("title") ??
+      element.innerText ??
+      ""
+    ).trim();
+    // An icon-only control (a drawn checkbox) is named by the text around it.
+    const name = (own || (element.parentElement?.innerText ?? "").trim())
+      .replace(/\s+/g, " ")
+      .slice(0, 200);
+    lines.push(`clickable "${name}" [ref=${ref}]`);
   }
   return {
     tree: lines.join("\n"),
@@ -96,6 +188,29 @@ function input(element: HTMLElement, text: string) {
       new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }),
     );
   }
+}
+/** Password, one-time-code and card fields never receive Bot input, trusted or not. */
+function secretField(element: Element | null) {
+  return (
+    element instanceof HTMLInputElement &&
+    (element.type === "password" ||
+      /(password|one-time-code|cc-number|cc-csc|cc-exp)/i.test(element.autocomplete || ""))
+  );
+}
+function refuseSecret(element: Element | null) {
+  if (secretField(element))
+    throw Object.assign(new Error("Password, code and card fields are refused"), {
+      code: "browser_secret_field",
+    });
+}
+function submitFrom(element: HTMLElement) {
+  const form = element.closest("form");
+  if (form) form.requestSubmit();
+  else
+    for (const type of ["keydown", "keypress", "keyup"])
+      element.dispatchEvent(
+        new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true }),
+      );
 }
 function click(element: HTMLElement) {
   const rect = element.getBoundingClientRect();
@@ -133,7 +248,7 @@ async function action(method: string, params: Record<string, unknown>) {
     const textEntry =
       element instanceof HTMLInputElement &&
       !["button", "checkbox", "radio"].includes(element.type);
-    const submits = !!form && (submitter || textEntry);
+    const submits = !!form && (submitter || (textEntry && params.action !== "click"));
     // A button's formAction property falls back to the page address; only its own attribute
     // overrides the form's action.
     const action =
@@ -151,17 +266,58 @@ async function action(method: string, params: Record<string, unknown>) {
   }
   if (method === "type") {
     const element = byRef(String(params.ref));
+    refuseSecret(element);
     input(element, String(params.text));
-    if (params.submit === true) {
-      const form = element.closest("form");
-      if (form) form.requestSubmit();
-      else
-        for (const type of ["keydown", "keypress", "keyup"])
-          element.dispatchEvent(
-            new KeyboardEvent(type, { key: "Enter", code: "Enter", bubbles: true }),
-          );
-    }
+    if (params.submit === true) submitFrom(element);
     return snapshot();
+  }
+  // The steps below serve the background's trusted (debugger) input; none reads page content
+  // beyond the one field the Bot just typed into.
+  if (method === "readValue") {
+    const element = byRef(String(params.ref));
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
+      return { value: element.value };
+    return { value: element.isContentEditable ? element.innerText : null };
+  }
+  if (method === "focusEdit") {
+    const element = byRef(String(params.ref));
+    refuseSecret(element);
+    element.focus();
+    if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)
+      element.select();
+    else if (element.isContentEditable) {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+    return {};
+  }
+  if (method === "focus") {
+    const element = byRef(String(params.ref));
+    if (params.typing === true) refuseSecret(element);
+    element.focus();
+    return {};
+  }
+  if (method === "activeSecret") return { secret: secretField(document.activeElement) };
+  if (method === "submit") {
+    submitFrom(byRef(String(params.ref)));
+    return {};
+  }
+  if (method === "markFile") {
+    const element = byRef(String(params.ref));
+    if (!(element instanceof HTMLInputElement) || element.type !== "file")
+      throw Object.assign(new Error("Not a file input"), { code: "browser_not_file_input" });
+    element.setAttribute("data-pibot-upload", String(params.nonce));
+    return {};
+  }
+  if (method === "unmarkFile") {
+    for (const element of Array.from(
+      document.querySelectorAll(`[data-pibot-upload="${CSS.escape(String(params.nonce))}"]`),
+    ))
+      element.removeAttribute("data-pibot-upload");
+    return {};
   }
   if (method === "select") {
     const element = byRef(String(params.ref));

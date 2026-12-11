@@ -1,5 +1,5 @@
 import type { ComputerStepAction } from "@pibot/protocol-base";
-import type { BrowserToolInput } from "../runtime/tool-runtime.ts";
+import type { BrowserElement, BrowserToolInput } from "../runtime/tool-runtime.ts";
 
 export function describe(
   input: BrowserToolInput,
@@ -9,28 +9,29 @@ export function describe(
       const subject = safeHost(input.args.url);
       return { target: `open ${subject}`, action: { kind: "open", subject } };
     }
-    case "browser_click":
-      return {
-        target: `click ${"ref" in input.args ? input.args.ref : "screenshot point"}`,
-        action: {
-          kind: "click",
-          subject: "ref" in input.args ? input.args.ref : "screenshot point",
-        },
-      };
+    case "browser_click": {
+      const subject =
+        "ref" in input.args
+          ? input.args.ref
+          : "target" in input.args
+            ? targetLabel(input.args)
+            : "screenshot point";
+      return { target: `click ${subject}`, action: { kind: "click", subject } };
+    }
     case "browser_type":
       return {
-        target: `type ${input.args.text.length} chars → ${input.args.ref}${input.args.submit ? " + Enter" : ""}`,
+        target: `type ${input.args.text.length} chars → ${targetLabel(input.args)}${input.args.submit ? " + Enter" : ""}`,
         action: {
           kind: "type",
-          subject: input.args.ref,
+          subject: targetLabel(input.args),
           chars: input.args.text.length,
           ...(input.args.submit ? { submit: true } : {}),
         },
       };
     case "browser_select":
       return {
-        target: `select ${input.args.ref}`,
-        action: { kind: "select", subject: input.args.ref },
+        target: `select ${targetLabel(input.args)}`,
+        action: { kind: "select", subject: targetLabel(input.args) },
       };
     case "browser_scroll":
       return {
@@ -59,6 +60,18 @@ export const PICTURED_ACTIONS: ReadonlySet<BrowserToolInput["tool"]> = new Set([
   "browser_scroll",
   "browser_back",
 ]);
+
+/** A ref, or the role and name the model gave; page text, so kept short and on one line. */
+function targetLabel(args: BrowserElement): string {
+  if (args.ref) return args.ref;
+  const target = args.target;
+  const label = [target?.role, target?.name ?? target?.text].filter(Boolean).join(" ");
+  // Step subjects must be plain text (no control characters).
+  return [...label]
+    .map((char) => (char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127 ? " " : char))
+    .join("")
+    .slice(0, 80);
+}
 
 export function safeHost(url: string) {
   try {

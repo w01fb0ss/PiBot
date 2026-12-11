@@ -1,13 +1,44 @@
+import { type createTranslator, type Language, pickLocalized } from "@pibot/i18n";
 import type { BuiltinApp, Connector, PluginInstallation } from "@pibot/plugins-contract/full";
+import { BUILTIN_APP_I18N_IDS, type BuiltinAppI18nId } from "@pibot/plugins-contract/i18n";
 import { type OperationRow, operationPending } from "../shell/operations.ts";
+
+type Translator = ReturnType<typeof createTranslator>;
+const BUILTIN_APP_I18N_ID_SET: ReadonlySet<string> = new Set(BUILTIN_APP_I18N_IDS);
+
+function isBuiltinAppI18nId(id: string): id is BuiltinAppI18nId {
+  return BUILTIN_APP_I18N_ID_SET.has(id);
+}
+
+/** Resolves a built-in app's display name via `@pibot/i18n` so language packs can translate it, falling back to `{ zh, en }`. */
+export function builtinAppName(
+  app: Pick<BuiltinApp, "id" | "name">,
+  language: Language,
+  t?: Translator,
+): string {
+  if (t && isBuiltinAppI18nId(app.id)) return t(`builtinApps.${app.id}.name`);
+  return pickLocalized(app.name, language);
+}
+
+/** Resolves a built-in app's description via `@pibot/i18n` so language packs can translate it, falling back to `{ zh, en }`. */
+export function builtinAppDescription(
+  app: Pick<BuiltinApp, "id" | "description">,
+  language: Language,
+  t?: Translator,
+): string {
+  if (t && isBuiltinAppI18nId(app.id)) return t(`builtinApps.${app.id}.description`);
+  return pickLocalized(app.description, language);
+}
 
 /** Only the service's trusted app ID selects a catalog translation. Custom names remain intact. */
 export function connectorName(
   connector: Connector,
   apps: readonly BuiltinApp[],
-  language: "zh" | "en",
+  language: Language,
+  t?: Translator,
 ) {
-  return apps.find((app) => app.id === connector.appId)?.name[language] ?? connector.name;
+  const app = apps.find((entry) => entry.id === connector.appId);
+  return app ? builtinAppName(app, language, t) : connector.name;
 }
 
 export function visibleInstallations(

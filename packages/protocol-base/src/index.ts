@@ -1,5 +1,9 @@
 export * from "./app/desktop-updates.ts";
 export * from "./app/inbox.ts";
+export * from "./app/language.ts";
+export * from "./app/language-packs.ts";
+export * from "./app/language-schema.ts";
+export * from "./app/language-security.ts";
 export * from "./app/live-island.ts";
 export * from "./app/network-proxy.ts";
 export * from "./app/search.ts";
@@ -135,6 +139,7 @@ export * from "./groups/workflow.ts";
 export * from "./office/content.ts";
 export * from "./office/image-delivery.ts";
 export * from "./office/office.ts";
+export * from "./office/office-input.ts";
 export * from "./office/ooxml.ts";
 export * from "./office/structure.ts";
 export * from "./permissions/approvals.ts";

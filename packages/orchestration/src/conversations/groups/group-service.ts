@@ -678,14 +678,16 @@ export class GroupService implements CollaborationPort {
       AbortSignal.timeout(25_000),
       ...(request ? [request] : []),
     ]);
-    if (override)
-      await validateModelOverride(
-        { agent, images: local.imageProvider, credentials: requireCredentials },
-        bot,
-        override,
-        () => new ConversationsRepo(db).hasImages(task.threadConversationId),
-        signal,
-      );
+    const validated = override
+      ? await validateModelOverride(
+          { agent, images: local.imageProvider, credentials: requireCredentials },
+          bot,
+          override,
+          () => new ConversationsRepo(db).hasImages(task.threadConversationId),
+          signal,
+        )
+      : null;
+    const normalized = validated?.override ?? null;
     signal.throwIfAborted();
     const result = transaction(db, () => {
       const current = target();
@@ -696,7 +698,7 @@ export class GroupService implements CollaborationPort {
         JSON.stringify(current.task.modelOverride) !== JSON.stringify(task.modelOverride)
       )
         throw new RpcError(RpcErrorCodes.busy, "model_override_changed");
-      this.tasks.setTaskModel(taskId, override);
+      this.tasks.setTaskModel(taskId, normalized);
       new DispatchModelRoutesRepo(db).clear(task.threadConversationId, `task:${taskId}`);
       new AuditRepo(db, redactor).append({
         botId: bot.id,
@@ -710,7 +712,8 @@ export class GroupService implements CollaborationPort {
           groupId: task.groupId,
           conversationId: task.threadConversationId,
           reasonCode: override ? "set" : "clear",
-          ...(override ? { providerId: override.provider, modelId: override.id } : {}),
+          ...(normalized && { providerId: normalized.provider, modelId: normalized.id }),
+          thinkingLevel: normalized?.thinkingLevel,
         },
       });
       return this.tasks.get(taskId) ?? task;

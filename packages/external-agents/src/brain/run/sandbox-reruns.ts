@@ -18,7 +18,7 @@ type CallUpdate = Extract<SessionUpdate, { sessionUpdate: "tool_call" | "tool_ca
 
 /** Some agents report neither a failed status nor an exit code; their output still says so. */
 const REFUSED_OUTPUT =
-  /operation not permitted|permission denied|read-only file system|\bEPERM\b|\bEACCES\b/i;
+  /operation not permitted|permission denied|read-only file system|\bEPERM\b|\bEACCES\b|MachPortRendezvousServer|mach_port_rendezvous\.cc|Failed to create [^\n]{0,300}Singleton(?:Socket|Lock)|Trace\/BPT trap|(?:exited with|killed by|terminated with|received|signal[:\s]+['"]?)\s*SIGTRAP\b/i;
 /** A turn that keeps failing new commands must not keep starting checks. */
 const MAX_CHECKS = 32;
 const NOTE_RESULT_CHARS = 8_000;
@@ -30,6 +30,8 @@ export interface RerunOutcome {
   noticed: boolean;
   /** The rerun left the sandbox; otherwise it only had the refused writes opened. */
   outside?: boolean;
+  /** The rerun stayed in Pi Bot's sandbox, reaching only the websites the command names. */
+  network?: boolean;
   outcome?:
     | { allowed: true; result: { text: string; isError?: boolean } }
     | { allowed: false; reason: string };
@@ -107,7 +109,7 @@ export class SandboxReruns {
     // Taken while it is checked, so the agent retrying the same command does not stack a card.
     this.offered.add(key);
     this.checks++;
-    const work: Promise<void> = this.check(id, command, cwd, output, key)
+    const work: Promise<void> = this.check(id, command, cwd, output, exitCode, key)
       .catch((error: unknown) =>
         this.ports.warn(error instanceof Error ? error.name.slice(0, 64) : "unknown"),
       )
@@ -124,7 +126,14 @@ export class SandboxReruns {
     return this.shown.has(itemKey(item));
   }
 
-  private async check(id: string, command: string, cwd: string, output: string, key: string) {
+  private async check(
+    id: string,
+    command: string,
+    cwd: string,
+    output: string,
+    exitCode: number | undefined,
+    key: string,
+  ) {
     // The agent only saw its command fail and would work on from that (Mac retest 2026-12-06:
     // Codex redid an edit Pi Bot's run had already made, and the second run's failure arrived
     // after its final answer). So its turn is stopped while Pi Bot runs the command, and the
@@ -136,7 +145,13 @@ export class SandboxReruns {
       this.ports.note(text);
     };
     try {
-      const found = await this.ports.commandBlock({ command, cwd, output, failed: true });
+      const found = await this.ports.commandBlock({
+        command,
+        cwd,
+        output,
+        failed: true,
+        ...(exitCode !== undefined ? { exitCode } : {}),
+      });
       const items = (found?.items ?? []).filter(
         (item) => !(item.kind === "protected_read" && this.quiet.has(item.target)),
       );
@@ -160,7 +175,7 @@ export class SandboxReruns {
           rerunNote(
             command,
             block,
-            result.outside === true,
+            result.network === true ? "network" : result.outside === true ? "outside" : "writes",
             result.outcome.result,
             paused,
             this.ports.language(),
@@ -185,13 +200,17 @@ function blockedText(block: SandboxBlock, language: "zh" | "en") {
   if (!named.length)
     return block.items.some(isSharedTempItem)
       ? language === "zh"
-        ? "往 $TMPDIR 以外的临时文件夹里写临时文件"
-        : "writing a temporary file into a temp folder outside $TMPDIR"
+        ? "访问 $TMPDIR 以外的系统临时文件夹"
+        : "accessing a system temp folder outside $TMPDIR"
       : language === "zh"
         ? "一项沙箱规则"
         : "a sandbox rule";
   return named
     .map((item) => {
+      if (item.rule === "mach_register")
+        return language === "zh"
+          ? "注册系统进程间通信端口（Electron / Chromium 等需要）"
+          : "registering a Mach IPC port (required by Electron / Chromium)";
       const [zh, en] = words[item.kind] ?? ["访问", "access to"];
       return `${language === "zh" ? zh : en} ${item.target}`.slice(0, 300);
     })
@@ -211,7 +230,7 @@ function notRerunNote(command: string, language: "zh" | "en") {
 function rerunNote(
   command: string,
   block: SandboxBlock,
-  outside: boolean,
+  route: "outside" | "writes" | "network",
   result: { text: string; isError?: boolean },
   paused: boolean,
   language: "zh" | "en",
@@ -230,12 +249,12 @@ function rerunNote(
   // Only the person's writes were opened, never the system temp folder: a tool that puts its temp
   // file there (macOS diff on a pipe) fails again, and the agent can avoid it.
   const temp =
-    !outside && block.items.some(isSharedTempItem)
+    route === "writes" && block.items.some(isSharedTempItem)
       ? language === "zh"
         ? "\n$TMPDIR 以外的临时文件夹（/tmp 等）不会放开：临时文件写在 $TMPDIR 里面；要比较内容时，先把它写到 $TMPDIR 下的文件，再比较两个普通文件（不要用 diff - 或 diff <(…)）。"
         : "\nTemp folders outside $TMPDIR (/tmp and the like) are not opened: keep temp files inside $TMPDIR; to compare content, write it to a file under $TMPDIR first and compare two plain files (not diff - or diff <(…))."
       : "";
   return language === "zh"
-    ? `[Pi Bot] 你刚才运行的命令被沙箱拦下了（${blocked}），你自己的终端放不开这个限制。经 Pi Bot 放行后，Pi Bot 已${outside ? "在沙箱外" : "放开被拦的写入位置"}替你运行了一次${result.isError ? "，但没有成功" : ""}。${why}不要再自己运行这条命令，按下面的结果继续。${temp}\n命令：${shown}\n结果：\n${output}`
-    : `[Pi Bot] The command you just ran was blocked by the sandbox (${blocked}), which your own terminal cannot get past. Pi Bot allowed it and ran it once for you ${outside ? "outside the sandbox" : "with the blocked write locations opened"}${result.isError ? ", but it did not succeed" : ""}.${why ? ` ${why}` : ""} Do not run this command again yourself; continue from this result.${temp}\nCommand: ${shown}\nResult:\n${output}`;
+    ? `[Pi Bot] 你刚才运行的命令被沙箱拦下了（${blocked}），你自己的终端放不开这个限制。经 Pi Bot 放行后，Pi Bot 已${route === "outside" ? "在沙箱外" : route === "network" ? "在它自己的沙箱里只放开命令里的网站" : "放开被拦的写入位置"}替你运行了一次${result.isError ? "，但没有成功" : ""}。${why}不要再自己运行这条命令，按下面的结果继续。${temp}\n命令：${shown}\n结果：\n${output}`
+    : `[Pi Bot] The command you just ran was blocked by the sandbox (${blocked}), which your own terminal cannot get past. Pi Bot allowed it and ran it once for you ${route === "outside" ? "outside the sandbox" : route === "network" ? "in its own sandbox, reaching only the websites the command names" : "with the blocked write locations opened"}${result.isError ? ", but it did not succeed" : ""}.${why ? ` ${why}` : ""} Do not run this command again yourself; continue from this result.${temp}\nCommand: ${shown}\nResult:\n${output}`;
 }

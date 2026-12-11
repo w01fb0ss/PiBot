@@ -11,6 +11,7 @@ import {
   GIT_CONFIGURATION_CONFIRMATION_REASON,
   GIT_HOOK_CONFIRMATION_REASON,
   GIT_HOOKS_PATH_CONFIRMATION_REASON,
+  LANGUAGE_PACK_CONFIRM,
   OUTSIDE_WRITE_REASON,
   PRIVATE_NETWORK_REASON,
   SETTINGS_SECURITY_CONFIRM,
@@ -80,6 +81,7 @@ export function mustAskNow(
       result.reason === "project_notes_confirmation" ||
       result.reason === "knowledge_write_confirmation" ||
       result.reason === SETTINGS_SECURITY_CONFIRM ||
+      result.reason === LANGUAGE_PACK_CONFIRM ||
       result.reason === ACP_CREATE_CONFIRM ||
       result.reason === DISPATCH_FOLDER_CONFIRM ||
       result.reason === DISPATCH_MODEL_CONFIRM ||

@@ -244,18 +244,20 @@ export class ChatService {
       AbortSignal.timeout(25_000),
       ...(request ? [request] : []),
     ]);
-    if (override)
-      await validateModelOverride(
-        {
-          agent: this.agent,
-          credentials: this.requireCredentials,
-          images: this.local?.imageProvider,
-        },
-        bot,
-        override,
-        () => this.conversations.hasImages(conversationId),
-        signal,
-      );
+    const validated = override
+      ? await validateModelOverride(
+          {
+            agent: this.agent,
+            credentials: this.requireCredentials,
+            images: this.local?.imageProvider,
+          },
+          bot,
+          override,
+          () => this.conversations.hasImages(conversationId),
+          signal,
+        )
+      : null;
+    const normalized = validated?.override ?? null;
     signal.throwIfAborted();
     const result = transaction(this.db, () => {
       const current = target();
@@ -266,7 +268,7 @@ export class ChatService {
         JSON.stringify(current.topic.modelOverride) !== JSON.stringify(topic.modelOverride)
       )
         throw new RpcError(RpcErrorCodes.busy, "model_override_changed");
-      this.conversations.setTopicModel(conversationId, override);
+      this.conversations.setTopicModel(conversationId, normalized);
       new DispatchModelRoutesRepo(this.db).clear(conversationId, "topic");
       new AuditRepo(this.db, this.redactor).append({
         botId: bot.id,
@@ -279,7 +281,8 @@ export class ChatService {
           conversationId,
           groupId: topic.groupId ?? undefined,
           reasonCode: override ? "set" : "clear",
-          ...(override ? { providerId: override.provider, modelId: override.id } : {}),
+          ...(normalized && { providerId: normalized.provider, modelId: normalized.id }),
+          thinkingLevel: normalized?.thinkingLevel,
         },
       });
       return this.conversations.get(conversationId) ?? topic;

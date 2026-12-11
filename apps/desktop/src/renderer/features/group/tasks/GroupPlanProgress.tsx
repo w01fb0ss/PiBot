@@ -12,6 +12,7 @@ import { GroupPlanDecisionQueue } from "./GroupPlanDecisionQueue.tsx";
 import { GroupStepEvidence } from "./GroupStepEvidence.tsx";
 import styles from "./group-plan.module.css";
 import { PlanOutputFolder } from "./PlanOutputFolder.tsx";
+import { PlanStepFiles } from "./PlanStepFiles.tsx";
 
 /** Step events are not all broadcast; a slow poll covers them only while the plan is live. */
 const POLL_MS = 4_000;
@@ -203,6 +204,7 @@ export function GroupPlanProgressView({
   const primaryPath = new Set(facts?.criticalPath);
   const acceptance = new Map(facts?.acceptance.map((item) => [item.stepId, item.attempts]));
   const positions = new Map(progress.steps.map((step, index) => [step.stepId, index + 1]));
+  const deliverables = new Map(card.plan.steps.map((step) => [step.id, step.deliverables]));
   const refresh = () => setRevision((n) => n + 1);
   const choiceCard = choice && (
     <GroupPlanChoice
@@ -352,6 +354,15 @@ export function GroupPlanProgressView({
                     </button>
                   )}
                 </span>
+              )}
+              {peer && (
+                <PlanStepFiles
+                  peer={peer}
+                  groupId={card.groupId}
+                  step={step}
+                  files={deliverables.get(step.stepId) ?? []}
+                  outputFolder={progress.outputFolder}
+                />
               )}
               <GroupStepEvidence attempts={acceptance.get(step.stepId)} />
               {progress.stoppedReason === "cost" && step.executionRunId && (

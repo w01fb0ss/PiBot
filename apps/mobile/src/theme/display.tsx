@@ -1,3 +1,4 @@
+import { LanguageSettingSchema } from "@pibot/protocol";
 import { File, Paths } from "expo-file-system";
 import { createContext, type ReactNode, useContext, useMemo, useState } from "react";
 import { useColorScheme } from "react-native";
@@ -10,7 +11,7 @@ import { z } from "zod";
  * app from flashing the system theme first.
  */
 const DisplaySchema = z.object({
-  language: z.enum(["system", "zh", "en"]).catch("system"),
+  language: LanguageSettingSchema.catch("system"),
   appearance: z.enum(["system", "light", "dark"]).catch("system"),
 });
 export type DisplayPrefs = z.infer<typeof DisplaySchema>;

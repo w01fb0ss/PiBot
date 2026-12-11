@@ -76,7 +76,11 @@ export function registerPiSettings(ctx: CapabilityContext) {
           return {
             primary: true,
             requests: [
-              { category: "settings_change", operation: plan.security ? "security" : "ordinary" },
+              {
+                category: "settings_change",
+                operation: plan.security ? "security" : "ordinary",
+                ...(plan.languageOnly ? { languageOnly: true as const } : {}),
+              },
             ],
             prepared: plan,
             binding: binding(plan),

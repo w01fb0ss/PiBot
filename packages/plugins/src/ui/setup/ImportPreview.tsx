@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import {
   type Connector,
   type ConnectorAccess,
@@ -118,9 +119,11 @@ export function ImportPreview({
   const { t, language } = useSettings();
   const inputId = useId();
   const card = preview.plugin?.application;
-  const name = card?.name[language] || localText(preview.name[language], language);
+  const name =
+    (card ? pickLocalized(card.name, language) : "") ||
+    localText(pickLocalized(preview.name, language), language);
   const mode = card?.modes[0];
-  const help = mode?.help[language];
+  const help = mode ? pickLocalized(mode.help, language) : undefined;
   const fields = preview.plugin?.config ?? [];
   const local = preview.servers.some((server) => server.transport === "stdio");
   const windows = hostPlatform() === "win32";
@@ -218,7 +221,10 @@ export function ImportPreview({
     <div className={styles.drawer}>
       <DrawerHero
         name={name}
-        note={card?.description[language] || localText(preview.description[language], language)}
+        note={
+          (card ? pickLocalized(card.description, language) : "") ||
+          localText(pickLocalized(preview.description, language), language)
+        }
         chips={
           <>
             <Chip>

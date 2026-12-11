@@ -47,6 +47,21 @@ export function linkScopeMove(
     );
 }
 
+/**
+ * Records why a move was or will be declined. 'error' is written while the move is still pending
+ * (a confirmation failed); a later decline keeps it, because the person had asked for the move.
+ */
+export function markScopeMoveRejection(
+  db: DatabaseSync,
+  proposalId: string,
+  by: "person" | "error",
+) {
+  db.prepare(
+    `UPDATE scoped_memory_proposals SET move_rejected_by=COALESCE(move_rejected_by,?)
+    WHERE id=? AND status=? AND move_target_bot_id IS NOT NULL`,
+  ).run(by, proposalId, by === "error" ? "pending" : "rejected");
+}
+
 export function isScopeMove(db: DatabaseSync, proposalId: string): boolean {
   return !!db.prepare("SELECT 1 FROM memory_scope_moves WHERE removal_id=?").get(proposalId);
 }

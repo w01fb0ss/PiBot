@@ -17,6 +17,8 @@ export const DesktopUpdateReasonSchema = z.enum([
   "linux_deb",
   // Only the AppImage can replace itself; tar.gz installs are updated by hand.
   "linux_format",
+  // Packaged copy lacks app-update.yml (e.g. an older local --dir build) and cannot update itself.
+  "unsupported_copy",
 ]);
 export type DesktopUpdateReason = z.infer<typeof DesktopUpdateReasonSchema>;
 
@@ -51,7 +53,7 @@ export const DesktopUpdateStateSchema = z.strictObject({
   reason: DesktopUpdateReasonSchema.optional(),
   /** Whole percent while downloading. */
   percent: z.number().int().min(0).max(100).optional(),
-  error: z.enum(["network", "download", "install"]).optional(),
+  error: z.enum(["network", "download", "install", "unsupported"]).optional(),
   /** What the newer version changes, when its feed carries notes. */
   notes: ReleaseNotesSchema.optional(),
   /**

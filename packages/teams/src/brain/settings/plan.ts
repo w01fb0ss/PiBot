@@ -36,6 +36,8 @@ export type SettingsRow = {
 };
 export type SettingsPlan = {
   security: boolean;
+  /** Narrow flag: this request changes only `app.language`, so default settings level skips the card. */
+  languageOnly?: true;
   operations: { write: Write; rows: SettingsRow[] }[];
   /** Turning auto-approve on here leaves ordinary Windows commands asking (no device consent). */
   windowsCommandsAsk?: true;
@@ -560,6 +562,17 @@ function botModelValue({ modelProvider, modelId }: MethodParams["bots.update"]) 
   return modelProvider && modelId ? { provider: modelProvider, id: modelId } : null;
 }
 
+const BUILTIN_LANGUAGES = new Set(["system", "zh", "en"]);
+
+async function readImportedLanguagePacks(rpc: Rpc, signal: AbortSignal) {
+  return settingsCall(rpc, "languagePacks.list", undefined, signal)
+    .then(({ entries }) => entries)
+    .catch((error: unknown) => {
+      if (error instanceof Error && error.message === "settings_unavailable") return [];
+      throw error;
+    });
+}
+
 export async function prepareSettings(
   ctx: CapabilityContext,
   rpc: Rpc,
@@ -577,6 +590,7 @@ export async function prepareSettings(
   }
   const operations = [];
   const pluginWrites = new Set<string>();
+  let importedLanguageNames: Record<string, string> | undefined;
   for (const group of groups.values()) {
     const first = group[0] as Requested;
     const { source } = first.field;
@@ -584,6 +598,18 @@ export async function prepareSettings(
     const patch = Object.fromEntries(
       group.map(({ change, field }) => [field.path ?? change.key, change.value]),
     );
+    if (source === "app" && Object.hasOwn(patch, "language")) {
+      const entries = await readImportedLanguagePacks(rpc, signal);
+      const next = patch.language;
+      if (
+        typeof next !== "string" ||
+        (!BUILTIN_LANGUAGES.has(next) && !entries.some((entry) => entry.locale === next))
+      )
+        throw new SettingsRefusal("settings_language_not_imported");
+      importedLanguageNames = Object.fromEntries(
+        entries.map((entry) => [entry.locale, ctx.redactor.redact(entry.name)]),
+      );
+    }
     for (const { change, field } of group) {
       if (!field.removeOnly || typeof change.value === "boolean") continue;
       const before = readValue(field, state.data, change.key);
@@ -654,11 +680,20 @@ export async function prepareSettings(
       })
       .map((row) => ({
         ...row,
+        ...(row.scope === "app" && row.key === "language" && importedLanguageNames
+          ? { names: importedLanguageNames }
+          : {}),
         before: publicValue(ctx, row.before),
         after: publicValue(ctx, row.after),
       }));
     operations.push({ write, rows });
   }
+  const allRows = operations.flatMap(({ rows }) => rows);
+  const languageOnly =
+    !requests.security &&
+    allRows.length === 1 &&
+    allRows[0]?.scope === "app" &&
+    allRows[0]?.key === "language";
   // The card must say so before the person answers: the switch alone does not let ordinary
   // Windows commands through on a computer that has not agreed to run them directly.
   const windowsCommandsAsk =
@@ -671,6 +706,7 @@ export async function prepareSettings(
     );
   return {
     security: requests.security,
+    ...(languageOnly ? { languageOnly: true as const } : {}),
     operations,
     ...(windowsCommandsAsk ? { windowsCommandsAsk: true as const } : {}),
   };
@@ -752,5 +788,15 @@ export async function readSettings(
       if (error instanceof Error && error.message === "settings_unavailable") return [];
       throw error;
     });
-  return { scope: scopeName, fields, bots, groups, connections, credentials };
+  const importedLanguages = await readImportedLanguagePacks(rpc, signal);
+  const languages = [
+    { value: "system", name: t("language.system") },
+    { value: "zh", name: t("language.zh") },
+    { value: "en", name: t("language.en") },
+    ...importedLanguages.map((entry) => ({
+      value: entry.locale,
+      name: ctx.redactor.redact(entry.name),
+    })),
+  ];
+  return { scope: scopeName, fields, languages, bots, groups, connections, credentials };
 }

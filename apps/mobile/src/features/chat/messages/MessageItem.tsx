@@ -10,6 +10,7 @@ import {
   silentWake,
 } from "@pibot/client-core";
 import {
+  agentProviderKeyText,
   agentTurnFacts,
   chatAddition,
   imageGenerationResults,
@@ -258,6 +259,7 @@ function MessageBody({
   const technicalDetails = [providerFailure, agentFailure].filter(Boolean).join("\n\n");
   const imageResults = imageGenerationResults(message.usage);
   const permissionFailure = message.errorCode === "permission_denied";
+  const agentProviderKey = agentProviderKeyText(agentFacts);
   return (
     <BotRow
       look={look}
@@ -278,9 +280,11 @@ function MessageBody({
             <Text style={[type.body, { color: colors.danger }]}>
               {permissionFailure
                 ? chatPermissionFailureText(message.usage, !!agentFacts, shared)
-                : message.errorCode === "image_unsupported" && agentFacts
-                  ? shared("errors.agentImageUnsupported", { agent: agentFacts.name })
-                  : failureText(message.errorCode, t, shared)}
+                : agentProviderKey
+                  ? shared(agentProviderKey.key, agentProviderKey.values)
+                  : message.errorCode === "image_unsupported" && agentFacts
+                    ? shared("errors.agentImageUnsupported", { agent: agentFacts.name })
+                    : failureText(message.errorCode, t, shared)}
             </Text>
             {technicalDetails && <ProviderFailureDetails text={technicalDetails} />}
           </View>

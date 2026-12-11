@@ -52,7 +52,7 @@ export const CAPABILITIES = [
   {
     id: "files.write",
     name: { zh: "写入文件", en: "Write files" },
-    builtinTools: ["write_file", "edit_file", "apply_patch"],
+    builtinTools: ["write_file", "edit_file", "apply_patch", "trash_file"],
     hasBuiltin: true,
     permissionCategory: "write_file",
   },
@@ -84,6 +84,8 @@ export const CAPABILITIES = [
       "browser_click", // Both ref and screenshot-point forms stay in this capability.
       "browser_type",
       "browser_select",
+      "browser_keys",
+      "browser_upload",
       "browser_scroll",
       "browser_back",
       "browser_tabs",
@@ -207,6 +209,9 @@ export const GENERAL_TOOLS = [
   "pi_repair",
   "settings_read",
   "settings_change",
+  "language_pack_import",
+  "language_pack_remove",
+  "language_pack_create",
 ] as const;
 
 export const CapabilitySourceSchema = z.enum(["default", "global", "group", "bot"]);

@@ -1,6 +1,4 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
 import {
   type BrowserHostMethods,
   type BrowserRules,
@@ -29,8 +27,10 @@ import {
   uploadRef,
 } from "./page/actions.ts";
 import { captureClickViewport } from "./page/click-capture.ts";
+import { pressKeys, typedMatches, waitForResponse } from "./page/input-actions.ts";
 import { actionPhases } from "./page/phases.ts";
 import { snapshotPage } from "./page/snapshot.ts";
+import { uploadPaths } from "./page/upload-paths.ts";
 import type { BrowserGuard } from "./types.ts";
 
 type M = typeof BrowserHostMethods;
@@ -52,30 +52,6 @@ export const rulesGuard: BrowserGuard = {
   // brain's policy gate asked for this upload; the host only enforces the read roots.
   upload: () => true,
 };
-
-async function uploadPaths(paths: string[], roots: string[]) {
-  const realRoots = (
-    await Promise.all(roots.map((root) => realpath(root).catch(() => null)))
-  ).filter((root): root is string => root !== null);
-  const files: string[] = [];
-  for (const path of paths) {
-    let real: string;
-    try {
-      real = await realpath(path);
-      if (!(await stat(real)).isFile()) throw new Error("not_file");
-    } catch {
-      throw new RpcError(RpcErrorCodes.invalidParams, "browser_upload_not_found");
-    }
-    // Symlinks resolve first, so a link inside a root cannot reach a file outside it.
-    const inside = realRoots.some((root) => {
-      const rel = relative(root, real);
-      return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-    });
-    if (!inside) throw new RpcError(RpcErrorCodes.invalidParams, "browser_upload_outside_roots");
-    files.push(real);
-  }
-  return files;
-}
 
 async function poll(deadline: number, check: () => Promise<boolean>) {
   while (Date.now() < deadline) {
@@ -144,6 +120,12 @@ export function registerBrowserHost(
         extension: "unsupported" as const,
       },
   );
+  handle("host.browser.extensionBrowser", async () => {
+    const connection = host?.userBrowser?.connection?.();
+    return connection
+      ? { browser: connection.browser, exact: connection.exact }
+      : { browser: null, exact: false };
+  });
   handle("host.browser.extensionRegister", async ({ enabled, explicit, takeOver }) => {
     await host?.userBrowser?.register(enabled, { explicit, takeOver });
     return null;
@@ -235,9 +217,14 @@ export function registerBrowserHost(
       const target = browser.tab(tab);
       target.clickCapture.clear();
       await browser.armSubmit(target);
-      await typeRef(target.control, target.refs, ref, text, submit === true);
-      if (submit) await target.settle();
-      return browser.page(target);
+      await typeRef(target.control, target.refs, ref, text, false);
+      // Read back before Enter, which may submit and clear the field; unreadable says nothing.
+      const verified = await typedMatches(target.control, target.refs, ref, text);
+      if (submit) {
+        await pressKeys(target.control, target.refs, undefined, ["enter"], false);
+        await target.settle();
+      }
+      return { ...browser.page(target), ...(verified !== undefined ? { verified } : {}) };
     }),
   );
   handle("host.browser.select", ({ botId, runId, tab, ref, value }) =>
@@ -253,7 +240,7 @@ export function registerBrowserHost(
   handle("host.browser.upload", ({ botId, runId, tab, ref, paths }) =>
     act(botId, runId, async (browser) => {
       const rules = browser.rules as BrowserRules;
-      const files = await uploadPaths(paths, rules.readRoots);
+      const files = await uploadPaths(paths, rules);
       if (!host?.guard.upload(botId, { paths: files }, rules))
         throw new RpcError(RpcErrorCodes.invalidParams, "browser_upload_denied");
       const target = browser.tab(tab);
@@ -372,12 +359,32 @@ export function registerBrowserHost(
       return { ...shot, ...(screenshotId ? { screenshotId } : {}) };
     }),
   );
-  handle("host.browser.wait", ({ botId, runId, tab, for: kind, value, timeoutMs }) =>
+  handle("host.browser.keys", ({ botId, runId, tab, ref, keys }) =>
+    act(botId, runId, async (browser) => {
+      const target = browser.tab(tab);
+      target.clickCapture.clear();
+      // Enter in a form submits it: the same submit approval as typing with submit.
+      await browser.armSubmit(target);
+      await pressKeys(target.control, target.refs, ref, keys, process.platform === "darwin");
+      await target.settle(200);
+      return browser.page(target);
+    }),
+  );
+  handle("host.browser.wait", ({ botId, runId, tab, for: kind, value, timeoutMs }, signal) =>
     act(botId, runId, async (browser) => {
       const target = browser.tab(tab);
       const deadline = Date.now() + (timeoutMs ?? 10_000);
       if (kind !== "load" && !value)
         throw new RpcError(RpcErrorCodes.invalidParams, "browser_wait_value_required");
+      if (kind === "request") {
+        const seen = await waitForResponse(
+          target.control,
+          value as string,
+          timeoutMs ?? 10_000,
+          signal,
+        );
+        return { page: browser.page(target), ...seen };
+      }
       const matched = await poll(deadline, async () => {
         if (kind === "load") return !target.loading;
         if (kind === "text") return pageHasText(target.control, value as string);

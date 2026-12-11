@@ -1,4 +1,6 @@
-import { createTranslator, resolveLanguage } from "@pibot/i18n";
+import { readLanguagePack } from "@pibot/client-core";
+import { createTranslator, resolveLanguage, toBuiltinLanguage } from "@pibot/i18n";
+import type { LanguagePackState } from "@pibot/protocol";
 import { useLocales } from "expo-localization";
 import { addNetworkStateListener, getIpAddressAsync, getNetworkStateAsync } from "expo-network";
 import {
@@ -6,11 +8,13 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { AppState, Button, Platform, Text, View } from "react-native";
+import { compileSavedPack, readSavedPack, writeSavedPack } from "../i18n/language-pack.ts";
 import { en, formatText, type MobileKey, type TextVars, zh } from "../i18n/messages.ts";
 import { androidEn, androidZh } from "../i18n/sections/android.ts";
 import { useDisplay } from "../theme/display.tsx";
@@ -18,17 +22,42 @@ import { useTheme } from "../theme/use-theme.ts";
 import { mobileOwner } from "./bootstrap.ts";
 import type { MobileRuntime, MobileSnapshot } from "./runtime.ts";
 
+export interface MobileLanguagePackOption {
+  readonly locale: string;
+  readonly label: string;
+}
+
+interface MobileLanguagePackState {
+  readonly available: readonly MobileLanguagePackOption[];
+  readonly active: ReturnType<typeof compileSavedPack>;
+}
+
+const EMPTY_PACKS: MobileLanguagePackState = { available: [], active: undefined };
+
 const Context = createContext<MobileRuntime | null>(null);
+const PackContext = createContext<MobileLanguagePackState>(EMPTY_PACKS);
+
+export function useAvailableLanguagePacks(): readonly MobileLanguagePackOption[] {
+  return useContext(PackContext).available;
+}
+
 /** The phone's own choice, or the system language when it follows the system. */
 export function useLanguage() {
   const locales = useLocales();
-  return resolveLanguage(useDisplay().prefs.language, locales[0]?.languageTag ?? "en");
+  const available = useContext(PackContext).available;
+  const tags = available.length > 0 ? available.map((item) => item.locale) : undefined;
+  return resolveLanguage(useDisplay().prefs.language, locales[0]?.languageTag ?? "en", tags);
 }
+
 export function useText() {
   const language = useLanguage();
-  const android = Platform.OS === "android" ? (language === "zh" ? androidZh : androidEn) : {};
-  const table = language === "zh" ? zh : en;
-  return (key: MobileKey, vars?: TextVars) => formatText(android[key] ?? table[key], vars);
+  const packs = useContext(PackContext);
+  const builtin = toBuiltinLanguage(language);
+  const android = Platform.OS === "android" ? (builtin === "zh" ? androidZh : androidEn) : {};
+  const table = builtin === "zh" ? zh : en;
+  const pack = packs.active?.locale === language ? packs.active.mobile : undefined;
+  return (key: MobileKey, vars?: TextVars) =>
+    formatText(pack?.[key] ?? android[key] ?? table[key], vars);
 }
 export function useStatusText() {
   const t = useText();
@@ -53,7 +82,10 @@ export function useStatusText() {
   return (status: string) => t(keys[status] ?? "status");
 }
 export function useSharedText() {
-  return createTranslator(useLanguage());
+  const language = useLanguage();
+  const packs = useContext(PackContext);
+  const overrides = packs.active?.locale === language ? packs.active.shared : undefined;
+  return useMemo(() => createTranslator(language, overrides), [language, overrides]);
 }
 export function useRuntime() {
   const value = useContext(Context);
@@ -139,13 +171,13 @@ export function MobileProvider({ children }: { children: ReactNode }) {
       await mobileOwner.release();
     };
     const boot = async () => {
-      current = await mobileOwner.acquire(() => languageRef.current);
+      current = await mobileOwner.acquire(() => toBuiltinLanguage(languageRef.current));
       if (disposed) {
         await release();
         return;
       }
       await current.setForeground(AppState.currentState === "active");
-      current.setLanguage(languageRef.current);
+      current.setLanguage(toBuiltinLanguage(languageRef.current));
       if (!disposed) setRuntime(current);
       else await release();
     };
@@ -215,7 +247,7 @@ export function MobileProvider({ children }: { children: ReactNode }) {
     };
   }, [retry]);
   useEffect(() => {
-    runtime?.setLanguage(language);
+    runtime?.setLanguage(toBuiltinLanguage(language));
   }, [runtime, language]);
   if (!runtime)
     return (
@@ -230,5 +262,74 @@ export function MobileProvider({ children }: { children: ReactNode }) {
         )}
       </View>
     );
-  return <Context.Provider value={runtime}>{children}</Context.Provider>;
+  return (
+    <Context.Provider value={runtime}>
+      <MobileLanguagePackBridge>{children}</MobileLanguagePackBridge>
+    </Context.Provider>
+  );
+}
+
+/** The computer's imported languages; the last one used also works while it is offline. */
+function MobileLanguagePackBridge({ children }: { children: ReactNode }) {
+  const { peer } = useLinkState();
+  const locales = useLocales();
+  const prefLanguage = useDisplay().prefs.language;
+  const [saved, setSaved] = useState(readSavedPack);
+  const [entries, setEntries] = useState<LanguagePackState["entries"]>();
+
+  useEffect(() => {
+    setEntries(undefined);
+    if (!peer) return;
+    let mounted = true;
+    void peer.call("languagePacks.list", undefined).then(
+      (state) => mounted && setEntries(state.entries),
+      () => undefined, // Older computers have none; the saved language stays.
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [peer]);
+
+  const available = useMemo(() => {
+    const options = (entries ?? []).map(({ locale, name }) => ({ locale, label: name }));
+    if (saved && !options.some((option) => option.locale === saved.locale))
+      if (!entries || prefLanguage === saved.locale)
+        // Removed on the computer: offered here only while this phone still uses it.
+        options.push({ locale: saved.locale, label: saved.label });
+    return options;
+  }, [entries, saved, prefLanguage]);
+  const language = resolveLanguage(
+    prefLanguage,
+    locales[0]?.languageTag ?? "en",
+    available.map((option) => option.locale),
+  );
+  const entry = entries?.find((item) => item.locale === language);
+  const stale = entry && (saved?.locale !== language || saved.importedAt !== entry.importedAt);
+
+  useEffect(() => {
+    if (!peer || !entry || !stale) return;
+    let mounted = true;
+    const { locale, name } = entry;
+    void readLanguagePack((part) => peer.call("languagePacks.read", { locale, part })).then(
+      (pack) => {
+        if (!mounted || !pack) return;
+        const { importedAt, strings, mobileStrings } = pack;
+        const next = { locale, label: name, importedAt, strings, mobileStrings };
+        setSaved(next);
+        try {
+          writeSavedPack(next);
+        } catch {
+          // No space: the language lasts until the app restarts, then is read again.
+        }
+      },
+      () => undefined, // Lost the computer; the next connection reads it again.
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [peer, entry, stale]);
+
+  const active = useMemo(() => compileSavedPack(saved), [saved]);
+  const value = useMemo(() => ({ available, active }), [available, active]);
+  return <PackContext.Provider value={value}>{children}</PackContext.Provider>;
 }

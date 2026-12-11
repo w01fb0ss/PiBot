@@ -11,7 +11,7 @@ import { Button, Icon, SegmentedControl } from "@pibot/ui";
 import type { CSSProperties } from "react";
 import { useState } from "react";
 import styles from "./agents.module.css";
-import { AgentLogo, errorKey, megabytes, readOnlyLabel } from "./shared.tsx";
+import { AgentLogo, agentNoteKey, errorKey, megabytes, readOnlyLabel } from "./shared.tsx";
 
 /**
  * The approved "before you create" card (external-agents.html `create`): who bills, where it can
@@ -45,6 +45,8 @@ export function CreateAgentDialog({
   const adapter = descriptor?.launch.kind === "adapter" ? descriptor.launch.adapter : undefined;
   const download = adapter && !detected?.adapter?.installed;
   const confirm = windows && !detected?.confirmedUnisolated;
+  const agentNote = agentNoteKey(agentId, "agentNote");
+  const sandboxNote = agentNoteKey(agentId, "agentSandboxNote");
   const allowed = [
     ...allowances.readWrite.map((path) => `~/${path}`),
     ...allowances.readOnly.map((path) => readOnlyLabel(path, t)),
@@ -217,9 +219,20 @@ export function CreateAgentDialog({
             onValueChange={() => undefined}
           />
           <p className={styles.note}>
-            {t(windows ? "externalAgents.create.runWindows" : "externalAgents.create.runSandbox")}
+            {/* An agent that does not ask inside Pi Bot's sandbox says so in place of the usual line. */}
+            {t(
+              windows
+                ? "externalAgents.create.runWindows"
+                : (sandboxNote ?? "externalAgents.create.runSandbox"),
+            )}
           </p>
         </section>
+        {agentNote && (
+          <p className={styles.band} data-tone="info">
+            <Icon name="info" size={16} />
+            {t(agentNote)}
+          </p>
+        )}
         {descriptor?.codexCommandApprovals && !windows && (
           <p className={styles.band} data-tone="warn">
             <Icon name="warning" size={16} />

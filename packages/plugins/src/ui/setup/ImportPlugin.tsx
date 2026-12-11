@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import {
   CONNECTOR_IMPORT_MAX_BYTES,
   type ConnectorAccess,
@@ -483,7 +484,10 @@ export function ImportPlugin({
     !uncertain;
   const name =
     preview &&
-    (preview.plugin?.application?.name[language] || localText(preview.name[language], language));
+    ((preview.plugin?.application
+      ? pickLocalized(preview.plugin.application.name, language)
+      : "") ||
+      localText(pickLocalized(preview.name, language), language));
   return (
     <ConnectorPanel
       title={

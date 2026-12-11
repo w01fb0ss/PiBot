@@ -98,6 +98,13 @@ export interface ToolRunContext {
     screenshotTaken?: boolean;
     /** The one "look at it before sending" reminder of this turn was given. */
     visualReminded?: boolean;
+    /**
+     * This run tried the user's own browser (browser_open userBrowser:true, or a step there the
+     * extension could not do), so computer use on that browser is no longer second-guessed.
+     */
+    userBrowserTried?: boolean;
+    /** The one "use the extension first" refusal of a computer step on a browser was given. */
+    browserAppGuarded?: boolean;
   };
   /** Server-issued SCM review intent; never parsed from model tool arguments. */
   worktreeReview?: import("../runtime/workspaces/types.ts").WorktreeReceipt;

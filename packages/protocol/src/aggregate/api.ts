@@ -102,6 +102,7 @@ import {
   KernelHostMethods,
   KernelMethods,
   KnowledgeDetectHostMethods,
+  LanguagePackEvents,
   MAX_ATTACHMENTS,
   MemoryEvents,
   MemoryGraphMethods,
@@ -267,6 +268,7 @@ export const Events = {
     message: z.string(),
   }),
   "settings.changed": SettingsSchema,
+  ...LanguagePackEvents,
   "network.changed": NetworkProxyConfigSchema,
   "brain.status": z.strictObject({ state: z.enum(["starting", "ready", "restarting", "failed"]) }),
 } as const;
@@ -322,11 +324,13 @@ export const EventEnvelopeSchema = z.discriminatedUnion("method", [
   eventSchema("chat.activity"),
   eventSchema("permissions.changed"),
   eventSchema("chat.delta"),
+  eventSchema("chat.compaction"),
   eventSchema("chat.status"),
   eventSchema("chat.done"),
   eventSchema("chat.attachments"),
   eventSchema("chat.error"),
   eventSchema("settings.changed"),
+  eventSchema("languagePacks.changed"),
   eventSchema("network.changed"),
   eventSchema("providers.changed"),
   eventSchema("brain.status"),
@@ -703,6 +707,13 @@ export const HostMethods = {
       allowedRoots: z.array(name.max(32768)).min(1).max(202),
     }),
     result: z.null(),
+  },
+  "host.trashPath": {
+    params: z.strictObject({
+      path: name.max(32768),
+      allowedRoots: z.array(name.max(32768)).min(1).max(202),
+    }),
+    result: z.strictObject({ trashed: z.literal(true) }),
   },
   "host.attachments.image": {
     params: ImageContentSchema,

@@ -292,6 +292,8 @@ export const HostComputerMethods = {
     result: z.discriminatedUnion("ok", [ComputerScreenshotSchema, ComputerFailureSchema]),
   },
   "host.computer.bringToFront": {
+    // Outlasts the action's own 45 s budget so the host's answer, not the transport, ends it.
+    timeoutMs: 60_000,
     params: ComputerTargetSchema.extend({
       reason: z.union([ComputerWindowVisibilitySchema, z.literal("foreground_step")]),
       /** A pointer recovery must raise the window of its original screenshot. */

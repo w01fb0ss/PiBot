@@ -1,3 +1,4 @@
+import { toBuiltinLanguage } from "@pibot/i18n";
 import type { EventPayloads } from "@pibot/protocol";
 import { useGlobalSearchParams, usePathname, useRootNavigationState, useRouter } from "expo-router";
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
@@ -21,7 +22,11 @@ import {
 import { expoPushToken, pushAvailability } from "./notifications.ts";
 import { pushRoute, routeHref, screenOf } from "./open-route.ts";
 import { DEFAULT_PREFS, type NotifyPrefs, readNotifyPrefs, writeNotifyPrefs } from "./prefs.ts";
+import { PushTokenSource } from "./push-token.ts";
 import { SeenEvents } from "./seen.ts";
+
+/** Waits before trying again to give the computer this phone's push token; the last one repeats. */
+const REGISTER_RETRY_MS = [2_000, 5_000, 15_000, 60_000];
 
 /** A push from any paired computer: each has its own room key, so at most one opens it. */
 async function openAnyPush(runtime: MobileRuntime, data: unknown) {
@@ -48,7 +53,8 @@ function useNotificationsState() {
   const availability = pushAvailability();
   const seen = useRef(new SeenEvents()).current;
   const asked = useRef(false);
-  const synced = useRef<{ peer: unknown; want: boolean }>(undefined);
+  const pushToken = useRef(new PushTokenSource(expoPushToken)).current;
+  const synced = useRef<{ peer: unknown; want: boolean; language: string }>(undefined);
   // Event handlers read the latest values without resubscribing on every render.
   const live = useRef({ prefs, screen: screenOf(pathname, params), conversations, t });
   live.current = { prefs, screen: screenOf(pathname, params), conversations, t };
@@ -164,38 +170,61 @@ function useNotificationsState() {
       for (const fn of off) fn();
     };
   }, [mobile.peer, prefs?.computerId]);
+  const wantPush = !!prefs?.enabled && availability === "ready" && permission === "granted";
+  // Start before the computer is reached: by the time it is, the token is usually there.
+  useEffect(() => {
+    if (wantPush) void pushToken.get().catch(() => undefined); // Registration below asks again.
+  }, [wantPush, pushToken]);
   // Remote push follows the switch: the computer holds this phone's token only while
   // notifications are on, the build has a project id and the system permission is granted.
+  const prefsFor = prefs?.computerId,
+    pushHeld = !!prefs?.push;
   useEffect(() => {
-    const peer = mobile.peer;
-    if (mobile.status !== "online" || !peer || !prefs || prefs.computerId !== mobile.selectedId)
+    const peer = mobile.peer,
+      computerId = prefsFor;
+    if (mobile.status !== "online" || !peer || !computerId || computerId !== mobile.selectedId)
       return;
-    const want = prefs.enabled && availability === "ready" && permission === "granted";
-    if ((!want && !prefs.push) || (synced.current?.peer === peer && synced.current.want === want))
-      return;
-    synced.current = { peer, want };
-    const controller = new AbortController();
-    const { computerId, enabled } = prefs;
-    void (async () => {
-      const token = want ? await expoPushToken(controller.signal) : null;
-      await runtime.registerPush(token, language, computerId);
-      controller.signal.throwIfAborted();
-      const next = { enabled, push: want };
-      await writeNotifyPrefs(runtime.storage.data, computerId, next);
-      setPrefs((value) => (value?.computerId === computerId ? { ...value, push: want } : value));
-    })().catch(() => {
-      // The next connection tries again; the settings row keeps saying push is not on.
-      if (synced.current?.peer === peer) synced.current = undefined;
-    });
-    return () => controller.abort();
+    const want = wantPush,
+      last = synced.current;
+    if (!want && !pushHeld) return;
+    if (last?.peer === peer && last.want === want && last.language === language) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const register = async (attempt: number) => {
+      try {
+        const token = want ? await pushToken.get() : null;
+        if (stopped) return;
+        await runtime.registerPush(token, toBuiltinLanguage(language), computerId);
+        if (stopped) return;
+        synced.current = { peer, want, language };
+        const current = live.current.prefs;
+        if (current?.computerId !== computerId) return;
+        await writeNotifyPrefs(runtime.storage.data, computerId, {
+          enabled: current.enabled,
+          push: want,
+        });
+        setPrefs((value) => (value?.computerId === computerId ? { ...value, push: want } : value));
+      } catch {
+        // Expo or the link was slow; the settings row keeps saying push is not on meanwhile.
+        if (stopped) return;
+        const wait = REGISTER_RETRY_MS[Math.min(attempt, REGISTER_RETRY_MS.length - 1)];
+        timer = setTimeout(() => void register(attempt + 1), wait);
+      }
+    };
+    void register(0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
   }, [
     runtime,
+    pushToken,
     mobile.status,
     mobile.peer,
     mobile.selectedId,
-    prefs,
-    permission,
-    availability,
+    prefsFor,
+    pushHeld,
+    wantPush,
     language,
   ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: taps are handled once the navigator exists.

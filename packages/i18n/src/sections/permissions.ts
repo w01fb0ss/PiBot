@@ -312,6 +312,8 @@ export const permissionsZh = {
     "选择「以后允许」会覆盖本话题当前的所有可写文件夹，不适用于其他话题；移除文件夹后不再覆盖。",
   "facts.value.incomplete_analysis": "无法完全确定会做什么，不能记住授权",
   "facts.value.command_home": "命令里的 ~ / $HOME 指 Bot 自己的文件夹",
+  "facts.value.browserUpload": "要上传到这个网站的文件：{names}",
+  "facts.value.browserRequest": "要直接向这个网站发送 {method} 请求",
   "facts.value.windows_opaque_variables":
     "命令用了变量，Pi Bot 无法确定它会操作哪里或做什么，需要本次确认",
   "facts.value.windows_delete_variable": "删除目标用了变量，Pi Bot 无法确定要删哪里，需要本次确认",
@@ -346,6 +348,7 @@ export const permissionsZh = {
   "facts.value.editor_session_rememberable":
     "「本次会话都允许」只在这次编辑器连接期间有效，断开即失效。每次仍检查是否在会话的工作文件夹内。只读命令可用同一程序和选项读取不同文件或搜索不同内容，也可更改选项的值。切换目录可选会话内的其他文件夹。修改文件的命令必须使用完全相同的参数。",
   "facts.value.outside_delete": "将删除工作文件夹以外的文件",
+  "facts.value.move_to_trash": "移到回收站，可恢复",
   "facts.value.protected_command_path": "涉及本次可写工作文件夹以外的受保护数据",
   "facts.value.outside_workplace_write":
     "将写入工作文件夹以外的路径：只能允许这一次，只放开上面列出的路径，下次还会再问",
@@ -522,6 +525,7 @@ export const permissionsZh = {
   "audit.kind.exec.started": "开始执行",
   "audit.kind.exec.finished": "执行结束",
   "audit.kind.file.written": "写入文件",
+  "audit.kind.file.trashed": "移到回收站",
   "audit.kind.grant.created": "记住授权",
   "audit.kind.grant.revoked": "撤销授权",
   "audit.kind.policy.denied": "策略拒绝",
@@ -531,6 +535,7 @@ export const permissionsZh = {
   "audit.summary.exec.started": "命令开始执行。",
   "audit.summary.exec.finished": "命令执行结束。",
   "audit.summary.file.written": "文件已写入。",
+  "audit.summary.file.trashed": "已移到回收站。",
   "audit.summary.grant.created": "已记住授权，可在权限设置中撤销。",
   "audit.summary.grant.revoked": "已撤销记住的授权。",
   "audit.summary.policy.denied": "工具已被拦截。",
@@ -543,6 +548,7 @@ export const permissionsZh = {
   "tool.local_network": "查看本机网络",
   "tool.write_file": "写文件",
   "tool.edit_file": "改文件",
+  "tool.trash_file": "移到回收站",
   "tool.list_dir": "列目录",
   "tool.find_files": "找文件",
   "tool.search_text": "搜索内容",
@@ -572,6 +578,7 @@ export const permissionsZh = {
   "tool.sandboxRule.socket": "不允许直接连接网络",
   "tool.sandboxRule.unix_socket": "安全隔离不允许这个连接",
   "tool.sandboxRule.mach_lookup": "系统服务未开放",
+  "tool.sandboxRule.mach_register": "不允许注册系统进程间通信端口（Electron / Chromium 等需要）",
   "tool.sandboxRule.keychain": "不允许访问系统钥匙串",
   "tool.sandboxRule.pasteboard": "不允许访问系统剪贴板",
   "tool.sandboxRule.process_list": "沙箱里看不到其他程序的进程，查不到不代表没有",
@@ -582,8 +589,8 @@ export const permissionsZh = {
   "tool.sandboxRule.write_root": "超出当前工作文件夹范围",
   "tool.sandboxRule.explicit_deny": "受保护的位置不可修改",
   "tool.sandboxRule.file_write": "不允许写入该位置",
-  "tool.sandboxRule.system_temp": "系统临时文件夹里的临时文件（如 diff 自动建的）不能写",
-  "tool.sandboxRule.shared_temp": "Pi Bot 留给其他任务的临时文件夹不能写",
+  "tool.sandboxRule.system_temp": "系统临时文件夹（/tmp、$TMPDIR 以外的临时目录）不能直接访问",
+  "tool.sandboxRule.shared_temp": "Pi Bot 留给其他任务的临时文件夹不能访问",
   "tool.sandboxRerun.done": "已由 Pi Bot 代为完成",
   "tool.sandboxRerun.failed": "已由 Pi Bot 代为运行，命令返回了非 0 结果，详情看下面的回复",
   "tool.sandboxRerun.refused": "没有获准由 Pi Bot 代为运行",
@@ -645,6 +652,7 @@ export const permissionsZh = {
   "tool.active.read": "正在读{target}",
   "tool.active.write": "正在写{target}",
   "tool.active.edit": "正在修改{target}",
+  "tool.active.trash": "正在移到回收站{target}",
   "tool.active.search": "正在搜索{target}",
   "tool.active.webpage": "正在看网页{target}",
   "tool.group.summary": "执行了 {count} 步 · {types}",
@@ -1011,6 +1019,8 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "facts.value.incomplete_analysis":
     "The operation cannot be fully determined; permission cannot be remembered",
   "facts.value.command_home": "~ / $HOME in the command refers to the Bot’s own folder",
+  "facts.value.browserUpload": "Files to upload to this site: {names}",
+  "facts.value.browserRequest": "Sends a {method} request straight to this site",
   "facts.value.windows_opaque_variables":
     "The command uses variables, so Pi Bot cannot determine its target or effects; approve this call individually",
   "facts.value.windows_delete_variable":
@@ -1048,6 +1058,7 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "facts.value.editor_session_rememberable":
     "“Allow for this session” ends when the editor disconnects. Each command is still checked against the session’s working folders. Read-only commands with the same program and options may use different files, search terms or option values. Folder changes can select a different folder within the session. Commands that change files must use the exact same arguments.",
   "facts.value.outside_delete": "Deletes files outside the working folders",
+  "facts.value.move_to_trash": "Moves to Trash and can be restored",
   "facts.value.protected_command_path":
     "References protected data outside this run's writable folders",
   "facts.value.outside_workplace_write":
@@ -1240,6 +1251,7 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "audit.kind.exec.started": "Execution started",
   "audit.kind.exec.finished": "Execution finished",
   "audit.kind.file.written": "File written",
+  "audit.kind.file.trashed": "Moved to Trash",
   "audit.kind.grant.created": "Permission remembered",
   "audit.kind.grant.revoked": "Permission revoked",
   "audit.kind.policy.denied": "Denied by policy",
@@ -1249,6 +1261,7 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "audit.summary.exec.started": "The command started.",
   "audit.summary.exec.finished": "The command finished.",
   "audit.summary.file.written": "The file was written.",
+  "audit.summary.file.trashed": "Moved to Trash.",
   "audit.summary.grant.created": "Permission was remembered. Revoke it in Settings.",
   "audit.summary.grant.revoked": "The remembered permission was revoked.",
   "audit.summary.policy.denied": "The tool was blocked.",
@@ -1261,6 +1274,7 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "tool.local_network": "Check the local network",
   "tool.write_file": "Write file",
   "tool.edit_file": "Edit file",
+  "tool.trash_file": "Move to Trash",
   "tool.list_dir": "List folder",
   "tool.find_files": "Find files",
   "tool.search_text": "Search contents",
@@ -1290,6 +1304,8 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "tool.sandboxRule.socket": "direct network connections are not allowed",
   "tool.sandboxRule.unix_socket": "this connection is restricted",
   "tool.sandboxRule.mach_lookup": "system service not allowed",
+  "tool.sandboxRule.mach_register":
+    "registering a system IPC port (required by Electron / Chromium) is not allowed",
   "tool.sandboxRule.keychain": "system keychain access is not allowed",
   "tool.sandboxRule.pasteboard": "system clipboard access is not allowed",
   "tool.sandboxRule.process_list":
@@ -1302,8 +1318,8 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "tool.sandboxRule.explicit_deny": "protected location cannot be changed",
   "tool.sandboxRule.file_write": "writing to this location is not allowed",
   "tool.sandboxRule.system_temp":
-    "temporary files in the system temp folder (such as ones diff creates) cannot be written",
-  "tool.sandboxRule.shared_temp": "Pi Bot's temp folders for other tasks cannot be written",
+    "the system temp folder (/tmp or temp folders outside $TMPDIR) cannot be accessed directly",
+  "tool.sandboxRule.shared_temp": "Pi Bot's temp folders for other tasks cannot be accessed",
   "tool.sandboxRerun.done": "Done by Pi Bot on its behalf",
   "tool.sandboxRerun.failed":
     "Run by Pi Bot on its behalf; the command exited non-zero, see the reply below",
@@ -1372,6 +1388,7 @@ export const permissionsEn: { [K in keyof typeof permissionsZh]: string } = {
   "tool.active.read": "Reading{target}",
   "tool.active.write": "Writing{target}",
   "tool.active.edit": "Editing{target}",
+  "tool.active.trash": "Moving to Trash{target}",
   "tool.active.search": "Searching{target}",
   "tool.active.webpage": "Viewing webpage{target}",
   "tool.group.summary": "Completed {count} steps · {types}",

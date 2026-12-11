@@ -24,6 +24,7 @@ import {
   preauthInvalidReason,
   ROUTINE_AUTO_APPROVE_REASON,
   recordPolicyStep,
+  SECRET_ROUTINE_GRANT_MATCHED,
   scriptPinnedScope,
 } from "@pibot/policy";
 import type {
@@ -39,6 +40,7 @@ import { AppBlocklistRepo, ApprovalsRepo, BotsRepo } from "@pibot/storage";
 import {
   RoutinePreauthRepo,
   RoutineRunsRepo,
+  RoutineSecretGrantsRepo,
   RoutinesRepo,
   routinePreauthKey,
 } from "../../store/index.ts";
@@ -62,12 +64,15 @@ export class RoutineAuthorization implements UnattendedAuthorization {
   private temporaryPaths(routineRunId: string) {
     return this.local.unattended?.temporaryPaths?.(routineRunId) ?? [];
   }
-  allowedDomains(context: ToolRunContext): string[] {
-    if (!context.routineRunId) return [];
-    // Policy preparation also runs for a parked run's card when the person answers it; that run
-    // holds no live execution, so only the stored record must still belong to this call.
+  /**
+   * The enabled routine behind this call, for consent read while policy prepares it. Policy
+   * preparation also runs for a parked run's card when the person answers it; that run holds no
+   * live execution, so only the stored record must still belong to this call.
+   */
+  private consentRoutine(context: ToolRunContext) {
+    if (!context.routineRunId) return undefined;
     const r = this.storedRecord(context);
-    if (!r?.routineId || r.reason === "trial") return [];
+    if (!r?.routineId || r.reason === "trial") return undefined;
     const routine = new RoutinesRepo(this.local.deps.db).get(r.routineId);
     if (
       !routine ||
@@ -76,7 +81,13 @@ export class RoutineAuthorization implements UnattendedAuthorization {
       !routine.enabled ||
       routine.botId !== r.botId
     )
-      return [];
+      return undefined;
+    return { r, routine };
+  }
+  allowedDomains(context: ToolRunContext): string[] {
+    const found = this.consentRoutine(context);
+    if (!found) return [];
+    const { r, routine } = found;
     const settings = this.local.permissions.effective(r.botId);
     if (settings.levels.web === "never") return [];
     const domains = new Set<string>();
@@ -91,6 +102,14 @@ export class RoutineAuthorization implements UnattendedAuthorization {
       }
     }
     return [...domains];
+  }
+  secretGrants(context: ToolRunContext): Array<{ name: string; revision: number }> {
+    if (context.routineSource !== "routine") return [];
+    const found = this.consentRoutine(context);
+    if (!found) return [];
+    return new RoutineSecretGrantsRepo(this.local.deps.db)
+      .active(found.routine.id)
+      .map(({ name, revision }) => ({ name, revision }));
   }
   autoApprove(context: ToolRunContext): { enabled: boolean; windowsAcknowledged: boolean } {
     if (!context.routineRunId) return { enabled: false, windowsAcknowledged: false };
@@ -272,6 +291,16 @@ export class RoutineAuthorization implements UnattendedAuthorization {
       op = this.operation(prepared, isolated);
     // Trial consent is learned from the real gate; its editable draft is never authority.
     if (!r?.routineId || r.reason === "trial" || !op || !prepared.boundary) return undefined;
+    // A website or folder consent never answers for a token: only this routine's own grant for
+    // the same token value does, and policy records that match on the call.
+    if (
+      prepared.result.secretUses?.length &&
+      !prepared.result.explanation.some((step) => step.code === SECRET_ROUTINE_GRANT_MATCHED)
+    ) {
+      if (prepared.result.decision === "ask")
+        recordPolicyStep(prepared.result, "grant", "routine_preauth_not_matched", "info");
+      return undefined;
+    }
     const routine = new RoutinesRepo(this.local.deps.db).get(r.routineId);
     if (
       !routine ||
@@ -351,11 +380,14 @@ export class RoutineAuthorization implements UnattendedAuthorization {
     const current = new RoutineRunsRepo(this.local.deps.db).require(r.id);
     const ops = preauthOperations(this.local, prepared, isolated).all;
     const op = ops[0];
+    // A card that asked only for its tokens keeps those and nothing else (the card offered the
+    // choice only when no other question would follow once the tokens are this routine's).
+    const tokensOnly =
+      !op && !!prepared.result.secretUses?.length && prepared.result.risk !== "danger";
     if (
       !r?.routineId ||
       r.reason === "trial" ||
-      !op ||
-      !prepared.boundary ||
+      (!op && !tokensOnly) ||
       !approval.canPreauthorize ||
       approval.status !== "pending" ||
       new ApprovalsRepo(this.local.deps.db).get(approval.id)?.status !== "pending" ||
@@ -370,6 +402,11 @@ export class RoutineAuthorization implements UnattendedAuthorization {
           JSON.stringify(current.waitCheckpoint) !== JSON.stringify(r.waitCheckpoint))
     )
       throw new RpcError(-32602, "Routine consent unavailable");
+    if (tokensOnly) {
+      this.rememberSecrets(r, prepared, approval);
+      return;
+    }
+    if (!prepared.boundary) throw new RpcError(-32602, "Routine consent unavailable");
     const repo = new RoutinePreauthRepo(this.local.deps.db);
     const boundary = withoutTemporaryRoots(prepared.boundary, this.temporaryPaths(r.id));
     const platform = boundary.location?.platform ?? this.local.deps.platform;
@@ -396,6 +433,55 @@ export class RoutineAuthorization implements UnattendedAuthorization {
       const added = repo.add(r.routineId, entryOp, boundary);
       this.consentAudit(r, "routine.preauth.allowed", added.id, approval.id);
     }
+    this.rememberSecrets(r, prepared, approval);
+  }
+  /**
+   * The tokens the card named, by value revision, so this routine may use them again without
+   * asking until a value changes. Runs inside the caller's consent transaction.
+   */
+  private rememberSecrets(r: RoutineRun, prepared: PreparedTool, approval: Approval) {
+    const uses = prepared.result.secretUses ?? [];
+    const shown = approval.secretUses ?? [];
+    if (!uses.length && !shown.length) return;
+    const key = (list: readonly { name: string; revision: number }[]) =>
+      JSON.stringify(list.map(({ name, revision }) => [name, revision]).sort());
+    // The person consented to the tokens on the card; anything else is not that consent.
+    if (!r.routineId || r.reason === "trial" || key(uses) !== key(shown))
+      throw new RpcError(-32602, "Routine consent unavailable");
+    // Still assigned to this Bot and still the value the card was about.
+    this.local.userSecrets.assertUses(uses, r.botId);
+    const grants = new RoutineSecretGrantsRepo(this.local.deps.db);
+    for (const use of uses) {
+      const { grant, created, replaced } = grants.save(r.routineId, use);
+      if (replaced) this.secretGrantAudit(r, "routine.preauth.revoked", replaced, approval.id);
+      if (created) this.secretGrantAudit(r, "routine.preauth.allowed", grant, approval.id);
+    }
+  }
+  private secretGrantAudit(
+    r: RoutineRun,
+    kind: "routine.preauth.allowed" | "routine.preauth.revoked",
+    grant: { id: string; name: string; revision: number },
+    approvalId: string,
+  ) {
+    this.local.approvals.audit.append({
+      botId: r.botId,
+      runId: r.runId,
+      kind,
+      summary: "Routine access token consent / 例行任务访问令牌同意",
+      detail: {
+        ...(r.routineId ? { routineId: r.routineId } : {}),
+        routineRunId: r.id,
+        grantId: grant.id,
+        category: "run_command",
+        // The token's name and value revision only; the value never reaches the audit log.
+        secretNames: [grant.name],
+        revision: grant.revision,
+        approvalId,
+        source: "routine",
+        actor: "user",
+        reasonCode: "explicit_consent",
+      },
+    });
   }
   private consentAudit(
     r: RoutineRun,

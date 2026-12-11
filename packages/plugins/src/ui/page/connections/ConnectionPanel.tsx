@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import type { Connector, PluginSummary } from "@pibot/plugins-contract/full";
 import { hostPlatform, useSettings, useWorkspace } from "@pibot/renderer-kit";
 import { Chip, Icon, IconTile } from "@pibot/ui";
@@ -70,7 +71,7 @@ export function ConnectionPanel({
     );
   };
   const missingKey = connectors.find(needsKey);
-  const name = localText(summary.name[language], language);
+  const name = localText(pickLocalized(summary.name, language), language);
   return (
     <ConnectorPanel title={name} close={close} busy={action.busy}>
       <div className={styles.panelHead}>
@@ -85,7 +86,7 @@ export function ConnectionPanel({
                   ? "connections.panel.kindPlugin"
                   : "connections.panel.kindMcp",
               ),
-              localText(summary.description[language], language),
+              localText(pickLocalized(summary.description, language), language),
               summary.originTool &&
                 t("connections.skill.from", {
                   tool: toolName[summary.originTool] ?? summary.originTool,

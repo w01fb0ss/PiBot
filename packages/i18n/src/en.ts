@@ -12,6 +12,7 @@ import { mediaEn } from "@pibot/images-contract/i18n";
 import { providersEn } from "@pibot/models-contract/i18n";
 import { officeEn } from "@pibot/office-contract/i18n";
 import {
+  builtinAppsEn,
   connectionDrawerEn,
   connectionsEn,
   connectorsEn,
@@ -50,6 +51,7 @@ import { foldersEn } from "./sections/folders.ts";
 import { groupEn } from "./sections/group.ts";
 import { independentBackgroundEn } from "./sections/independent-background.ts";
 import { keychainEn } from "./sections/keychain.ts";
+import { languagePacksEn } from "./sections/language-packs.ts";
 import { linuxStartupEn } from "./sections/linux-startup.ts";
 import { liveIslandEn } from "./sections/live-island.ts";
 import { memoryGraphEn } from "./sections/memory-graph.ts";
@@ -157,7 +159,7 @@ const common = {
   "welcome.model.apiKeyNote":
     "Connect to a model provider of your choice. The provider charges for usage.",
   "welcome.model.openrouterShort":
-    "One key for many models; a low-cost model that uses tools is picked.",
+    "One key for many models, free ones included; a low-cost model that uses tools is picked.",
   "welcome.model.chatgptNote": "Use your ChatGPT plan's allowance, no API key needed.",
   "welcome.model.apiKeyShort": "API key, cloud credentials or a custom URL.",
   "welcome.model.chatgptBody":
@@ -240,6 +242,7 @@ const common = {
   "chat.generating": "{name} is replying…",
   "chat.answeredOnPhone": "Answered on the phone while this computer was offline",
   "chat.activity.waiting": "Waiting for model · {seconds}s",
+  "chat.activity.preparingStep": "Preparing {tool} · {seconds}s",
   "chat.activity.preparing": "Preparing {tool} · about {characters} chars · {seconds}s",
   "chat.activity.executing": "Running {tool} · {seconds}s",
   "chat.activity.generatingImage": "Generating image · {seconds}s",
@@ -272,6 +275,8 @@ const common = {
   "settings.browserDefault": "Default browser",
   "settings.browserUnknown": "Unknown",
   "settings.browserExtension": "Pi Bot browser extension",
+  "settings.browserExtensionNeedsApproval":
+    "The browser updated the extension: choose “Re-enable” on its extensions page to accept the new permission",
   "settings.browserExtensionStatus.connected": "Connected",
   "settings.browserExtensionActive":
     "Bots are using {name}: the extension in your default browser isn't connected",
@@ -429,6 +434,7 @@ export const enSections = {
   filePreviewEn,
   messageActionsEn,
   draftsEn,
+  builtinAppsEn,
   connectorsEn,
   knowledgeEn,
   connectionsEn,
@@ -489,6 +495,7 @@ export const enSections = {
   secretEn,
   settingsPagesEn,
   liveIslandEn,
+  languagePacksEn,
 } as const;
 
 export const en = mergeTranslations(enSections) satisfies TranslationTable;

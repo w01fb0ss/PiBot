@@ -20,15 +20,15 @@ export const computerHandoffZh = {
   "computerHandoff.result.timeout": "超时，没有处理",
   "computerHandoff.result.cancelled": "运行已停止，这张卡片已取消",
   "computerHandoff.say.accessibility.darwin":
-    "请在系统设置 › 隐私与安全性 › 辅助功能里打开 Pi Bot。",
+    "请在系统设置 › 隐私与安全性 › 辅助功能里打开 Pi Bot。如果它已经是打开的（更新后系统可能还记着旧版的授权），请选中 Pi Bot 点「−」移除，再点「+」加回来。",
   "computerHandoff.say.accessibility.win32": "请在设置 › 隐私和安全性里允许 Pi Bot 操作电脑。",
   "computerHandoff.say.accessibility.linux": "请在系统设置里允许 Pi Bot 使用辅助功能。",
   "computerHandoff.say.screen_recording.darwin":
-    "请在系统设置 › 隐私与安全性 › 屏幕录制里打开 Pi Bot。",
+    "请在系统设置 › 隐私与安全性 › 屏幕录制里打开 Pi Bot。如果它已经是打开的（更新后系统可能还记着旧版的授权），请选中 Pi Bot 点「−」移除，再点「+」加回来，然后重新打开 Pi Bot。",
   "computerHandoff.say.screen_recording.win32": "请在设置 › 隐私和安全性里允许 Pi Bot 截取屏幕。",
   "computerHandoff.say.screen_recording.linux": "请在系统设置里允许 Pi Bot 截取屏幕。",
   "computerHandoff.say.screen_recording_not_effective.darwin":
-    "屏幕录制权限看起来没生效：请在系统设置里把 Pi Bot 的屏幕录制关掉再打开，然后完全退出并重新打开 Pi Bot。",
+    "屏幕录制权限看起来没生效（更新后系统可能还记着旧版的授权）：请在系统设置 › 隐私与安全性 › 屏幕录制里选中 Pi Bot，点「−」移除，再点「+」加回来，然后完全退出并重新打开 Pi Bot。",
   "computerHandoff.say.open_window": "请打开「{app}」的一个窗口。",
   "computerHandoff.say.window_minimized.darwin": "请把「{app}」的窗口从程序坞里恢复出来。",
   "computerHandoff.say.window_minimized.win32": "请把「{app}」的窗口从任务栏里恢复出来。",
@@ -77,19 +77,19 @@ export const computerHandoffEn: Record<keyof typeof computerHandoffZh, string> =
   "computerHandoff.result.timeout": "Timed out, not handled",
   "computerHandoff.result.cancelled": "The run stopped, so this card was cancelled",
   "computerHandoff.say.accessibility.darwin":
-    "Please turn on Pi Bot in System Settings › Privacy & Security › Accessibility.",
+    "Please turn on Pi Bot in System Settings › Privacy & Security › Accessibility. If it's already on (after an update, macOS may still remember the old version's permission), select Pi Bot, click − to remove it, then click + to add it back.",
   "computerHandoff.say.accessibility.win32":
     "Please allow Pi Bot to operate the computer in Settings › Privacy & security.",
   "computerHandoff.say.accessibility.linux":
     "Please allow Pi Bot to use accessibility in your system settings.",
   "computerHandoff.say.screen_recording.darwin":
-    "Please turn on Pi Bot in System Settings › Privacy & Security › Screen Recording.",
+    "Please turn on Pi Bot in System Settings › Privacy & Security › Screen Recording. If it's already on (after an update, macOS may still remember the old version's permission), select Pi Bot, click − to remove it, click + to add it back, then reopen Pi Bot.",
   "computerHandoff.say.screen_recording.win32":
     "Please allow Pi Bot to capture the screen in Settings › Privacy & security.",
   "computerHandoff.say.screen_recording.linux":
     "Please allow Pi Bot to capture the screen in your system settings.",
   "computerHandoff.say.screen_recording_not_effective.darwin":
-    "Screen Recording doesn't seem to be in effect: in System Settings, turn Screen Recording for Pi Bot off and on again, then quit Pi Bot completely and reopen it.",
+    "Screen Recording doesn't seem to be in effect (after an update, macOS may still remember the old version's permission): in System Settings › Privacy & Security › Screen Recording, select Pi Bot, click − to remove it, click + to add it back, then quit Pi Bot completely and reopen it.",
   "computerHandoff.say.open_window": "Please open a window of “{app}”.",
   "computerHandoff.say.window_minimized.darwin": "Please restore the “{app}” window from the Dock.",
   "computerHandoff.say.window_minimized.win32":

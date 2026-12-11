@@ -7,11 +7,13 @@ import {
   ImageDeliverySchema,
   imageGenerationResults,
   type KernelMethodResults,
+  LanguageTagSchema,
   LIVE_ISLAND_KINDS,
   MessageSchema,
   SettingsSchema,
   UserQuestionPauseSchema,
 } from "@pibot/protocol-base";
+import { z } from "zod";
 import { BotsRepo } from "../bots/bots.ts";
 import { MemoryDreamRepo } from "../bots/memory-dream.ts";
 import { memoryBudgetDayStart, memoryMaintenanceUsage } from "../bots/memory-maintenance.ts";
@@ -79,8 +81,23 @@ const OPTIONAL_KEYS = [
   "piDispatchAutoApprove",
 ] as const;
 
+/**
+ * An imported language is kept apart from "language": earlier versions accept only system, zh and
+ * en there and could not start with anything else. `base` is the value they see; once it differs,
+ * the person chose another language in such a version and this one no longer applies.
+ */
+const PACK_LANGUAGE_KEY = "packLanguage";
+const PackLanguageSchema = z.object({ language: LanguageTagSchema, base: z.string() });
+
 export class SettingsRepo {
   constructor(private readonly db: DatabaseSync) {}
+
+  private packLanguage(base: string): string | undefined {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(PACK_LANGUAGE_KEY);
+    if (!row) return undefined;
+    const saved = PackLanguageSchema.safeParse(JSON.parse(String(row.value)));
+    return saved.success && saved.data.base === base ? saved.data.language : undefined;
+  }
 
   get({ initializeDefaultModel = true } = {}): Settings {
     // Older databases never persisted this default; a missing key must retain their enabled state.
@@ -101,6 +118,7 @@ export class SettingsRepo {
         Object.assign(values, { [key]: JSON.parse(String(row.value)) });
       }
     }
+    values.language = this.packLanguage(values.language) ?? values.language;
     if (!hasDefaultModel) {
       // Persist even null: changing Pi later must not silently change the app default.
       const pi = new BotsRepo(this.db).getMain();
@@ -132,7 +150,15 @@ export class SettingsRepo {
         "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       );
       for (const [key, value] of Object.entries(parsed)) {
-        if (value !== undefined) insert.run(key, JSON.stringify(value));
+        if (value === undefined) continue;
+        if (key !== "language") insert.run(key, JSON.stringify(value));
+        else if (value === "system" || value === "zh" || value === "en") {
+          insert.run(key, JSON.stringify(value));
+          this.db.prepare("DELETE FROM settings WHERE key = ?").run(PACK_LANGUAGE_KEY);
+        } else {
+          insert.run(key, JSON.stringify("system"));
+          insert.run(PACK_LANGUAGE_KEY, JSON.stringify({ language: value, base: "system" }));
+        }
       }
       if (previous) {
         const oldDailyLimit = previous.memoryExtractionDailyCostUsd ?? 0.5;

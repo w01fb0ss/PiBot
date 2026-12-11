@@ -217,13 +217,16 @@ export class GroupTasksRepo {
         throw new TypeError("Only coordinator assigns tasks");
       if (!group.members.some((m) => m.botId === input.assigneeBotId))
         throw new TypeError("Assignee must be an active member");
-      const thread = new ConversationsRepo(this.db).createGroup(
-          input.groupId,
-          group.conversationId,
-        ),
+      const conversations = new ConversationsRepo(this.db);
+      const thread = conversations.createGroup(input.groupId, group.conversationId),
         now = new Date().toISOString();
       const v = GroupTaskSchema.parse({
         ...input,
+        inheritedModelOverride: conversations.runModelOverride({
+          botId: input.assigneeBotId,
+          groupId: input.groupId,
+          conversationId: thread.id,
+        }),
         executionMode: input.executionMode ?? "serial",
         title: this.redact(input.title),
         instructions: this.redact(input.instructions),

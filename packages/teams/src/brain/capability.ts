@@ -16,6 +16,7 @@ import { BuiltinService, registerBuiltinRpc } from "./builtin/service.ts";
 import { BuiltinUpdates, registerBuiltinUpdateRpc } from "./builtin/updates.ts";
 import { RoleCatalogService, withoutAlwaysCommands } from "./cloud/role-catalog.ts";
 import { registerPiHealth } from "./health/index.ts";
+import { registerPiLanguagePacks } from "./language-packs/index.ts";
 import { RoutingCatalog } from "./manager/catalog.ts";
 import { registerPiManager } from "./manager/index.ts";
 import { defaultBuiltinDir } from "./resources/builtin-dir.ts";
@@ -220,6 +221,7 @@ export function teamsCapability(
       );
       const piHealth = registerPiHealth(ctx, handle);
       const piSettings = registerPiSettings(ctx);
+      const piLanguagePacks = registerPiLanguagePacks(ctx);
       registerBuiltinRpc(handle, builtin);
       registerBuiltinUpdateRpc(handle, updates);
       handle("roleCatalog.get", () => cloud.state());
@@ -270,6 +272,7 @@ export function teamsCapability(
           piManager.stop();
           piHealth.stop();
           await piSettings.stop();
+          await piLanguagePacks.stop();
           methodsAbort.abort();
           await updates.stop();
           await Promise.all([methodsWork, autoWork]);

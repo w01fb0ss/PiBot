@@ -32,6 +32,15 @@ export const HOME_HOOK_PATHS = [
   ".config/opencode/plugins",
   // Antigravity's trusted workspaces (a folder trusted there runs without its trust prompt).
   ".gemini/antigravity-cli/settings.json",
+  // DeepSeek Harness patches can embed code (`!!js`): the home patch applies to every profile, and
+  // the shipped profiles other than `acp` start from the user's terminal. `acp` stays writable
+  // because DeepSeek Harness creates it on first use inside Pi Bot.
+  ".dsh/cordis.patch.yml",
+  ".dsh/profiles/web",
+  ".dsh/profiles/headless",
+  ".dsh/profiles/sdk",
+  ".dsh/profiles/sdk-minimal",
+  ".dsh/profiles/tui",
 ] as const;
 
 /**

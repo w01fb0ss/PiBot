@@ -1,8 +1,15 @@
 import { type Category, type Level, PI_MANAGER_CATEGORIES } from "@pibot/protocol";
-import { PermissionRow, botPanelStyles as styles, useNavigation, useT } from "@pibot/renderer-kit";
+import {
+  PermissionRow,
+  botPanelStyles as styles,
+  useNavigation,
+  useSettings,
+  useT,
+} from "@pibot/renderer-kit";
 import { Button, Icon, IconTile } from "@pibot/ui";
 import type { ReactNode } from "react";
 import { CATEGORY_LOOK } from "../../settings/permissions/permission-operations.tsx";
+import permissionStyles from "../../settings/permissions/permissions.module.css";
 import type { usePermissions } from "../../settings/permissions/use-permissions.ts";
 import { ProfileNetwork } from "./ProfileNetwork.tsx";
 
@@ -66,10 +73,17 @@ export function PermissionsContent({
   browser?: ReactNode;
   activity?: ReactNode;
 }) {
-  const t = useT();
+  const { t, language } = useSettings();
   const disabled = state.busy || state.refreshing || !state.connected || state.error;
+  const externalLanguagePackActive = language !== "zh" && language !== "en";
   return (
     <div className={styles.stack}>
+      {externalLanguagePackActive && (
+        <p role="note" className={permissionStyles.languageLockNotice}>
+          <Icon name="shield" size={14} />
+          <span>{t("languagePacks.lockNotice")}</span>
+        </p>
+      )}
       <p className={styles.note}>{description}</p>
       {state.error && (
         <p role="alert" className={styles.error}>

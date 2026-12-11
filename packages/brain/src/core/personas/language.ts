@@ -1,8 +1,8 @@
-import type { Settings } from "@pibot/protocol-base";
+import { type BuiltinLanguage, type Settings, toBuiltinLanguage } from "@pibot/protocol-base";
 
 export function resolvePersonaLanguage(
   language: Settings["language"],
   locale: string,
-): "zh" | "en" {
-  return language === "system" ? (locale.toLowerCase().startsWith("zh") ? "zh" : "en") : language;
+): BuiltinLanguage {
+  return toBuiltinLanguage(language, locale);
 }

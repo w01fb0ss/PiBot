@@ -1,3 +1,4 @@
+import { type Language, toIntlLocale } from "@pibot/i18n";
 import { nextGroupRoundLimit, type PiHealthItem, type PiHealthReport } from "@pibot/protocol";
 import { approvalStyles as styles, useRpc, useRpcEvent, useSettings } from "@pibot/renderer-kit";
 import { Button, Icon, type IconName } from "@pibot/ui";
@@ -15,9 +16,9 @@ const KIND_ICONS: Record<PiHealthItem["kind"], IconName> = {
   background: "terminal",
 };
 
-function since(at: string, language: "zh" | "en") {
+function since(at: string, language: Language) {
   const minutes = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60_000));
-  const format = new Intl.RelativeTimeFormat(language, { numeric: "auto" });
+  const format = new Intl.RelativeTimeFormat(toIntlLocale(language), { numeric: "auto" });
   if (minutes < 60) return format.format(-minutes, "minute");
   const hours = Math.round(minutes / 60);
   return hours < 48 ? format.format(-hours, "hour") : format.format(-Math.round(hours / 24), "day");

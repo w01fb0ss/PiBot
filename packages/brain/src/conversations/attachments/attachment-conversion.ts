@@ -7,7 +7,7 @@ import {
 import { z } from "zod";
 import type { OfficePort } from "../../runtime/media/office-port.ts";
 import { invalidAttachment } from "./attachment-files.ts";
-import { extractAttachment } from "./extract-attachment.ts";
+import { AttachmentExtractionError, extractAttachment } from "./extract-attachment.ts";
 
 export interface ExtractedAttachment {
   text: string;
@@ -56,11 +56,20 @@ export async function convertFile(
   }
   const legacy = legacyOfficeFormat(input.name);
   if (legacy) {
+    const port = officePort?.();
+    let converted: Awaited<ReturnType<NonNullable<OfficePort["convertAttachment"]>>>;
     try {
-      const port = officePort?.();
-      const converted =
-        botId && (await port?.convertAttachment?.(bytes, legacy.source, botId, signal));
-      if (!converted || !port) return undefined;
+      converted = await port?.convertAttachment?.(bytes, legacy.source, botId, signal);
+    } catch {
+      // A failed decoder must not lose the original file. Cancellation still cancels the send.
+      signal.throwIfAborted();
+      return undefined;
+    }
+    if (!converted) return undefined;
+    if ("reason" in converted) throw new AttachmentExtractionError(converted.reason);
+    if ("extracted" in converted) return converted.extracted;
+    if (!port) return undefined;
+    try {
       const data = Buffer.from(converted.bytes);
       if (converted.format === "docx") return await extractAttachment(data, false, signal);
       if (converted.format !== "txt") return await port.extract(data, converted.format, signal);

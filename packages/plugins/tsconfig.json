@@ -38,6 +38,9 @@
       "path": "../policy"
     },
     {
+      "path": "../protocol-base"
+    },
+    {
       "path": "../renderer-kit"
     },
     {

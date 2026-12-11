@@ -99,6 +99,7 @@ export async function verifyTargetPackage(
     : ["libcua_driver_sdk.so", "cua_driver_node_runtime.node"])
     assert(existsSync(join(cua, name)), `Missing target Cua file: ${name}`);
   assert(existsSync(join(resources, "licenses", "MPL-2.0.txt")), "Missing native license");
+  assert(existsSync(join(resources, "app-update.yml")), "Missing app-update.yml");
   console.info(
     `Verified packaged entries and resources: ${platform}-${arch}. Target OS runtime acceptance is still required.`,
   );

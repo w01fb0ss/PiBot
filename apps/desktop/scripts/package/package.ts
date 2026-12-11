@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Arch, build, type Configuration, Platform } from "electron-builder";
+import { type AfterPackContext, Arch, build, type Configuration, Platform } from "electron-builder";
 import { runAsNodeProblems } from "../../../../tools/dev/run-as-node-check.ts";
 import installLinuxLauncher from "./linux-launcher.mjs";
-import { notarizeDiskImage, notaryCredentials, refreshDiskImageRecords } from "./mac-notarize.ts";
+import { type SigningIdentity, writeBridgeUpdateZip } from "./mac-bridge.ts";
+import { notarizeDiskImage, notaryCredentials, refreshArtifactRecords } from "./mac-notarize.ts";
 import { configurePackageFuses, packagedElectron, verifyPackageFuses } from "./package-fuses.ts";
 import {
   BASE_ASAR_UNPACK,
@@ -24,6 +25,9 @@ import { verifyNotarization } from "./verify-notarization.ts";
 import { verifyTargetPackage } from "./verify-target-package.ts";
 
 const args = process.argv.slice(2);
+// Declared before the top-level await below: packaging runs inside it and reads this.
+/** Same feed as electron-builder.yml `publish.url` and app-updater.ts `UPDATE_FEED_URL`. */
+const UPDATE_FEED_URL = "https://pibot.space/updates/";
 if (args.includes("--help")) {
   console.info(
     "pnpm package [--mac|--win|--linux|--all] [--x64] [--arm64] [--dir|--dmg] [--release|--test] [--plan]\n--all selects all three platforms and both architectures. Default: test, host platform/architecture. Release output: dist/release/<platform>-<arch>. No publishing or app restart.\nSet PIBOT_DEVTOOLS=1 before pnpm package to include Development > Developer Tools in the packaged app. Set PIBOT_LOCAL_GMAIL=1 only for a private local build that includes the unshipped Gmail code. This does not open a remote debugging port.\nmacOS signing: PIBOT_SIGN_IDENTITY=adhoc for ad-hoc, a certificate SHA-1 or exact name to require that certificate; unset picks an Apple Development, then the local Pi Bot Dev certificate.\nmacOS notarization (--release only): set APPLE_API_KEY (path to the .p8), APPLE_API_KEY_ID and APPLE_API_ISSUER, or APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID, or APPLE_KEYCHAIN_PROFILE, with a Developer ID Application certificate in the keychain. Check afterwards: pnpm release:verify-mac.",
@@ -87,6 +91,7 @@ async function packageTargets(jobs: ReturnType<typeof packageOptions>) {
     );
   let identity: string | undefined;
   let identityName: string | undefined;
+  let bridge: SigningIdentity | undefined;
   if (process.platform === "darwin" && macJobs && process.env.PIBOT_SIGN_IDENTITY !== "adhoc") {
     const { stdout } = await execute("/usr/bin/security", ["find-identity", "-p", "codesigning"], {
       encoding: "utf8",
@@ -103,14 +108,7 @@ async function packageTargets(jobs: ReturnType<typeof packageOptions>) {
       // A named certificate (SHA-1 or exact name) must exist: release builds signed with another
       // certificate, or ad-hoc, could no longer update the installed app in place.
       const lines = stdout.split("\n");
-      const match = lines
-        .map((line) => /^\s*\d+\)\s+([\dA-Fa-f]{40})\s+"([^"]+)"(.*)$/.exec(line))
-        .find(
-          (found) =>
-            found &&
-            !found[3]?.includes("CSSMERR") &&
-            (found[1]?.toUpperCase() === requested.toUpperCase() || found[2] === requested),
-        );
+      const match = findIdentity(lines, requested);
       if (!match) throw new Error("PIBOT_SIGN_IDENTITY names no valid code-signing identity");
       identity = match[1];
       identityName = match[2];
@@ -136,6 +134,14 @@ async function packageTargets(jobs: ReturnType<typeof packageOptions>) {
       const local = valid("Pi Bot Dev");
       identity = (apple ?? local)?.[1];
       identityName = (apple ?? local)?.[2];
+    }
+    // The one-release hand-over from the old Apple Development signature (mac-bridge.ts).
+    const requestedBridge = process.env.PIBOT_BRIDGE_SIGN_IDENTITY?.trim();
+    if (requestedBridge && notarize) {
+      const match = findIdentity(stdout.split("\n"), requestedBridge);
+      if (!match?.[1] || !match[2])
+        throw new Error("PIBOT_BRIDGE_SIGN_IDENTITY names no valid code-signing identity");
+      bridge = { hash: match[1], name: match[2] };
     }
   }
   for (const job of jobs) {
@@ -212,6 +218,7 @@ async function packageTargets(jobs: ReturnType<typeof packageOptions>) {
       afterPack: async (context) => {
         await installLinuxLauncher(context);
         const { appOutDir } = context;
+        await ensureUpdateConfig(context);
         unpacked = appOutDir;
         application = packagedElectron(appOutDir, platform.nodeName);
         await configurePackageFuses(application, job.mode);
@@ -296,11 +303,27 @@ async function packageTargets(jobs: ReturnType<typeof packageOptions>) {
     if (developerId && identity && notary) {
       for (const dmg of artifacts.filter((file) => file.endsWith(".dmg"))) {
         await notarizeDiskImage(dmg, identity, notary);
-        await refreshDiskImageRecords(output, version, dmg);
+        await refreshArtifactRecords(output, version, dmg);
       }
-      const stale = new Set(artifacts.filter((file) => file.endsWith(".dmg.blockmap")));
-      artifacts.splice(0, artifacts.length, ...artifacts.filter((file) => !stale.has(file)));
       await verifyNotarization(output, { require: true });
+      if (bridge && identityName && application) {
+        // Checked notarized first, so the bridge copy starts from the exact verified bundle.
+        for (const zip of artifacts.filter((file) => file.endsWith(".zip")))
+          await writeBridgeUpdateZip({
+            app: application,
+            zip,
+            output,
+            version,
+            desktop: projectDir,
+            bridge,
+            developerId: { hash: identity, name: identityName },
+          });
+      }
+      const stale = new Set(
+        artifacts.filter((file) => file.endsWith(".blockmap") && !existsSync(file)),
+      );
+      artifacts.splice(0, artifacts.length, ...artifacts.filter((file) => !stale.has(file)));
+      if (bridge) await verifyNotarization(output, { require: true });
     }
     if (release) {
       for (const feed of await rewriteUpdateFeeds(output, version))
@@ -312,4 +335,30 @@ async function packageTargets(jobs: ReturnType<typeof packageOptions>) {
       );
     }
   }
+}
+
+/**
+ * electron-builder's PublishManager skips app-update.yml for --dir targets on macOS and Windows;
+ * emit the same generic feed config before signing and package checks. Its own afterPack
+ * handler runs first, so real dmg/zip/nsis builds keep the generated file.
+ */
+async function ensureUpdateConfig(context: AfterPackContext) {
+  const path = join(context.packager.getResourcesDir(context.appOutDir), "app-update.yml");
+  if (existsSync(path)) return;
+  await writeFile(
+    path,
+    `provider: generic\nurl: ${UPDATE_FEED_URL}\nupdaterCacheDirName: ${context.packager.appInfo.updaterCacheDirName}\n`,
+  );
+}
+
+/** A valid code-signing identity from `security find-identity` output, by SHA-1 or exact name. */
+function findIdentity(lines: readonly string[], requested: string) {
+  return lines
+    .map((line) => /^\s*\d+\)\s+([\dA-Fa-f]{40})\s+"([^"]+)"(.*)$/.exec(line))
+    .find(
+      (found) =>
+        found &&
+        !found[3]?.includes("CSSMERR") &&
+        (found[1]?.toUpperCase() === requested.toUpperCase() || found[2] === requested),
+    );
 }

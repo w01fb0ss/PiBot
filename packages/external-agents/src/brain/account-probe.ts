@@ -14,6 +14,9 @@ export async function probeAccount(
   // when no login is saved. Its state comes from the ACP start instead: signed out, session/new
   // answers auth_required (-32000) without opening anything (agy 1.5.17, 2026-11-25).
   if (agentId === "antigravity") return "unknown";
+  // DeepSeek Harness has no status command either, and its ACP start needs no sign-in (it reads
+  // its saved key per request): a missing key shows as an auth failure of the first turn.
+  if (agentId === "dsh") return "unknown";
   const args =
     agentId === "codex"
       ? ["login", "status"]

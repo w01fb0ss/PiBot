@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import type { PluginSummary } from "@pibot/plugins-contract/full";
 import { type Peer, useSettings } from "@pibot/renderer-kit";
 import { Icon, IconTile } from "@pibot/ui";
@@ -49,7 +50,7 @@ export function PackageActions({
   remove(summary: PluginSummary): void;
 }) {
   const { t, language } = useSettings();
-  const name = localText(summary.name[language], language);
+  const name = localText(pickLocalized(summary.name, language), language);
   return (
     <section className={styles.block}>
       <h3 className={styles.blockTitle} data-mark="violet">

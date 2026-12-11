@@ -1,5 +1,10 @@
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { normalizeComputerInput, normalizeTodoPauseInput } from "@pibot/protocol-base";
+import {
+  isOfficeToolName,
+  normalizeComputerInput,
+  normalizeOfficeInput,
+  normalizeTodoPauseInput,
+} from "@pibot/protocol-base";
 import { Type } from "typebox";
 import { PARALLEL_READS } from "../core/tool-effects.ts";
 import type { LocalToolDefinition, LocalToolPorts } from "../core/types.ts";
@@ -62,12 +67,18 @@ export function toolsExtension(
                 prepareArguments: (args: unknown) =>
                   normalizeComputerInput(tool.name, args) as Record<string, unknown>,
               }
-            : tool.jsonTextArguments?.length
+            : isOfficeToolName(tool.name)
               ? {
+                  // Placeholder fields from strict-mode providers; write tools keep expectedRevision strict.
                   prepareArguments: (args: unknown) =>
-                    parseJsonTextArguments(args, tool.jsonTextArguments ?? []),
+                    normalizeOfficeInput(tool.name, args) as Record<string, unknown>,
                 }
-              : {}),
+              : tool.jsonTextArguments?.length
+                ? {
+                    prepareArguments: (args: unknown) =>
+                      parseJsonTextArguments(args, tool.jsonTextArguments ?? []),
+                  }
+                : {}),
         async execute(id, input, sdkSignal, update, ctx) {
           const signal = sdkSignal ? AbortSignal.any([sdkSignal, ports.signal]) : ports.signal;
           const permit = permits.get(id);

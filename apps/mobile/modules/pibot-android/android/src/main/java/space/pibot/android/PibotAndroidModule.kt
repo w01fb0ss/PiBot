@@ -208,6 +208,16 @@ class PibotAndroidModule : Module() {
 
     AsyncFunction("cancelConsentCode") { finish(null, "phone_sms_timeout") }.runOnQueue(Queues.MAIN)
 
+    // A code that arrived just before the Bot asked: the default SMS app's notifications since
+    // `sinceMs` (at most 10 minutes). Needs notification access; only the code leaves this call.
+    AsyncFunction("recentNotificationCode") { senderHint: String?, sinceMs: Double ->
+      SmsCodes.fromNotifications(
+        context,
+        senderHint,
+        maxOf(sinceMs.toLong(), System.currentTimeMillis() - 10 * 60_000L),
+      )
+    }
+
     // Fallback scan: newest code since `sinceMs` (the JS side never asks beyond 10 minutes).
     AsyncFunction("readRecentCode") { senderHint: String?, sinceMs: Double ->
       readRecent(senderHint, maxOf(sinceMs.toLong(), System.currentTimeMillis() - 10 * 60_000L))

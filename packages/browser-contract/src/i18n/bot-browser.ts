@@ -72,6 +72,12 @@ export const botBrowserZh = {
   "botBrowser.audit.open": "在 Bot 浏览器打开",
   "botBrowser.audit.userOpened": "你在 Bot 浏览器打开了网址（{domain}）",
   "botBrowser.audit.userBrowser": "在你的 {browser} 里打开了网页（{domain}）",
+  // Each chrome.debugger attach in the user's browser, with what it was for.
+  "botBrowser.audit.userBrowserDebugger": "在你的 {browser} 里{purpose}（{domain}）",
+  "botBrowser.audit.debuggerPurpose.keys": "按了快捷键",
+  "botBrowser.audit.debuggerPurpose.upload": "上传了文件",
+  "botBrowser.audit.debuggerPurpose.wait_request": "等待了网页请求",
+  "botBrowser.audit.debuggerPurpose.type_trusted": "用可信输入填写了文字",
   "botBrowser.newTab": "新标签页",
   "botBrowser.sleeping": "已休眠 · 点一下恢复",
   "botBrowser.sleepingBody":
@@ -95,6 +101,14 @@ export const botBrowserZh = {
   // A login form was submitted during the takeover; {sites} are those hostnames only.
   "botBrowser.notice.handBackSignedIn": "{took}（登录了 {sites}）· 已交还给{name}",
   "browserExtension.install.title": "让 Bot 用你的 {browser}？",
+  // Grey line when the extension cannot do one step. The model may switch to computer use, or
+  // may not (the person can forbid it), so the line only says what is possible.
+  "browserExtension.update.required":
+    "Pi Bot 浏览器插件需要更新才能做这一步（按快捷键、上传文件或等待网页请求）；更新前，这类步骤只能改用电脑操作。",
+  "browserExtension.update.how": "怎么更新",
+  "browserExtension.update.needsApproval":
+    "浏览器更新了 Pi Bot 插件，需要你在浏览器的扩展页面点一下「重新启用」同意新权限；在那之前，这类步骤只能改用电脑操作。",
+  "browserExtension.update.openPage": "打开插件页面",
   "browserExtension.install.description":
     "装好后，Bot 可以在你的浏览器里用你已有的登录状态。它在自己的「Pi Bot」标签组里操作，提交表单时遵循你设置的权限。当前任务继续使用 Bot 自带的浏览器。",
   "browserExtension.install.step.open": "在 {browser} 里打开 Pi Bot Browser 的商店页",
@@ -203,6 +217,11 @@ export const botBrowserEn: { [K in keyof typeof botBrowserZh]: string } = {
   "botBrowser.audit.open": "Open in Bot browser",
   "botBrowser.audit.userOpened": "You opened an address in the Bot browser ({domain})",
   "botBrowser.audit.userBrowser": "Opened a page in your {browser} ({domain})",
+  "botBrowser.audit.userBrowserDebugger": "{purpose} in your {browser} ({domain})",
+  "botBrowser.audit.debuggerPurpose.keys": "Pressed a shortcut",
+  "botBrowser.audit.debuggerPurpose.upload": "Uploaded files",
+  "botBrowser.audit.debuggerPurpose.wait_request": "Waited for a page request",
+  "botBrowser.audit.debuggerPurpose.type_trusted": "Typed text as trusted input",
   "botBrowser.newTab": "New tab",
   "botBrowser.sleeping": "Asleep · click to restore",
   "botBrowser.sleepingBody":
@@ -225,6 +244,12 @@ export const botBrowserEn: { [K in keyof typeof botBrowserZh]: string } = {
   "botBrowser.notice.handBackSites": "{took} (visited {sites}) · Handed back to {name}",
   "botBrowser.notice.handBackSignedIn": "{took} (signed in to {sites}) · Handed back to {name}",
   "browserExtension.install.title": "Let the Bot use your {browser}?",
+  "browserExtension.update.required":
+    "The Pi Bot browser extension needs an update for this step (shortcuts, uploads or waiting for a page request); until then, such steps can only use computer use.",
+  "browserExtension.update.how": "How to update",
+  "browserExtension.update.needsApproval":
+    "Your browser updated the Pi Bot extension and needs you to choose “Re-enable” on its extensions page to accept the new permission; until then, such steps can only use computer use.",
+  "browserExtension.update.openPage": "Open the extension page",
   "browserExtension.install.description":
     "With the extension, Bots can use your existing sign-ins in your browser. They work in their own Pi Bot tab group and follow your permissions when submitting forms. This task continues in the built-in Bot browser.",
   "browserExtension.install.step.open": "Open Pi Bot Browser’s store page in {browser}",

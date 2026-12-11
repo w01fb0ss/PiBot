@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { BrainCapability } from "@pibot/brain/kit";
+import type { BrainCapability, ExtractedOffice } from "@pibot/brain/kit";
 import { libreOfficeInstalled, libreOfficePlatformSupported } from "@pibot/execution";
 import {
   OFFICE_COMPARE_PORT,
@@ -10,6 +10,7 @@ import { legacyOfficeFormat } from "@pibot/protocol-base";
 import { BotsRepo } from "@pibot/storage";
 import { OfficeError } from "./errors.ts";
 import { executeOffice } from "./execute.ts";
+import { isPureJsLegacyFormat } from "./legacy/index.ts";
 import { RenderReports } from "./render-reports.ts";
 import { registerOfficeRpc } from "./rpc.ts";
 import { OfficeWorkers } from "./worker.ts";
@@ -44,8 +45,46 @@ export function officeCapability(): BrainCapability {
           ),
         convertAttachment: async (bytes, format, botId, signal) => {
           const legacy = legacyOfficeFormat(format);
+          if (!legacy) return undefined;
           const convert = ctx.local.target.convertOfficeDocument;
-          if (!legacy || !convert) return undefined;
+          const { platform, env } = ctx.local.deps;
+          const hasLibreOffice =
+            Boolean(convert && botId) &&
+            libreOfficePlatformSupported(platform) &&
+            libreOfficeInstalled(platform, env);
+          const hasTextutil =
+            Boolean(convert && botId) && platform === "darwin" && legacy.target === "docx";
+
+          let emptyPureFallback: ExtractedOffice | undefined;
+          let encrypted = false;
+          if (isPureJsLegacyFormat(legacy.source)) {
+            try {
+              const pure = await workers.run(
+                { action: "extract-legacy", bytes, format: legacy.source },
+                signal,
+              );
+              const outcome = pure.legacyExtracted;
+              // Excel encrypts some .xls files with a fixed password nobody has to type, so a
+              // "protected" one may still open in LibreOffice.
+              if (outcome?.status === "encrypted") {
+                if (legacy.source !== "xls" || !hasLibreOffice) return { reason: "encrypted" };
+                encrypted = true;
+              }
+              if (outcome?.status === "ok") {
+                if (outcome.extracted.text.trim().length > 0 || (!hasLibreOffice && !hasTextutil)) {
+                  return { extracted: outcome.extracted };
+                }
+                emptyPureFallback = outcome.extracted;
+              }
+            } catch {
+              // Fall back to external converters when isolated pure-JS extraction cannot parse a file.
+              signal.throwIfAborted();
+            }
+          }
+
+          if (!convert || !botId) {
+            return emptyPureFallback ? { extracted: emptyPureFallback } : undefined;
+          }
           const run = {
             bytes,
             source: legacy.source,
@@ -76,8 +115,7 @@ export function officeCapability(): BrainCapability {
               });
             }
           };
-          const { platform, env } = ctx.local.deps;
-          if (libreOfficePlatformSupported(platform) && libreOfficeInstalled(platform, env)) {
+          if (hasLibreOffice) {
             const converted = await attempt(legacy.target);
             if (converted.status === "converted")
               return { bytes: converted.bytes, format: legacy.target };
@@ -85,9 +123,13 @@ export function officeCapability(): BrainCapability {
           }
           signal.throwIfAborted();
           // textutil uses the same isolated, private conversion directory and cleanup as LibreOffice.
-          if (platform !== "darwin" || legacy.target !== "docx") return undefined;
+          if (encrypted) return { reason: "encrypted" };
+          if (!hasTextutil) {
+            return emptyPureFallback ? { extracted: emptyPureFallback } : undefined;
+          }
           const text = await attempt("txt");
-          return text.status === "converted" ? { bytes: text.bytes, format: "txt" } : undefined;
+          if (text.status === "converted") return { bytes: text.bytes, format: "txt" };
+          return emptyPureFallback ? { extracted: emptyPureFallback } : undefined;
         },
         extract: async (bytes, format, signal) => {
           const result = await workers.run({ action: "extract", bytes, format }, signal);

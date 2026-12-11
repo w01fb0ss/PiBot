@@ -332,6 +332,12 @@ export const browserExtensionHostCases = {
       preference: "user",
     },
   },
+  "host.browser.extensionBrowser": {
+    params: undefined,
+    result: { browser: "chrome" as const, exact: false },
+    badParams: { all: true },
+    badResult: { browser: "safari", exact: false },
+  },
   "host.browser.extensionRegister": {
     params: { enabled: true },
     result: null,

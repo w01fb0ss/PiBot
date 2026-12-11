@@ -108,6 +108,7 @@ export function BrowserSettings() {
             status && (
               <>
                 {extensionLabel}
+                {status.needsApproval && ` · ${t("settings.browserExtensionNeedsApproval")}`}
                 {status.activeBrowser &&
                   ` · ${t("settings.browserExtensionActive", { name: status.activeBrowser.name })}`}
                 {browser?.id === "edge" &&

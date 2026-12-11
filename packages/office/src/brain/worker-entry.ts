@@ -20,6 +20,7 @@ import { checkOfficeRender } from "./codecs/render-check.ts";
 import { diffOffice, restoreOffice } from "./compare/index.ts";
 import { officeErrorCode } from "./errors.ts";
 import { extractOfficeText } from "./extract.ts";
+import { extractLegacyOffice } from "./legacy/index.ts";
 import { blocksPublication, editOoxml, validateOoxml } from "./ooxml/index.ts";
 import { OfficePackage } from "./ooxml/package.ts";
 import { wordReview } from "./ooxml/word/review.ts";
@@ -50,6 +51,11 @@ const data = z.discriminatedUnion("action", [
     action: z.literal("extract"),
     bytes: z.instanceof(Uint8Array),
     format: OfficeFormatSchema,
+  }),
+  z.strictObject({
+    action: z.literal("extract-legacy"),
+    bytes: z.instanceof(Uint8Array),
+    format: z.enum(["doc", "xls", "ppt", "rtf", "odt", "ods", "odp"]),
   }),
   z.strictObject({
     action: z.literal("inspect"),
@@ -159,6 +165,8 @@ async function execute() {
     return { delivery: await deliveryOffice(input.bytes, input.format) };
   if (input.action === "extract")
     return { extracted: extractOfficeText(await inspectOffice(input.bytes, input.format)) };
+  if (input.action === "extract-legacy")
+    return { legacyExtracted: extractLegacyOffice(input.bytes, input.format) };
   if (input.action === "render-check")
     return {
       renderCheck: await checkOfficeRender(input.bytes, input.format, input.pages, input.review),

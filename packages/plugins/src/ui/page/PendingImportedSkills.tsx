@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import { type Peer, useRpcEvent, useSettings } from "@pibot/renderer-kit";
 import { useCallback, useEffect, useState } from "react";
 import { useConnectorRead } from "../shell/remote.ts";
@@ -36,7 +37,7 @@ export function PendingImportedSkills({ changed }: { changed(): void }) {
           <div className={styles.stack}>
             {page.value.items.map((item) => (
               <section key={item.installationId} className={styles.stack}>
-                <h3>{item.name[language]}</h3>
+                <h3>{pickLocalized(item.name, language)}</h3>
                 <ImportedSkillAssignment
                   installationId={item.installationId}
                   changed={() => {

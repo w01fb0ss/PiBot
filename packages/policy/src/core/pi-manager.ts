@@ -1,4 +1,4 @@
-import { SETTINGS_SECURITY_CONFIRM } from "./confirmation-reasons.ts";
+import { LANGUAGE_PACK_CONFIRM, SETTINGS_SECURITY_CONFIRM } from "./confirmation-reasons.ts";
 import { deny } from "./deny.ts";
 import type { PolicyTrace } from "./explain.ts";
 import { effectiveLevel } from "./levels.ts";
@@ -48,7 +48,7 @@ export function piManagerPolicy(input: EvaluationInput, trace: PolicyTrace): Pol
     request.acpCreate === true;
   if (
     request.category === "settings_change" &&
-    request.operation === "security" &&
+    (request.operation === "security" || request.operation === "language_pack") &&
     request.unattended
   )
     return deny(result, "settings_security_unattended", trace, "boundary");
@@ -91,6 +91,23 @@ export function piManagerPolicy(input: EvaluationInput, trace: PolicyTrace): Pol
     result.canRemember = false;
     result.reason = SETTINGS_SECURITY_CONFIRM;
     return trace.result(result, "boundary");
+  }
+  if (request.category === "settings_change" && request.operation === "language_pack") {
+    result.canRemember = false;
+    result.reason = LANGUAGE_PACK_CONFIRM;
+    return trace.result(result, "boundary");
+  }
+  if (
+    request.category === "settings_change" &&
+    request.operation === "ordinary" &&
+    request.languageOnly === true
+  ) {
+    // Owner decision 2026-12-09: switching only the interface language needs no card at default
+    // settings level; "never" was already refused above.
+    result.decision = "allow";
+    result.reason = "settings_language_switch";
+    result.canRemember = false;
+    return trace.result(result, "level");
   }
   if (request.category === "pi_repair" && request.mustAsk !== false) {
     // Owner decision 2026-11-25: the destructive repairs always show their card, and the card

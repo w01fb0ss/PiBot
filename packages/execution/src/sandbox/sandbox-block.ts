@@ -11,10 +11,15 @@ import {
 import { within } from "../core/paths.ts";
 import type { SandboxBlock, SandboxBlockItem, SandboxBlockKind } from "../core/types.ts";
 import { refusedProcessTool } from "./process-inspection.ts";
+import { isPiBotTempNamespace } from "./sandbox-temp-items.ts";
 import { violationItems } from "./sandbox-violations.ts";
 
 const MAX_ITEMS = 8;
 const OWN_DESCRIPTOR = /^\/(?:dev\/(?:fd\/\d+|stdin|stdout|stderr)|proc\/(?:self|\d+)\/fd\/\d+)$/;
+const CHROMIUM_SINGLETON = /^Singleton(?:Socket|Lock|Cookie)$/;
+/** Commands that launch Chromium / Electron (which abort with SIGTRAP=133 on Seatbelt mach-register). */
+const CHROMIUM_COMMAND =
+  /\b(?:electron|remotion|chromium|playwright|puppeteer)\b|Chrome(?: for Testing)?\.app|Electron\.app/i;
 const dangerousFiles = new Set<string>(DANGEROUS_FILES);
 const dangerousDirectories = getDangerousDirectories();
 const dependencyDirectories = new Set<string>(DEPENDENCY_DIRECTORIES);
@@ -99,7 +104,8 @@ function classifyPath(
     };
   if (!allowWrite.some((root) => within(root, path))) {
     // Pi Bot's own temp folders sit in the system temp folder (pibot-a<uid> holds every external
-    // agent's private TMPDIR, pibot-run-/pibot-job- every command's). This command's own folder is
+    // agent's private TMPDIR, pibot-run-/pibot-job-/office-convert- every command's and every
+    // conversion's). This command's own folder is
     // in allowWrite above; anything else there belongs to other runs, so opening it on a card would
     // hand them over. Never a path to allow, only one plain rule.
     if (
@@ -107,15 +113,26 @@ function classifyPath(
         (root) =>
           within(root, path) &&
           path !== root &&
-          (relative(root, path).split(sep)[0] ?? "").startsWith("pibot-"),
+          isPiBotTempNamespace(relative(root, path).split(sep)[0] ?? ""),
       )
     )
       return { kind: "other", rule: "shared_temp", target: "sandbox" };
     // A file straight in the system temp folder (Apple's diff writes /tmp//diff.XXXXXXXX whatever
-    // TMPDIR says) or that folder itself. As a write target the only root a card could open is the
-    // whole shared folder, where other runs keep their private temp folders; so it is never named
-    // as a path to allow, only as one plain rule. The target is a placeholder the chat hides.
-    if (tempRoots.some((root) => path === root || dirname(path) === root))
+    // TMPDIR says), that folder itself, or a nonexistent subfolder / Chromium SingletonSocket
+    // under it (/tmp/.org.chromium.Chromium.XXXXXX/SingletonSocket). As a write target the only
+    // existing root a card could open is the whole shared folder, where other runs keep their
+    // private temp folders; so it is never named as a path to allow, only as one plain rule. The
+    // target is a placeholder the chat hides.
+    if (
+      tempRoots.some((root) => {
+        if (path === root || dirname(path) === root) return true;
+        if (!within(root, path)) return false;
+        const first = relative(root, path).split(sep)[0] ?? "";
+        return (
+          !!first && (!existsSync(join(root, first)) || CHROMIUM_SINGLETON.test(basename(path)))
+        );
+      })
+    )
       return { kind: "other", rule: "system_temp", target: "sandbox" };
     return { kind: "outside_workplace_write", rule: "write_root", target: path };
   }
@@ -132,7 +149,7 @@ function classifyPath(
 export function classifySandboxBlock(input: {
   candidates: readonly string[];
   signals?: readonly {
-    kind: "network" | "system_service" | "local_service";
+    kind: "network" | "system_service" | "local_service" | "other";
     rule: string;
     target: string;
   }[];
@@ -147,6 +164,8 @@ export function classifySandboxBlock(input: {
   homes?: readonly string[];
   /** Exit 0: only strong violation evidence is a block; output hints are not collected then. */
   succeeded?: boolean;
+  /** Command exit code when known (133 = 128 + SIGTRAP on POSIX shells). */
+  exitCode?: number | null;
   /** Completed external-agent turns can ignore the repeated login-keychain metadata probe. */
   quietLoginKeychainMetadata?: boolean;
   command?: string;
@@ -176,6 +195,7 @@ export function classifySandboxBlock(input: {
     const found = violationItems(input.violations, {
       homes: [...new Set((input.homes ?? []).map(canonical))],
       denyRead: literalPaths(input.config.filesystem?.denyRead).map(canonical),
+      tempRoots,
       platform: input.platform ?? process.platform,
       ...(input.quietLoginKeychainMetadata ? { quietLoginKeychainMetadata: true } : {}),
       classifyWrite: (path) =>
@@ -226,13 +246,24 @@ export function classifySandboxBlock(input: {
     if (item) push(item);
   }
   // Path-less signals come from fixed patterns of a command that failed inside the sandbox.
-  for (const signal of input.signals ?? []) push(signal);
+  // mach-register is a macOS Seatbelt rule: on Linux the same Chromium crash text ("No usable
+  // sandbox", SIGTRAP) has another cause, and naming Mach ports there would mislead the person.
+  for (const signal of input.signals ?? [])
+    if (signal.rule !== "mach_register" || input.platform === "darwin") push(signal);
   // The macOS pasteboard service is not reachable from the sandbox and its tools print nothing.
   const pasteboard = /(?:^|[|;&(]\s*)(?:\S*\/)?(pbcopy|pbpaste)(?=\s|$)/.exec(
     input.command ?? "",
   )?.[1];
   if (input.platform === "darwin" && pasteboard)
     push({ kind: "system_service", rule: "pasteboard", target: pasteboard });
+  // Electron / Chromium abort with SIGTRAP (bash exit 133 = 128 + 5) when Seatbelt denies
+  // mach-register; macOS may fold duplicate kernel reports so catch the crash signature too.
+  if (
+    input.platform === "darwin" &&
+    input.exitCode === 133 &&
+    CHROMIUM_COMMAND.test(input.command ?? "")
+  )
+    push({ kind: "system_service", rule: "mach_register", target: "sandbox" });
   if (!items.length) return undefined;
   return { kinds: kindsOf(items), items };
 }

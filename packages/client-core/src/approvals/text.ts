@@ -1,4 +1,4 @@
-import type { createTranslator } from "@pibot/i18n";
+import { type createTranslator, type Language, toBuiltinLanguage } from "@pibot/i18n";
 import { type Approval, credentialSiteLabel, type RoutinePreauthInput } from "@pibot/protocol";
 import { approvalFactText } from "./facts.ts";
 
@@ -6,8 +6,13 @@ import { approvalFactText } from "./facts.ts";
  * The card's title and facts in the current UI language. brain writes both languages;
  * approvals created before that only have the text of the language they were made in.
  */
-export function approvalText(approval: Approval, language: "zh" | "en") {
-  return approval.localized?.[language] ?? { title: approval.title, facts: approval.facts };
+export function approvalText(approval: Approval, language: Language) {
+  return (
+    approval.localized?.[toBuiltinLanguage(language)] ?? {
+      title: approval.title,
+      facts: approval.facts,
+    }
+  );
 }
 
 /** Plain-language summary of the narrowed scope remembered when pre-authorizing a routine step. */
@@ -127,9 +132,16 @@ export function approvalRememberHint(
   const routineScopeText = approval.preauthorizeScope
     ? routinePreauthScopeText(approval.preauthorizeScope, t, approval.grantScopeProviderName)
     : scopeText;
+  // The routine also keeps the card's tokens (by value) when the person chooses it.
+  const secretNames = [...new Set((approval.secretUses ?? []).map((use) => use.name))];
+  const routineSecretText = secretNames.length
+    ? t("routines.scope.secrets", { names: secretNames.join(", ") })
+    : "";
   return canPreauthorize
     ? t("approval.routineRememberHint", {
-        scope: [t("routines.allowFuture"), routineScopeText].filter(Boolean).join(" · "),
+        scope: [t("routines.allowFuture"), routineScopeText, routineSecretText]
+          .filter(Boolean)
+          .join(" · "),
       })
     : t(sandboxService ? "approval.sandboxRememberHint" : "approval.alwaysHint", {
         scope: rememberText,

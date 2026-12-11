@@ -12,6 +12,7 @@ export const ExternalAgentIdSchema = z.enum([
   "cursor",
   "opencode",
   "antigravity",
+  "dsh",
   "custom",
 ]);
 export type ExternalAgentId = z.infer<typeof ExternalAgentIdSchema>;
@@ -58,6 +59,15 @@ export interface AgentDescriptor {
   vendor: string;
   /** Command names looked up on PATH, in order; never a prefix match (`codex2` is not Codex). */
   commands: readonly string[];
+  /**
+   * A Node program published as this npm package (`bin` relative to the package folder). Detection
+   * accepts only that package's own entry, never another program of the same command name, and it
+   * runs on Pi Bot's own Node: an app started from the Dock has no Node on PATH, and the user's own
+   * may be older than the program needs.
+   */
+  nodePackage?: { name: string; bin: string };
+  /** Its vendor still calls it a preview: the card says so before the user relies on it. */
+  preview?: boolean;
   /** ACP over the program itself (`args`) or over a pinned adapter package. */
   launch:
     | { kind: "native"; args: readonly string[] }
@@ -118,6 +128,17 @@ const antigravityNetwork = [
  */
 const antigravityState = ".gemini/antigravity-cli";
 const antigravityConfig = ".gemini/config";
+
+/**
+ * DeepSeek Harness talks to the DeepSeek API with the key saved in its own settings, and to the
+ * platform for a signed-in DeepSeek account; like OpenCode, OpenRouter is allowed as the common
+ * way to reach DeepSeek's models through another account. Another provider needs a custom agent
+ * command with its domains. Its usage telemetry collector is switched off at launch and stays
+ * refused.
+ */
+const dshNetwork = ["api.deepseek.com", "platform.deepseek.com", "openrouter.ai"] as const;
+/** `~/.dsh`: its profiles, sessions and the credentials file holding the DeepSeek key. */
+const dshState = ".dsh";
 
 const posix = (allowances: AgentAllowances) => ({
   darwin: allowances,
@@ -321,6 +342,37 @@ export const AGENTS: readonly AgentDescriptor[] = [
         machLookup: [],
         unixSockets: [],
         network: antigravityNetwork,
+      },
+    },
+  },
+  {
+    id: "dsh",
+    name: "DeepSeek Harness",
+    vendor: "DeepSeek",
+    // `dsh` is also the name of an unrelated distributed shell: only the npm package's entry counts.
+    commands: ["dsh"],
+    nodePackage: { name: "@deepseek-ai/dsh", bin: "lib/bin.js" },
+    preview: true,
+    // Its built-in `acp` profile serves ACP on stdio; the launch environment turns off its own
+    // sandbox inside Pi Bot's and its usage telemetry (acp/launch.ts).
+    launch: { kind: "native", args: ["--profile", "acp"] },
+    installUrl: "https://github.com/deepseek-ai/deepseek-harness#readme",
+    // Its web app asks for the DeepSeek API key on first start and saves it in ~/.dsh.
+    loginCommand: "dsh web",
+    allowances: {
+      ...posix({
+        readWrite: [dshState],
+        readOnly: [],
+        machLookup: [],
+        unixSockets: [],
+        network: dshNetwork,
+      }),
+      win32: {
+        readWrite: [dshState],
+        readOnly: [],
+        machLookup: [],
+        unixSockets: [],
+        network: dshNetwork,
       },
     },
   },

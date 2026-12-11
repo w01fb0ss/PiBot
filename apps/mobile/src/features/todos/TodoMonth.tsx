@@ -1,4 +1,5 @@
 import { dayKey, monthDays, weekLanes } from "@pibot/client-core";
+import { toIntlLocale } from "@pibot/i18n";
 import { Pressable, Text, View } from "react-native";
 import { useLanguage } from "../../runtime/context.tsx";
 import { usePageTint } from "../../theme/page-tint.tsx";
@@ -7,7 +8,7 @@ import { tintOf } from "../../theme/tint.ts";
 import { type Colors, useColors } from "../../theme/use-theme.ts";
 import type { TodoRow } from "./model.ts";
 
-export const locale = (language: string) => (language === "zh" ? "zh-CN" : "en");
+export const locale = (language: string) => toIntlLocale(language);
 export function todoColor(colors: Colors, row: Pick<TodoRow, "color">) {
   return colors[`todo-${row.color ?? "apricot"}` as keyof Colors];
 }

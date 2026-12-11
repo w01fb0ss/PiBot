@@ -46,7 +46,7 @@ export async function writeCredential<T>(write: () => Promise<T>): Promise<T> {
 
 export async function saveKey(peer: Peer, providerId: string, apiKey: string) {
   if (!SafeSecretSchema.safeParse(apiKey).success) throw new SetupError("models.keyInvalid");
-  await writeCredential(() => peer.call("providers.setApiKey", { providerId, apiKey }));
+  return await writeCredential(() => peer.call("providers.setApiKey", { providerId, apiKey }));
 }
 
 export async function testProvider(peer: Peer, providerId: string, modelId?: string) {

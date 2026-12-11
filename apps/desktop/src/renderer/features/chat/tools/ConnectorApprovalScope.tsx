@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import type { Approval } from "@pibot/protocol";
 import { approvalStyles as styles, useComboboxText, useSettings } from "@pibot/renderer-kit";
 import { Combobox } from "@pibot/ui";
@@ -25,7 +26,7 @@ export function ConnectorApprovalScope({
         <dl className={styles.connectorFacts}>
           <div>
             <dt>{t("approval.connection")}</dt>
-            <dd>{display.name[language]}</dd>
+            <dd>{pickLocalized(display.name, language)}</dd>
           </div>
           <div>
             <dt>{t("approval.connectedTool")}</dt>

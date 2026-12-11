@@ -15,10 +15,23 @@ const toolDeliverables = z
   .min(1)
   .max(10);
 const toolAcceptance = z.array(PlanAcceptanceSchema).min(1).max(20);
+/**
+ * Any short id string gets through to the plan check, which maps a slip that still names one
+ * member (a segment dropped while copying) and otherwise lists the members to copy from. Refused
+ * here, the model saw only "expected uuid" and gave up (acceptance 2026-12-09).
+ */
+const toolOwner = z.union([
+  z.strictObject({ botId: z.string().trim().min(1).max(64) }),
+  GroupPlanStepSchema.shape.owner.options[1],
+]);
 
 /** Only method expansion may fill omitted contracts, before the unchanged strict D1 schema. */
 function toolSteps<T extends z.ZodType>(acceptance: T) {
-  const step = GroupPlanStepSchema.extend({ deliverables: toolDeliverables, acceptance });
+  const step = GroupPlanStepSchema.extend({
+    owner: toolOwner,
+    deliverables: toolDeliverables,
+    acceptance,
+  });
   return z
     .array(
       z.union([

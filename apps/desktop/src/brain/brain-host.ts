@@ -38,6 +38,10 @@ export interface DesktopBrainHost extends BrainHost {
     signal?: AbortSignal,
   ): Promise<HostResults["host.notify"]>;
   revealPath(params: HostParams["host.revealPath"], signal?: AbortSignal): Promise<void>;
+  trashPath(
+    params: HostParams["host.trashPath"],
+    signal?: AbortSignal,
+  ): Promise<HostResults["host.trashPath"]>;
   openPath(params: HostParams["host.openPath"], signal?: AbortSignal): Promise<void>;
 }
 
@@ -324,6 +328,8 @@ export function createBrainHost(
     revealPath: async (params, signal) => {
       await cancellable(() => peer.call("host.revealPath", params), signal);
     },
+    trashPath: (params, signal) =>
+      cancellable(() => peer.call("host.trashPath", params, { timeoutMs: 25_000 }), signal),
     attachments: {
       image: (params, signal) => {
         signal.throwIfAborted();

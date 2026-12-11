@@ -54,7 +54,13 @@ export function businessPorts(
   const acpEvents = new Set(acpEventNames);
   const destination = (owner: string) =>
     owner === "main" ? main : owner === "acp" ? acp : renderer;
-  const hostOnly = new Set(["providerImport.stage", "providerImport.resolve"]);
+  // The extension fallback notice is raised only by the main process, which sees the
+  // extension connection; a page must not be able to post one into a chat.
+  const hostOnly = new Set([
+    "providerImport.stage",
+    "providerImport.resolve",
+    "browserExtension.fallback",
+  ]);
   const methods = new Set([
     ...hostOnly,
     "routines.pauseAll",

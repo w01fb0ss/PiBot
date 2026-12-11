@@ -38,9 +38,13 @@ export async function inspectStructure(
       : format === "xlsx"
         ? excelStructure(ctx)
         : presentationStructure(ctx);
-  return collectPage(generator, ctx);
+  return collectPage(generator, ctx, format);
 }
-function collectPage(generator: Generator<OfficeStructureItem>, ctx: StructureContext) {
+function collectPage(
+  generator: Generator<OfficeStructureItem>,
+  ctx: StructureContext,
+  format: OfficeFormat,
+) {
   const { query } = ctx;
   const items: OfficeStructureItem[] = [];
   const offset = query.offset ?? 0;
@@ -51,7 +55,7 @@ function collectPage(generator: Generator<OfficeStructureItem>, ctx: StructureCo
   for (const item of withProblems(generator, ctx.pkg)) {
     const clipped = ctx.budget.truncated;
     ctx.budget.truncated = false;
-    if (!matches(item, query)) continue;
+    if (!matches(item, query, format)) continue;
     const index = total++;
     if (index < offset || full) continue;
     const bounded = boundItem(item, clipped);
@@ -90,9 +94,20 @@ function structureWarnings(summary: Summary) {
   ];
 }
 
-function matches(item: OfficeStructureItem, query: OfficeStructureQuery) {
+function matches(item: OfficeStructureItem, query: OfficeStructureQuery, format: OfficeFormat) {
   if (item.kind === "problem") return true;
   if (query.collection && item.kind !== query.collection) return false;
-  if (query.sheet !== undefined && (!("sheet" in item) || item.sheet !== query.sheet)) return false;
-  return query.slide === undefined || ("slide" in item && item.slide === query.slide);
+  if (
+    format === "xlsx" &&
+    query.sheet !== undefined &&
+    (!("sheet" in item) || item.sheet !== query.sheet)
+  )
+    return false;
+  if (
+    format === "pptx" &&
+    query.slide !== undefined &&
+    (!("slide" in item) || item.slide !== query.slide)
+  )
+    return false;
+  return true;
 }

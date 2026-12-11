@@ -209,11 +209,11 @@ export const teamsEn: Record<keyof typeof teamsZh, string> = {
 type PlanTextKey = Extract<keyof typeof teamsZh, `group.plan.${string}`>;
 
 export function groupPlanText(
-  language: "zh" | "en",
+  language: string,
   key: PlanTextKey,
   values: Readonly<Record<string, string | number>> = {},
 ) {
-  const table = language === "zh" ? teamsZh : teamsEn;
+  const table = language.toLowerCase().startsWith("zh") ? teamsZh : teamsEn;
   const singular = `${key}.one`;
   const template =
     values.count === 1 && Object.hasOwn(table, singular)
@@ -222,7 +222,7 @@ export function groupPlanText(
   return template.replace(/\{(\w+)\}/g, (match, name: string) => String(values[name] ?? match));
 }
 
-export function localizedPlanStepTitle(title: string | undefined, language: "zh" | "en") {
+export function localizedPlanStepTitle(title: string | undefined, language: string) {
   if (!title) return groupPlanText(language, "group.plan.step.untitled");
   for (const key of [
     "group.plan.repair.fix",

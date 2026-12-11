@@ -102,7 +102,8 @@ win:
   target: nsis
   icon: build/icon.ico
 # Standard wizard installer (maintainers 2026-10-30): pick per-user or all users and the folder,
-# shortcuts, finish page that can start the app. Updates still install silently in place.
+# shortcuts, finish page that can start the app. Explicit in-app updates skip wizard prompts, show
+# install progress, and relaunch automatically (build/installer.nsh); quit-time updates stay silent.
 nsis:
   oneClick: false
   perMachine: false

@@ -5,13 +5,21 @@
  */
 
 // One canonical file identity encoding for every recorder and checker (execution core/file-identity).
+export { canonicalPath } from "@pibot/execution";
 export {
   type FileIdentity,
   fileIdentity,
   matchesFileIdentity,
   sameFile,
 } from "@pibot/execution/file-identity";
-export { DISPATCH_FOLDER_CONFIRM, DISPATCH_MODEL_CONFIRM } from "@pibot/policy";
+export {
+  containsPath,
+  DISPATCH_FOLDER_CONFIRM,
+  DISPATCH_MODEL_CONFIRM,
+  expandHome,
+  explainPolicyResult,
+  LANGUAGE_PACK_CONFIRM,
+} from "@pibot/policy";
 export {
   attachmentDirectory,
   checkedImage,

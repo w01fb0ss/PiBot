@@ -12,6 +12,7 @@ import { mediaZh } from "@pibot/images-contract/i18n";
 import { providersZh } from "@pibot/models-contract/i18n";
 import { officeZh } from "@pibot/office-contract/i18n";
 import {
+  builtinAppsZh,
   connectionDrawerZh,
   connectionsZh,
   connectorsZh,
@@ -50,6 +51,7 @@ import { foldersZh } from "./sections/folders.ts";
 import { groupZh } from "./sections/group.ts";
 import { independentBackgroundZh } from "./sections/independent-background.ts";
 import { keychainZh } from "./sections/keychain.ts";
+import { languagePacksZh } from "./sections/language-packs.ts";
 import { linuxStartupZh } from "./sections/linux-startup.ts";
 import { liveIslandZh } from "./sections/live-island.ts";
 import { memoryGraphZh } from "./sections/memory-graph.ts";
@@ -149,7 +151,8 @@ const common = {
   "welcome.model.localNote": "完全离线：在这台电脑上运行，对话不离开这台电脑。",
   "welcome.model.apiKey": "用我的 API Key",
   "welcome.model.apiKeyNote": "连接你选择的模型厂商，按该厂商的用量计费。",
-  "welcome.model.openrouterShort": "一个 Key 用很多模型，已选好便宜、会用工具的模型。",
+  "welcome.model.openrouterShort":
+    "一个 Key 用很多模型，也有免费模型；已选好便宜、会用工具的模型。",
   "welcome.model.chatgptNote": "用你的 ChatGPT 计划额度，不需要 API Key。",
   "welcome.model.apiKeyShort": "API Key、云端凭据或自定义地址。",
   "welcome.model.chatgptBody":
@@ -225,6 +228,7 @@ const common = {
   "chat.generating": "{name} 正在回复…",
   "chat.answeredOnPhone": "电脑离线时在手机上回答",
   "chat.activity.waiting": "等待模型 · {seconds} 秒",
+  "chat.activity.preparingStep": "正在准备 {tool} · {seconds} 秒",
   "chat.activity.preparing": "正在准备 {tool} · 约 {characters} 字 · {seconds} 秒",
   "chat.activity.executing": "正在执行 {tool} · {seconds} 秒",
   "chat.activity.generatingImage": "正在生成图片 · {seconds} 秒",
@@ -255,6 +259,8 @@ const common = {
   "settings.browserDefault": "默认浏览器",
   "settings.browserUnknown": "未知",
   "settings.browserExtension": "Pi Bot 浏览器扩展",
+  "settings.browserExtensionNeedsApproval":
+    "浏览器更新了插件，需要你在扩展页面点「重新启用」同意新权限",
   "settings.browserExtensionStatus.connected": "已连接",
   "settings.browserExtensionActive": "Bot 正在用 {name}：默认浏览器里的扩展没连上",
   "settings.browserExtensionStatus.installed": "未连接（以前连接过）",
@@ -393,6 +399,7 @@ export const zhSections = {
   filePreviewZh,
   messageActionsZh,
   draftsZh,
+  builtinAppsZh,
   connectorsZh,
   knowledgeZh,
   connectionsZh,
@@ -453,6 +460,7 @@ export const zhSections = {
   secretZh,
   settingsPagesZh,
   liveIslandZh,
+  languagePacksZh,
 } as const;
 
 export const zh = mergeTranslations(zhSections);

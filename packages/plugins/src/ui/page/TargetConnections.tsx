@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import {
   accessAllows,
   type ConnectionAvailability,
@@ -112,7 +113,7 @@ export function TargetConnections({ target }: { target: ConnectionTarget }) {
       {!!rows.value?.items.length && (
         <div className={styles.card}>
           {rows.value.items.map((row) => {
-            const name = row.availability.name[language] || row.connector.name;
+            const name = pickLocalized(row.availability.name, language) || row.connector.name;
             const everyone = row.access.mode !== "selected";
             return (
               <div className={styles.cardRow} key={row.connector.id}>

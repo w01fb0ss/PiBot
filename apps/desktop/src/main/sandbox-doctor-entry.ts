@@ -1,7 +1,12 @@
 import { homedir, tmpdir } from "node:os";
 import { linuxIsolationRemedy } from "@pibot/execution";
 import { sandboxDiagnosticMarkdown, sandboxDoctor } from "@pibot/execution/sandbox-doctor";
-import { createTranslator, isolationReasonText, resolveLanguage } from "@pibot/i18n";
+import {
+  createTranslator,
+  isolationReasonText,
+  resolveLanguage,
+  toBuiltinLanguage,
+} from "@pibot/i18n";
 
 /** Print the host-side remedy because the doctor also runs without a graphical session. */
 function sandboxRepairText(
@@ -21,8 +26,9 @@ function sandboxRepairText(
       process.platform === "linux" && reason !== "sandbox_dependencies_or_runtime_unavailable"
         ? linuxIsolationRemedy(reason)
         : undefined;
-    const text = remedy?.[language] ?? isolationReasonText(reason, translate);
-    return text ? [`\n${language === "zh" ? "修复办法" : "Fix"} (${reason})\n${text}`] : [];
+    const builtin = toBuiltinLanguage(language);
+    const text = remedy?.[builtin] ?? isolationReasonText(reason, translate);
+    return text ? [`\n${builtin === "zh" ? "修复办法" : "Fix"} (${reason})\n${text}`] : [];
   });
   return repairs.length ? `${repairs.join("\n")}\n` : "";
 }

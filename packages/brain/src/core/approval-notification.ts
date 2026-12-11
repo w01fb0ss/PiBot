@@ -9,6 +9,7 @@ const operations: Record<string, [string, string]> = {
   write_file: ["写入文件", "write a file"],
   edit_file: ["修改文件", "edit a file"],
   apply_patch: ["应用文件补丁", "apply a file patch"],
+  trash_file: ["将文件移到回收站", "move a file to Trash"],
   read_file: ["读取文件", "read a file"],
   reveal_in_folder: ["在文件夹中显示文件", "show a file in its folder"],
   image_result: ["复用已生成图片附件", "reuse generated image attachments"],
@@ -57,9 +58,11 @@ export function approvalNotification(options: {
       "search_text",
       "write_file",
       "edit_file",
+      "trash_file",
     ].includes(tool)
   ) {
-    const kind = tool === "write_file" || tool === "edit_file" ? "write" : "read";
+    const kind =
+      tool === "write_file" || tool === "edit_file" || tool === "trash_file" ? "write" : "read";
     const path = result.path?.path ?? result.facts.find((fact) => fact.kind === kind)?.value;
     if (path) target = leaf(path);
   } else if (tool === "image_result") {

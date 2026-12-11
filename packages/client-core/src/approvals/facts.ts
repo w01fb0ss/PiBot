@@ -163,6 +163,7 @@ const warnings: Record<string, TranslationKey> = {
   acp_editor_terminal_unisolated: "facts.value.acp_editor_terminal_unisolated",
   editor_session_rememberable: "facts.value.editor_session_rememberable",
   outside_delete: "facts.value.outside_delete",
+  move_to_trash: "facts.value.move_to_trash",
   protected_command_path: "facts.value.protected_command_path",
   outside_workplace_write: "facts.value.outside_workplace_write",
   // Policy already explained these two codes, but the card fell back to the generic
@@ -204,6 +205,12 @@ export function approvalFactText(fact: ApprovalFact, t: ReturnType<typeof create
       fact.value.startsWith("Initial command Bot home:")
     )
       return t("facts.value.command_home");
+    // Written by the policy as `<kind>: <detail>` for browser steps that always ask.
+    const sensitive = /^(upload|request): (.+)$/s.exec(fact.value);
+    if (sensitive?.[1] === "upload")
+      return t("facts.value.browserUpload", { names: sensitive[2] ?? "" });
+    if (sensitive?.[1] === "request")
+      return t("facts.value.browserRequest", { method: sensitive[2] ?? "" });
     const key = Object.hasOwn(warnings, fact.value) ? warnings[fact.value] : undefined;
     if (key) return t(key);
     // Preserve already translated prose; a future internal warning must not appear as code.

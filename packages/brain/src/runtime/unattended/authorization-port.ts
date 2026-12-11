@@ -36,6 +36,10 @@ export class UnattendedAuthorizationPort implements UnattendedAuthorization {
     if (!context.routineRunId || !this.local.unattended) return [];
     return this.local.unattended.authorization.allowedDomains?.(context) ?? [];
   }
+  secretGrants(context: ToolRunContext): Array<{ name: string; revision: number }> {
+    if (!context.routineRunId || !this.local.unattended) return [];
+    return this.local.unattended.authorization.secretGrants?.(context) ?? [];
+  }
   autoApprove(context: ToolRunContext): { enabled: boolean; windowsAcknowledged: boolean } {
     if (!context.routineRunId || !this.local.unattended)
       return { enabled: false, windowsAcknowledged: false };

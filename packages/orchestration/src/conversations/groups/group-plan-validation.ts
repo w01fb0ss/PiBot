@@ -42,6 +42,7 @@ export function validateGroupPlan(
     }
   | { ok: false; issues: PlanIssue[] } {
   const repaired = repairGroupPlan(value);
+  repairOwners(repaired.value, members, repaired.notes);
   let serialized: string | undefined;
   try {
     serialized = JSON.stringify(repaired.value);
@@ -83,7 +84,7 @@ export function validateGroupPlan(
         message:
           candidates.length > 1
             ? `第 ${index + 1} 步的 owner 对应多个成员：改成 {"botId":"<成员 id>"} / ${`step ${index + 1}`} owner matches several members: use {"botId":"<member id>"}`
-            : `第 ${index + 1} 步的 owner 不是本群成员：从群成员 id 里选一个 / ${`step ${index + 1}`} owner is not a member of this group: use a member id`,
+            : `第 ${index + 1} 步的 owner 不是本群成员：从这些成员里选一个 / ${`step ${index + 1}`} owner is not a member of this group: pick one of these: ${memberList(members)}`,
       });
     else if (bot.category === "image") {
       const issue = imageStepIssue(parsed.data, index);
@@ -288,3 +289,51 @@ export function groupPlanInstruction(
 
 /** No skills port (or a group with no methods): the same instruction without invented keys. */
 export const GROUP_PLAN_INSTRUCTION = groupPlanInstruction([]);
+
+/** Member names and ids, so a retry can copy the id instead of guessing it again. */
+function memberList(members: readonly Bot[]) {
+  return members
+    .filter((bot) => !bot.archivedAt)
+    .map((bot) => `${JSON.stringify(bot.name)} = {"botId":"${bot.id}"}`)
+    .join("; ");
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Two owner slips seen with a real model (acceptance 2026-12-09): a member id copied with one
+ * segment missing, and the member's name put in `role`. Either one names exactly one member, so
+ * it is mapped to that member's id; anything that could mean two members is left for the check.
+ */
+function repairOwners(plan: unknown, members: readonly Bot[], notes: string[]) {
+  const steps = (plan as { steps?: unknown } | null)?.steps;
+  if (!Array.isArray(steps)) return;
+  const active = members.filter((bot) => !bot.archivedAt);
+  steps.forEach((step: unknown, index) => {
+    const owner = (step as { owner?: unknown } | null)?.owner as
+      | { botId?: unknown; role?: unknown }
+      | undefined;
+    if (!owner || typeof owner !== "object") return;
+    let match: Bot | undefined;
+    if (typeof owner.botId === "string" && !active.some((bot) => bot.id === owner.botId)) {
+      const id = owner.botId.toLowerCase();
+      const head = id.slice(0, 8);
+      const tail = id.slice(-12);
+      const found = active.filter(
+        (bot) => UUID.test(bot.id) && bot.id.startsWith(head) && bot.id.endsWith(tail),
+      );
+      if (head.length === 8 && tail.length === 12 && found.length === 1) match = found[0];
+    } else if (
+      typeof owner.role === "string" &&
+      !active.some((bot) => bot.role?.id === owner.role)
+    ) {
+      const found = active.filter((bot) => bot.name === owner.role);
+      if (found.length === 1) match = found[0];
+    }
+    if (!match) return;
+    (step as { owner: unknown }).owner = { botId: match.id };
+    notes.push(
+      `第 ${index + 1} 步的负责人按成员「${match.name}」处理 / step ${index + 1} owner read as member "${match.name}"`,
+    );
+  });
+}

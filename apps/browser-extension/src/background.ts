@@ -8,6 +8,7 @@ import {
   parseExtensionParams,
 } from "@pibot/browser-contract";
 import { browserScreenshotErrors } from "@pibot/browser-contract/i18n";
+import { trustedStep } from "./trusted-steps.ts";
 
 const GROUP_COLOR = "purple";
 /** The toolbar badge while a Bot works: Chrome takes a literal colour, not a theme token. */
@@ -284,6 +285,9 @@ async function handle(method: string, raw: unknown): Promise<unknown> {
   await chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
   const selected = await selectTab(botId, botName, params.tab as string | undefined);
   const tabId = selected.tab.id ?? error("browser_tab_not_found", "Bot tab was not found");
+  // Only ever the Bot's own tab from its group: the debugger never touches the user's tabs.
+  const trusted = trustedStep({ callContent, pageOf, settled }, name, tabId, params);
+  if (trusted) return trusted;
   if (name === "open") {
     const url = String(params.url);
     let target = tabId;

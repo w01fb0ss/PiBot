@@ -30,6 +30,9 @@ for (const browser of ["chrome", "firefox"]) {
     );
   if (browser === "firefox") {
     manifest.background = { scripts: ["background.js"] };
+    // Firefox has no chrome.debugger: its build keeps the content-script abilities, and Pi Bot
+    // answers the debugger steps there with "use computer use".
+    manifest.permissions = manifest.permissions.filter((permission) => permission !== "debugger");
     // `key` pins the Chrome extension id; Firefox identifies the add-on by its gecko id instead.
     delete manifest.key;
     // Mozilla requires new add-ons to declare data collection. Pages a Bot reads and the

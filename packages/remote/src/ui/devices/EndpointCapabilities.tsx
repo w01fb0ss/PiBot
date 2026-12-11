@@ -1,3 +1,4 @@
+import { pickLocalized, toIntlLocale } from "@pibot/i18n";
 import type { DeviceView } from "@pibot/remote-contract";
 import {
   SettingsLine,
@@ -135,7 +136,7 @@ function CapabilityRow({
   save(input: EndpointChange): Promise<boolean>;
 }) {
   const { t, language } = useSettings();
-  const name = row.name[language];
+  const name = pickLocalized(row.name, language);
   const enabled = row.state !== "off";
   const available = row.online && row.availability === "available" && !missing;
   const saveChange = (nextEnabled: boolean, scope: Scope) =>
@@ -171,9 +172,7 @@ function CapabilityRow({
             <br />
             {row.lastCalledAt
               ? t("remote.cap.lastCalled", {
-                  time: new Date(row.lastCalledAt).toLocaleString(
-                    language === "zh" ? "zh-CN" : "en",
-                  ),
+                  time: new Date(row.lastCalledAt).toLocaleString(toIntlLocale(language)),
                 })
               : t("remote.cap.neverCalled")}
           </>
@@ -293,8 +292,8 @@ export function EndpointCapabilities({
               <div className={styles.endpointCard} key={id}>
                 <h3>
                   {device?.name ??
-                    (first && first.endpointName[language] !== id
-                      ? first.endpointName[language]
+                    (first && pickLocalized(first.endpointName, language) !== id
+                      ? pickLocalized(first.endpointName, language)
                       : t(`remote.cap.device.${first?.endpointKind ?? device?.kind ?? "runner"}`))}
                 </h3>
                 {!first && (

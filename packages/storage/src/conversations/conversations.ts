@@ -59,20 +59,22 @@ export class ConversationsRepo {
     taskId?: string | null;
     groupId?: string | null;
   }): ModelOverride | undefined {
+    // Task runs can start in either their own thread or the parent group topic.
+    // A group topic selects a chat model, while an image assignee can select its own thread model.
     const row = this.db
-      .prepare(`SELECT COALESCE(t.model_override,c.model_override,parent.model_override) AS modelOverride
+      .prepare(`SELECT COALESCE(t.model_override,task_thread.model_override,
+        CASE WHEN (c.kind='group' AND b.category <> 'image') OR c.kind='dm' OR EXISTS (
+          SELECT 1 FROM group_tasks owner WHERE owner.thread_conversation_id=c.id AND owner.assignee_bot_id=b.id
+        ) THEN c.model_override END,
+        CASE WHEN b.category <> 'image' THEN parent.model_override END) AS modelOverride
       FROM conversations c
-      LEFT JOIN group_tasks t ON t.id=? AND t.assignee_bot_id=? AND t.group_id=c.group_id
+      JOIN bots b ON b.id=? AND b.kind IS NOT 'agent'
+      LEFT JOIN group_tasks t ON t.id=? AND t.assignee_bot_id=b.id AND t.group_id=c.group_id
         AND (t.thread_conversation_id=c.id OR c.id=(SELECT thread_of FROM conversations WHERE id=t.thread_conversation_id))
+      LEFT JOIN conversations task_thread ON task_thread.id=t.thread_conversation_id
       LEFT JOIN conversations parent ON parent.id=c.thread_of AND parent.group_id=c.group_id
-      WHERE c.id=? AND ((c.kind='dm' AND c.bot_id=?) OR c.group_id=?)`)
-      .get(
-        scope.taskId ?? null,
-        scope.botId,
-        scope.conversationId,
-        scope.botId,
-        scope.groupId ?? null,
-      );
+      WHERE c.id=? AND ((c.kind='dm' AND c.bot_id=b.id) OR c.group_id=?)`)
+      .get(scope.botId, scope.taskId ?? null, scope.conversationId, scope.groupId ?? null);
     return modelOverrideProjection(row?.modelOverride).modelOverride;
   }
   hasImages(id: string): boolean {

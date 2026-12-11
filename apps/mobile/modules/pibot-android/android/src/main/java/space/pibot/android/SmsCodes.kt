@@ -1,5 +1,7 @@
 package space.pibot.android
 
+import android.content.Context
+import android.provider.Telephony
 import kotlin.math.abs
 
 /**
@@ -33,6 +35,32 @@ internal object SmsCodes {
   fun phoneHint(hint: String?): String? {
     val value = hint?.trim() ?: return null
     return if (Regex("^\\+?[0-9 ()-]{3,20}$").matches(value)) value.filter { it.isDigit() || it == '+' } else null
+  }
+
+  /**
+   * The newest code in the default SMS app's notifications since [since]. Google's consent sheet
+   * only sees messages that arrive after it starts, and a page usually sends the SMS seconds
+   * before the Bot asks; the notification is still showing. Null without notification access.
+   */
+  fun fromNotifications(ctx: Context, hint: String?, since: Long): Map<String, Any?>? {
+    if (PhoneReadPages.permission(ctx, "notifications") != "granted") return null
+    val service = PhoneNotifications.current ?: return null
+    val sms = Telephony.Sms.getDefaultSmsPackage(ctx) ?: return null
+    val recent = (service.activeNotifications ?: emptyArray())
+      .filter { it.packageName == sms && it.postTime >= since }
+      .sortedByDescending { it.postTime }
+      .take(30)
+    for (n in recent) {
+      val extras = n.notification.extras
+      val sender = extras.getCharSequence("android.title")?.toString()
+      val body =
+        (extras.getCharSequence("android.bigText") ?: extras.getCharSequence("android.text"))
+          ?.toString() ?: continue
+      if (!matches(hint, sender, body)) continue
+      val code = extract(body) ?: continue
+      return mapOf("code" to code, "senderLast4" to last4(sender))
+    }
+    return null
   }
 
   fun last4(address: String?): String? {

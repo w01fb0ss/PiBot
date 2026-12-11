@@ -51,12 +51,31 @@ One API key, every model.
 
 ## What's new
 
+**v0.2.1**
+- **Interface language packs:** beyond 中文 and English, export the English text in Settings ›
+  General › Language packs, translate it and import it back (the phone follows), or ask Pi to
+  switch, import, remove or make a pack; approval, permission and key wording stays in English.
+- **Your own browser first:** name Chrome, Edge or Firefox and the Bot works there through the
+  Pi Bot extension with your sign-ins (typing, shortcuts, uploads, waiting for requests, controls a
+  site draws itself); only what the extension can't do falls back to computer use, decided before
+  any card.
+- **Models:** connect OpenRouter in one click with no key to copy (free accounts start on a free
+  model), set the thinking level per topic or group task right beside the model, and add DeepSeek
+  Harness as an external agent Bot (preview) behind Pi Bot's approvals.
+- **Safer files, smoother runs:** Bots move deleted files to the Trash / Recycle Bin so you can
+  restore them; routines reuse the access tokens you allowed for them; long chats show which part
+  is being organized; finished group plan steps list the files they delivered.
+- **More:** old Office files (`.doc`/`.xls`/`.ppt`/`.rtf`) on all three platforms, Windows
+  included; an "Updating Pi Bot…" window on Windows; SMS codes that arrive just before the Bot
+  asks are no longer missed; notarized Mac installers; community fixes for Windows paths,
+  OpenCode, schedules and folder watching.
+
 **v0.2.0**
 - **Messaging apps:** connect Telegram, Feishu/Lark, WeCom, DingTalk, Slack and Discord in Settings ›
   Remote access to chat with Bots, switch with `/`, tap approvals and send images or files directly
   from your computer (no Pi Bot server in between).
 - **Phone approvals & iOS:** approve computer use, sign-in accounts, outgoing drafts and routines
-  from your phone; the iOS app is submitted for Apple review (TestFlight opens once approved).
+  from your phone; the iOS app is in public beta on [TestFlight](https://testflight.apple.com/join/uUHRmfsu).
 - **Routines ask less:** approvals default to "Always allow for this routine" with a plain-word
   permission list you can revoke one by one, per-routine Auto-approve, single-app computer use
   (such as Calendar only), first-run trial promotion and one-click rerun for a blocked step.
@@ -128,15 +147,18 @@ on (phone, runners, connections), each explained first. See
 Download the desktop app from <https://pibot.space>, then follow
 [Getting started](docs/guide/en/01-getting-started.md).
 
-- **macOS:** from 0.2.0, releases are signed and notarized with an Apple Developer ID. To update,
-  download the new DMG and drag Pi Bot into Applications; your data stays. If macOS asks whether
-  Pi Bot may use the keychain, choose **Always Allow**, then re-enable Accessibility and Screen
-  Recording in Settings › Computer use if you use computer control.
+- **macOS:** from 0.2.1, the DMG on the website is signed with an Apple Developer ID and notarized.
+  An installed 0.2.0 still updates in the app as usual. Your data always stays; the first time it
+  runs as the notarized build (after installing the DMG over an older version, or after the later
+  in-app update that switches over), choose **Always Allow** if macOS asks for Keychain access, and
+  re-enable Accessibility and Screen Recording in Settings › Computer use; if Pi Bot already shows
+  as on in System Settings but Pi Bot still says off, remove it from that list with − and add it
+  back with +.
 - **Windows:** releases are not yet signed with a Windows code-signing certificate; if SmartScreen
   appears, click **More info › Run anyway**. Windows and Linux (AppImage) update from inside the app.
 
-The Android app downloads from the same site. The iOS app has been submitted for Apple review (a
-TestFlight beta opens once approved, linked from the website), or you can
+The Android app downloads from the same site. The iOS app is in public beta: install Apple's
+TestFlight on your iPhone, then open https://testflight.apple.com/join/uUHRmfsu, or
 [build it yourself](apps/mobile/docs/ios-build.md) with a Mac and Xcode.
 
 Every installer is built from this repository by GitHub Actions, with `SHA256SUMS` to check it.
@@ -211,9 +233,9 @@ Thank you to everyone who has contributed to Pi Bot. See the
     </tr>
     <tr>
       <td align="center" valign="top"><a href="https://github.com/juemimgcd"><img src="https://github.com/juemimgcd.png?size=96" width="64" height="64" alt="@juemimgcd" /><br /><sub><b>@juemimgcd</b></sub></a></td>
+      <td align="center" valign="top"><a href="https://github.com/coolpope"><img src="https://github.com/coolpope.png?size=96" width="64" height="64" alt="@coolpope" /><br /><sub><b>@coolpope</b></sub></a></td>
       <td align="center" valign="top"><a href="https://github.com/Burakceliks"><img src="https://github.com/Burakceliks.png?size=96" width="64" height="64" alt="@Burakceliks" /><br /><sub><b>@Burakceliks</b></sub></a></td>
       <td align="center" valign="top"><a href="https://github.com/eltociear"><img src="https://github.com/eltociear.png?size=96" width="64" height="64" alt="@eltociear" /><br /><sub><b>@eltociear</b></sub></a></td>
-      <td align="center" valign="top"><a href="https://github.com/coolpope"><img src="https://github.com/coolpope.png?size=96" width="64" height="64" alt="@coolpope" /><br /><sub><b>@coolpope</b></sub></a></td>
       <td align="center" valign="top"><a href="https://github.com/KGKallasmaa"><img src="https://github.com/KGKallasmaa.png?size=96" width="64" height="64" alt="@KGKallasmaa" /><br /><sub><b>@KGKallasmaa</b></sub></a></td>
     </tr>
   </tbody>

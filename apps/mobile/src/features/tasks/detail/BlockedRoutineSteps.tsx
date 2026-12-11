@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import { Text, View } from "react-native";
 import { useLanguage, useRuntime, useSharedText, useText } from "../../../runtime/context.tsx";
 import { confirmLocally } from "../../../runtime/local-auth.ts";
@@ -49,8 +50,10 @@ export function BlockedRoutineSteps({ run }: { run: RoutineRun }) {
         <Text style={{ color: colors.text2 }}>{shared("routines.blockedSteps.note")}</Text>
         {steps.map((step) => (
           <View key={step.id} style={{ gap: 6 }}>
-            <Text style={{ color: colors.text, fontWeight: "600" }}>{step.title[language]}</Text>
-            <Text style={{ color: colors.text2 }}>{step.summary[language]}</Text>
+            <Text style={{ color: colors.text, fontWeight: "600" }}>
+              {pickLocalized(step.title, language)}
+            </Text>
+            <Text style={{ color: colors.text2 }}>{pickLocalized(step.summary, language)}</Text>
             {step.status === "blocked" ? (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                 {!!step.canPreauthorize && !!step.preauthorizeScope && (

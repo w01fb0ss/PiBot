@@ -85,6 +85,8 @@ export interface AgentCommandOutcome {
   output: string;
   /** The agent reported it failed (status or exit code); otherwise only strong reports count. */
   failed: boolean;
+  /** Exit code reported by the agent when known (e.g. 133 = 128 + SIGTRAP). */
+  exitCode?: number;
 }
 
 export interface SandboxedStdioOptions {
@@ -361,6 +363,7 @@ export async function openSandboxedStdio(
       violations: kernel,
       homes: [...new Set([options.systemHome, home])],
       succeeded: !input.failed,
+      ...(input.exitCode !== undefined ? { exitCode: input.exitCode } : {}),
       quietLoginKeychainMetadata: options.home.kind === "real",
       command: input.command,
       cwd: input.cwd,

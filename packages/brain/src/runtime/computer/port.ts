@@ -38,6 +38,7 @@ export type ComputerRunContext = Pick<
   | "executionClock"
   | "computerElements"
   | "computerFailures"
+  | "browserFailures"
   | "computerProgress"
   | "computerHandoffDeclined"
   | "computerShots"

@@ -39,6 +39,7 @@ import {
   type MemoryListState,
   MemoryProjectsRepo,
   MemoryUndoRepo,
+  markScopeMoveRejection,
   memoryRecallSnapshot,
   memoryStatus,
   recordMemoryFeedback,
@@ -1010,7 +1011,7 @@ export class MemoryService {
       ownerId: proposal.ownerId ?? proposal.botId,
     };
     const repo = this.repoFor(owner);
-    const result = this.write(() =>
+    const result = this.resolveWrite(proposal, accept, () =>
       transaction(this.db, () => {
         this.audit(
           owner,
@@ -1042,11 +1043,14 @@ export class MemoryService {
           }
           if (proposal.status === "pending") {
             if (target?.status === "pending" && targetRepo) targetRepo.resolve(target.id, false);
-            return repo.resolve(proposalId, false);
+            const declined = repo.resolve(proposalId, false);
+            markScopeMoveRejection(this.db, proposalId, "person");
+            return declined;
           }
           // Undo: put the note back in 关于你 first; only then may the Bot's copy be taken back.
           const undone = this.undoOne(proposal, repo);
           if (target?.status === "accepted" && targetRepo) this.undoOne(target, targetRepo);
+          markScopeMoveRejection(this.db, proposalId, "person");
           return undone;
         })();
         if (projectWrite) {
@@ -1068,6 +1072,25 @@ export class MemoryService {
     );
     this.changed(proposal.botId, "resolved", result.memory?.id, proposalId, owner);
     return result;
+  }
+  /**
+   * A failed 确认移动 rolls back completely, so it is marked afterwards: a person-started
+   * 整理归位 may then offer the move again even if the person later declined the broken card.
+   */
+  private resolveWrite<T>(proposal: MemoryProposal, accept: boolean, action: () => T): T {
+    try {
+      return this.write(action);
+    } catch (error) {
+      if (accept && proposal.action === "move" && proposal.status === "pending") {
+        try {
+          markScopeMoveRejection(this.db, proposal.id, "error");
+        } catch {
+          // The person must see the original failure. Without the mark the move only counts as
+          // their own decline later, which never asks again: the conservative outcome.
+        }
+      }
+      throw error;
+    }
   }
   /**
    * Reads from the suggestion's own notebook, any layer and archived included, so the review card

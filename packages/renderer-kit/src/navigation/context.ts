@@ -36,6 +36,8 @@ export type View = {
   };
   /** Open the Knowledge tab focused on this knowledge source's Details panel. */
   knowledgeSourceId?: string;
+  /** Open a built-in pure-data official plugin drawer (e.g., Language Packs) on Connections › Apps. */
+  builtinPlugin?: "language-packs";
   /** Opens the Connections page's Access tokens dialog, optionally focused on one shared token. */
   tokens?: { secretName?: string };
   auditBotId?: string;

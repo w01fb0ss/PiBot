@@ -451,7 +451,8 @@ button.stepText {
 .budgetHead:hover {
   background: var(--hover);
 }
-.budgetHead > span {
+/* Only the label grows; the icon tile is a span too and stretched into a wide bar. */
+.budgetHead > span:not([aria-hidden="true"]) {
   flex: 1;
 }
 .budgetChevron {

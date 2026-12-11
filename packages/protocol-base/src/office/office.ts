@@ -88,19 +88,26 @@ export type OfficeRenderIssue = z.infer<typeof OfficeRenderIssueSchema>;
 const toolOffset = optionalPageOffset.describe(
   "Omit offset for the first page; never pass placeholders.",
 );
+const optionalExpectedRevision = revision
+  .optional()
+  .describe(
+    "Omit expectedRevision on the first read; never invent or pass placeholder hashes. Copy the revision from a previous read only to pin later pages or checks.",
+  );
 
 export const officeToolSchemas = {
   office_inspect: z.strictObject({
     path,
-    expectedRevision: revision.optional(),
+    expectedRevision: optionalExpectedRevision,
     ...OfficeStructureQuerySchema.shape,
     offset: toolOffset,
   }),
   office_read: z.strictObject({
     path,
-    expectedRevision: revision.optional(),
+    expectedRevision: optionalExpectedRevision,
     section: z.enum(["content", "structure"]).optional(),
-    wordReview: WordReviewKindSchema.optional(),
+    wordReview: WordReviewKindSchema.optional().describe(
+      "DOCX only (revisions, comments, bookmarks). Omit for XLSX and PPTX.",
+    ),
     collection: OfficeStructureQuerySchema.shape.collection,
     slide: OfficeStructureQuerySchema.shape.slide,
     sheet: page.optional(),
@@ -121,21 +128,21 @@ export const officeToolSchemas = {
   }),
   office_preview: z.strictObject({
     path,
-    expectedRevision: revision.optional(),
+    expectedRevision: optionalExpectedRevision,
     sheet: page.optional(),
     offset: toolOffset,
     limit: z.number().int().min(1).max(200).optional(),
   }),
-  office_validate: z.strictObject({ path, expectedRevision: revision.optional() }),
+  office_validate: z.strictObject({ path, expectedRevision: optionalExpectedRevision }),
   office_render: z.strictObject({
     path,
     pages: renderPages.default([1]),
-    expectedRevision: revision.optional(),
+    expectedRevision: optionalExpectedRevision,
     outputPath: path.optional(),
     review: z.boolean().optional(),
   }),
   office_capabilities: z.strictObject({ format: OfficeFormatSchema.optional() }),
-  office_template_fields: z.strictObject({ path, expectedRevision: revision.optional() }),
+  office_template_fields: z.strictObject({ path, expectedRevision: optionalExpectedRevision }),
   office_template_fill: z.strictObject({
     path,
     expectedRevision: revision,
@@ -147,7 +154,7 @@ export const officeToolSchemas = {
     path,
     to: z.enum(["markdown", "docx", "xlsx", "pptx", "csv", "pdf"]),
     outputPath: path.optional(),
-    expectedRevision: revision.optional(),
+    expectedRevision: optionalExpectedRevision,
   }),
 };
 

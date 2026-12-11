@@ -151,6 +151,9 @@ export function windowsBackgroundSecurityScript(input: Input) {
   ].join("\n");
 }
 
+/** owner.json is republished at most a few times during startup (utility process up / exited). */
+const DESCRIPTOR_READ_ATTEMPTS = 4;
+
 export function createWindowsBackgroundSecurity(options: {
   systemRoot: string | undefined;
   executable: string;
@@ -206,48 +209,55 @@ export function createWindowsBackgroundSecurity(options: {
       throw new Error("background_runtime_permissions");
     return path;
   };
+  /** One read; `replaced` when the owner republished owner.json between lstat and open. */
+  const readOnce = async (dataDir: string, signal?: AbortSignal) => {
+    const root = join(await realpath(dataDir), "background-runtime");
+    const path = join(root, "owner.json");
+    // NTFS file IDs exceed a double's precision, so ownership checks read bigint identities.
+    const parent = await lstat(root, { bigint: true });
+    const before = await lstat(path, { bigint: true });
+    if (
+      !parent.isDirectory() ||
+      parent.isSymbolicLink() ||
+      !before.isFile() ||
+      before.isSymbolicLink() ||
+      before.nlink !== 1n ||
+      before.size > 4096n
+    )
+      throw new Error("background_descriptor_permissions");
+    await verify({ operation: "check", directory: root, file: path }, signal);
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = await file.stat({ bigint: true });
+      const after = await lstat(root, { bigint: true });
+      if (!sameFile(after, parent)) throw new Error("background_descriptor_permissions");
+      // The owner replaces owner.json by rename when it publishes its utility process, and the
+      // ACL check between lstat and open can take seconds on a busy machine. A replaced file is
+      // not an unsafe folder: read the new one (the caller retries).
+      if (!sameFile(stat, before)) return "replaced" as const;
+      if (stat.nlink !== 1n || stat.size > 4096n)
+        throw new Error("background_descriptor_permissions");
+      const bytes = Buffer.alloc(4097);
+      const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+      if (bytesRead > 4096) throw new Error("background_descriptor_permissions");
+      const descriptor = BackgroundDescriptorSchema.parse(
+        JSON.parse(bytes.subarray(0, bytesRead).toString("utf8")),
+      );
+      BackgroundLoopbackEndpointSchema.parse(descriptor.endpoint);
+      return descriptor;
+    } finally {
+      await file.close();
+    }
+  };
   const discovery: BackgroundDiscovery = {
     async read(dataDir, signal) {
-      const root = join(await realpath(dataDir), "background-runtime");
-      const path = join(root, "owner.json");
-      // NTFS file IDs exceed a double's precision, so ownership checks read bigint identities.
-      const parent = await lstat(root, { bigint: true });
-      const before = await lstat(path, { bigint: true });
-      if (
-        !parent.isDirectory() ||
-        parent.isSymbolicLink() ||
-        !before.isFile() ||
-        before.isSymbolicLink() ||
-        before.nlink !== 1n ||
-        before.size > 4096n
-      )
-        throw new Error("background_descriptor_permissions");
-      await verify({ operation: "check", directory: root, file: path }, signal);
-      const file = await open(
-        path,
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      );
-      try {
-        const stat = await file.stat({ bigint: true });
-        const after = await lstat(root, { bigint: true });
-        if (
-          !sameFile(stat, before) ||
-          stat.nlink !== 1n ||
-          stat.size > 4096n ||
-          !sameFile(after, parent)
-        )
-          throw new Error("background_descriptor_permissions");
-        const bytes = Buffer.alloc(4097);
-        const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-        if (bytesRead > 4096) throw new Error("background_descriptor_permissions");
-        const descriptor = BackgroundDescriptorSchema.parse(
-          JSON.parse(bytes.subarray(0, bytesRead).toString("utf8")),
-        );
-        BackgroundLoopbackEndpointSchema.parse(descriptor.endpoint);
-        return descriptor;
-      } finally {
-        await file.close();
+      // Each republish is one rename; a file replaced on every attempt is no longer one owner
+      // updating its descriptor, so it fails as before.
+      for (let attempt = 0; attempt < DESCRIPTOR_READ_ATTEMPTS; attempt++) {
+        const result = await readOnce(dataDir, signal);
+        if (result !== "replaced") return result;
       }
+      throw new Error("background_descriptor_permissions");
     },
     async validateOwner(descriptor, signal) {
       BackgroundLoopbackEndpointSchema.parse(descriptor.endpoint);

@@ -98,10 +98,11 @@ export const computerSchemas = {
       text: z.string().min(1).max(10_000).optional(),
       combo: z.array(z.string().min(1).max(20)).min(1).max(5).optional(),
     })
+    // Both together type the text and then press the shortcut (the driver does them in that order
+    // and never retypes after a partial send). Strict-mode servers show the model both fields as
+    // required, so "type, then Enter" was refused on every try.
     .superRefine((v, ctx) => {
-      if (v.text !== undefined && v.combo !== undefined)
-        ctx.addIssue({ code: "custom", path: ["combo"], message: "keys_text_and_combo" });
-      else if (v.text === undefined && v.combo === undefined)
+      if (v.text === undefined && v.combo === undefined)
         ctx.addIssue({ code: "custom", path: [], message: "keys_text_or_combo_required" });
     }),
   open_app: z.strictObject({ app: z.string().trim().min(1).max(200) }),
@@ -120,10 +121,10 @@ const descriptions: Record<keyof typeof computerSchemas, string> = {
     'Act in a granted app in background. For button sequences (e.g. calculator), use action="batch", actions:[{elementId,action,value?},...] (1–10, same window/grant, sequential, stops on failure and returns completed count). Do not replay a partial batch; verify before submitting remaining actions. Batches accept element actions only, not menus or foreground fallback. / 连续按钮用batch批量；失败即停，不重放已完成步骤。 When a failure reports disposition.delivered as "unknown", read the tree or a fresh screenshot to confirm before repeating it; do not repeat the step directly. / disposition.delivered 为 unknown 时先读树或截图确认，不要直接重复。 Use elementId from ui_tree and a listed action: press, setValue(value), focus, select, scrollTo, showMenu (requires AXShowMenu). select without value selects a row/cell; with value chooses a popup option. macOS menus: action=menu with path of displayed menu/item titles, no elementId/value, e.g. ["Edit","Delete"] or ["编辑","删除"]; ... matches …. Menus are not in the tree; wrong paths return available titles. Prefer menu over guessed shortcuts, element actions for window controls; select the target first for selection-dependent commands. Apple menu/Services are refused. Foreground steps ask and may be skipped. Password entry is refused. On secure_scan_incomplete read a smaller window tree and retry, or ask user takeover.',
   pointer:
     'Use fresh screenshotId and screenshot-pixel coordinates for click/doubleClick/rightClick/drag(to)/move/scroll(dx,dy). Only for content ui_tree cannot reach and with screenshot-click consent. Foreground steps ask and may be skipped. When a failure reports disposition.delivered as "unknown", read the tree or take a fresh screenshot to confirm before repeating it. / disposition.delivered 为 unknown 时先读树或截图确认，不要直接重复。 On target_moved/stale_screenshot capture again.',
-  keys: 'Type text into a tree elementId or focused element, OR press combo (e.g. ["cmd","s"]), exactly one. Successful keys may return a redacted, bounded current focused value as untrusted data; prefer that to another whole-window tree. Missing readback does not mean the input failed. When a failure reports disposition.delivered as "unknown", read the tree or a fresh screenshot to confirm before retyping. / disposition.delivered 为 unknown 时先读树或截图确认，不要直接重新输入。 / 成功后可返回脱敏焦点值摘要；没有回显不等于输入失败。 Prefer ui_action menu paths for macOS menus. Password entry is refused; foreground steps ask and may be skipped.',
+  keys: 'Type text into a tree elementId or focused element, press combo (e.g. ["cmd","s"]), or both: text is typed first, then combo pressed (e.g. text + ["enter"] to submit). Successful keys may return a redacted, bounded current focused value as untrusted data; prefer that to another whole-window tree. Missing readback does not mean the input failed. When a failure reports disposition.delivered as "unknown", read the tree or a fresh screenshot to confirm before retyping. / disposition.delivered 为 unknown 时先读树或截图确认，不要直接重新输入。 / 成功后可返回脱敏焦点值摘要；没有回显不等于输入失败。 Prefer ui_action menu paths for macOS menus. Password entry is refused; foreground steps ask and may be skipped.',
   // Fixed text (prompt cache): a web page is never a reason to open a browser app (maintainers 2026-11-14).
   open_app:
-    "Open a granted app in background without stealing focus, by native name or ID (e.g. Notes/com.apple.Notes, not a translated name). On failure retry English name or ID; later calls use the returned ID. Not for web pages: open those with browser_open unless the user names Safari, Chrome or another browser app. Same command permission as run_command.",
+    "Open a granted app in background without stealing focus, by native name or ID (e.g. Notes/com.apple.Notes, not a translated name). On failure retry English name or ID; later calls use the returned ID. Not for web pages: open those with browser_open (with userBrowser:true when the user names Chrome, Edge or Firefox); open a browser app only for Safari or another unsupported browser, or when browser_open says the extension cannot do it. Same command permission as run_command.",
   open_file:
     "Open a workplace document with a granted app ID (required), under the same command permission as run_command. Executables, scripts and app bundles cannot be opened this way; to show a folder use reveal_in_folder.",
 };

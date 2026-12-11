@@ -17,6 +17,7 @@ On this page:
 Each Bot's chats are split into **topics**. A topic has its own context and working folder.
 
 - **New topic**: click **+ New topic** at the top right. A new topic opens on a greeting page with suggestions in the interface language; click one to put it in the message box. Before sending your first message, you can pick a model from the top bar and turn on Auto-approve mode from "…".
+- **Model and thinking level for this topic**: the line under the Bot's name shows the topic's model after the folder name. Click it to open **Model for this topic**, pick another model and set **Thinking level for this topic**. The change applies to this topic only; the Bot's other topics keep their own settings. **Restore Bot default** goes back to the model and level in the Bot's profile. Group chats and group plan steps have a similar control (see [6 · Group chats](06-groups.md#giving-work-to-a-group)); external agent Bots use their own model.
 - **Switch topics**: click the topic name under the Bot's name to open the topic list. You can search it and see Archived topics. Imported topics have a source label.
 
   ![Topic list](../images/en/topic-list.png)
@@ -51,13 +52,17 @@ Execute / Plan only shares a row with the working folder: in a new topic you can
 ## Sending, attachments and stopping
 
 - **Send**: Enter sends, Shift+Enter adds a line. ↑ / ↓ on the first or last line brings back earlier input.
-- **Attachments**: click "+" at the left of the message box › **Add attachment**. On macOS and Linux, Pi Bot can also read legacy Office files (`.doc`, `.xls`, `.ppt`); Windows asks you to resave them in the newer format first. Larger Chinese PDFs also convert reliably.
+- **Attachments**: click "+" at the left of the message box › **Add attachment**. Pi Bot can also read the text of old Office and rich-text files (`.doc`, `.xls`, `.ppt`, `.rtf`) on macOS, Windows and Linux, including Chinese text, dates, embedded documents and slide notes; there's no need to resave them in the newer format first. Larger Chinese PDFs also convert reliably.
 - **While the Bot is busy**: click the arrow next to the send button and choose **Add to the current task** or **Handle after the current task**.
 
   ![Send options](../images/en/send-options.png)
 
 - **Stop**: while a Bot runs, the send button becomes a stop button; in group chats each member also has "Stop this run by …". Text generated before stopping is kept.
 - **Suggested reply**: after a run, a grey suggested reply appears in the message box. Tab accepts it, Esc dismisses it; you still send it yourself.
+
+### Organize a long topic
+
+When a topic gets long, the Bot condenses the earlier part so it can keep working. To do it yourself, click "+" at the left of the message box › **Organize context**, then choose **Organize now** (keep going in this topic) or **New topic with summary**. A long history is condensed in parts, and the bar shows which part is in progress, for example "Organizing context (4 / 7)…". **Stop organizing** stops it, and the bar then says **Stopped organizing context.** On the phone, **Compact context** in a chat's controls shows the same progress and also says clearly when you stopped it.
 
 ### Image generation
 
@@ -126,12 +131,24 @@ Background commands run for up to 2 hours by default (Settings › General › B
 
 ## Choose a browser
 
-Pi Bot prefers your browser by default. If you use Chrome or Firefox, install the Pi Bot Browser extension from its store. In Firefox, also allow website access from the extension button.
+Pi Bot prefers your browser by default. If you use Chrome or Firefox, install the Pi Bot Browser extension from its store. In Firefox, also allow website access from the extension button. The extension is not yet listed in Microsoft Edge Add-ons; Edge can install it from the Chrome Web Store.
 
 - [Chrome Web Store](https://chromewebstore.google.com/detail/pi-bot-browser/pnjdgninncjgoedhbaiollbhkhfmlngl)
 - [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/pibot-browser/)
 
-Once the extension connects, Bots can use your existing sign-ins in dedicated tabs. Site access and form submissions still follow Pi Bot's permissions and approvals. Pi Bot also recognizes ego lite; with ego lite and Chrome both open, Bots work in your default browser. The extension reconnects by itself after Pi Bot restarts. When the extension is disconnected, tasks continue in the Bot browser. The extension is not yet listed in Microsoft Edge Add-ons. To always use the isolated browser, choose **Use only Pi Bot's built-in Bot browser** in Settings › Browser.
+Once the extension connects, Bots can use your existing sign-ins in dedicated tabs. Site access and form submissions still follow Pi Bot's permissions and approvals. Pi Bot also recognizes ego lite; with ego lite and Chrome both open, Bots work in your default browser. The extension reconnects by itself after Pi Bot restarts. When the extension is disconnected, tasks continue in the Bot browser. To always use the isolated browser, choose **Use only Pi Bot's built-in Bot browser** in Settings › Browser.
+
+### When you name your own browser
+
+If you tell a Bot to use Chrome, Edge or Firefox ("open my orders page in Chrome") and the Pi Bot extension is connected in that browser, the Bot works through the extension first, in your browser and with your sign-ins. Through the extension it can open pages, type, press shortcut keys, upload files, wait for a page's request to finish, and click checkboxes and buttons a site draws itself (such as "Get code").
+
+- Only steps the extension can't do fall back to operating the computer. Pi Bot decides this before it shows a computer-use card, so you never approve computer use for a step that the extension then takes over.
+- If the extension isn't connected in the browser you named, the Bot doesn't quietly switch to the Bot browser, which has none of your sign-ins; it tells you instead.
+- In Firefox, shortcut keys, uploads and waiting for a page's request aren't available through the extension, so those steps use computer use.
+- If the extension needs an update for a step, or your browser updated it and is waiting for you to choose **Re-enable** on its extensions page, a grey line in the topic says so; until then such steps can only use computer use. Store installs update by themselves.
+- Approval cards say where the page opens: "… wants to open a website in your browser" for your own browser, "… wants to visit a website in its own browser" for the Bot browser. An upload has its own card, "… wants to upload a file to this website", that names the file, and it asks every time. Clicking into a text field doesn't count as submitting a form.
+
+> Screenshot to be added: an "open a website in your browser" approval card and the upload card naming the file.
 
 ### The Bot's browser
 

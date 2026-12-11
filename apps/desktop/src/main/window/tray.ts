@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { createTranslator, type Language } from "@pibot/i18n";
+import { createTranslator, type Language, toIntlLocale } from "@pibot/i18n";
 import type { TrayState } from "@pibot/routines/host";
 import { INDEFINITE_PAUSE_UNTIL, isIndefinitePause } from "@pibot/routines-contract";
 import { Menu, Notification, nativeImage, nativeTheme, Tray } from "electron";
@@ -39,7 +39,7 @@ export function createTray(options: {
   };
 }) {
   const t = createTranslator(options.language);
-  const locale = options.language === "zh" ? "zh-CN" : "en";
+  const locale = toIntlLocale(options.language);
   const image = () => {
     if (process.platform === "darwin") {
       const template = nativeImage.createFromPath(join(options.resourcesDir, "trayTemplate.png"));

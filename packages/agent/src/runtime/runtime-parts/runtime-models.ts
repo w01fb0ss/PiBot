@@ -23,7 +23,13 @@ export function createModelsOperations({
   deps,
 }: RuntimeContext): Pick<
   AgentRuntime,
-  "login" | "refreshAuth" | "refreshModels" | "listModels" | "resolveCustomModels" | "testProvider"
+  | "login"
+  | "refreshAuth"
+  | "refreshModels"
+  | "listModels"
+  | "toolCallingModels"
+  | "resolveCustomModels"
+  | "testProvider"
 > {
   return {
     async login(id, interaction) {
@@ -66,6 +72,23 @@ export function createModelsOperations({
               ? { ...modelInfo(model), addedByUser: true as const }
               : modelInfo(model),
           );
+      } catch (error) {
+        throw new AgentError(mapAgentError(error));
+      }
+    },
+
+    async toolCallingModels(providerId) {
+      try {
+        const { runtime } = await buildRuntime();
+        const added = new Set(deps.addedModels?.()[providerId] ?? []);
+        const ids = runtime
+          .getModels()
+          .filter((model) => model.provider === providerId && !added.has(model.id))
+          .map((model) => model.id);
+        const snapshot = providerId === "openrouter" ? await modelCatalog.get() : undefined;
+        if (!snapshot) return new Set(ids);
+        const tools = new Map(snapshot.models.map((model) => [model.id, model.tools]));
+        return new Set(ids.filter((id) => tools.get(id) === true));
       } catch (error) {
         throw new AgentError(mapAgentError(error));
       }

@@ -21,6 +21,7 @@ import {
   REVEAL_CONFIRMATION_REASON,
   ROUTINE_AUTO_APPROVE_REASON,
   recordPolicyStep,
+  SECRET_ROUTINE_GRANT_MATCHED,
   WINDOWS_FILE_READ_CONFIRMATION,
   WINDOWS_ORDINARY_COMMAND,
   WINDOWS_READ_ONLY,
@@ -160,8 +161,11 @@ export async function authorizeStep(
   };
   await this.local.tasks.guard(this.context, signal);
   if (!this.ports.definitions.some((tool) => tool.name === call.tool)) {
+    // An external agent has no tool_discover: its listing is fixed, so pointing it there loops.
     const reason =
-      "当前未加载此工具：先用 tool_discover 查找；确实不可用时请在 Bot / 群权限与连接详情中核对启用和访问范围。 / Tool not loaded: use tool_discover first; if unavailable, check Bot/group permissions and the connection’s enabled tools and access.";
+      this.context.auditSource === "external_agent"
+        ? "这一轮不能用这个 Pi Bot 工具（Bot / 群权限或当前任务不允许）；请告诉用户，不要换别的办法绕过。 / This Pi Bot tool is not available in this turn (Bot/group permissions or the current task do not allow it); tell the user instead of working around it."
+        : "当前未加载此工具：先用 tool_discover 查找；确实不可用时请在 Bot / 群权限与连接详情中核对启用和访问范围。 / Tool not loaded: use tool_discover first; if unavailable, check Bot/group permissions and the connection’s enabled tools and access.";
     const denied = refuse("tool_not_loaded", reason);
     this.blocked(call, reason);
     return denied;
@@ -801,7 +805,8 @@ export async function authorizeStep(
         available:
           !!this.context.routineRunId &&
           this.context.routineSource === "routine" &&
-          !!routineConsent?.primary,
+          (!!routineConsent?.primary ||
+            routineTokensOnly.call(this, original, isolation.available)),
         ...(routineConsent?.primary ? { scope: routineConsent.primary } : {}),
         ...(routineConsent?.nonRememberable
           ? { nonRememberableReason: routineConsent.nonRememberable }
@@ -1010,6 +1015,44 @@ function availableDirectRunPattern(this: LocalRunOperations, prepared: PreparedT
 }
 
 /** The folders a person's answer to an outside-write card opens for that one call. */
+/**
+ * A command that asks only because of its access tokens keeps no scope of its own (the token
+ * policy drops it from the card), yet this routine may still keep the tokens. Offered only when,
+ * once the tokens are this routine's, nothing else would ask: the command passes on its own, or
+ * the routine's auto-approve covers it. Otherwise "always" would be followed by another card.
+ */
+function routineTokensOnly(this: LocalRunOperations, prepared: PreparedTool, isolated: boolean) {
+  const result = prepared.result;
+  if (
+    this.context.routineSource !== "routine" ||
+    result.decision !== "ask" ||
+    result.risk === "danger" ||
+    !result.secretUses?.length ||
+    mustAskNow(result)
+  )
+    return false;
+  if (!result.explanation.some((step) => step.effect === "ask" && step.axis !== "secret"))
+    return true;
+  const auto = this.local.unattendedAuthorization.autoApprove(this.context);
+  if (!auto.enabled) return false;
+  const granted = applyRoutineAutoApprove(
+    {
+      ...result,
+      explanation: [
+        ...result.explanation,
+        { axis: "secret", code: SECRET_ROUTINE_GRANT_MATCHED, effect: "info" },
+      ],
+    },
+    true,
+    {
+      isolated,
+      windowsAcknowledged: auto.windowsAcknowledged,
+      isCommand: isCommandCall(prepared.call.tool),
+    },
+  );
+  return granted.decision === "allow";
+}
+
 function openedByPerson(result: PolicyResult) {
   return mustAskNow(result) && result.reason === OUTSIDE_WRITE_REASON
     ? result.outsideWriteRoots

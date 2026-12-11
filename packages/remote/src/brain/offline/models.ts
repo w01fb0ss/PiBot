@@ -19,6 +19,9 @@ export interface OfflineCatalog {
     providerId: string,
     modelId: string,
   ): Promise<Awaited<ReturnType<NonNullable<Agent["portableModel"]>>>>;
+  /** Why none of a provider's models can go to a phone; undefined when they can. */
+  providerUnavailable(providerId: string): Unavailable | undefined;
+  providerName(providerId: string): string;
 }
 
 type Unavailable = NonNullable<OfflineDeviceView["models"][number]["unavailable"]>;
@@ -46,7 +49,20 @@ export class OfflineModels {
     const agent = this.r.ctx.agent;
     let listed: ReturnType<OfflineCatalog["listed"]> | undefined;
     const portable = new Map<string, Promise<PortableModels>>();
+    // Each provider lookup reads its whole configuration, every model included. Asked once per
+    // model, a router's hundreds of models held up the computer for seconds at each connection.
+    const unavailable = new Map<string, Unavailable | undefined>();
+    const providerNames = new Map<string, string>();
     return {
+      providerUnavailable: (id) => {
+        if (!unavailable.has(id)) unavailable.set(id, this.providerUnavailable(id));
+        return unavailable.get(id);
+      },
+      providerName: (id) => {
+        const name = providerNames.get(id) ?? this.providers.providerName(id) ?? id;
+        providerNames.set(id, name);
+        return name;
+      },
       listed: () =>
         (listed ??= agent.listModels({ availableOnly: true }).then((models) => {
           const names = new Map<string, string>();
@@ -68,11 +84,7 @@ export class OfflineModels {
       },
     };
   }
-  async unavailable(
-    providerId: string,
-    modelId: string,
-    catalog: OfflineCatalog,
-  ): Promise<Unavailable | undefined> {
+  private providerUnavailable(providerId: string): Unavailable | undefined {
     const providers = this.providers;
     const mode = providers.auth.mode(providerId);
     // The ChatGPT plan by id too: its models use a portable API, and its sign-in must never be
@@ -81,9 +93,16 @@ export class OfflineModels {
     if (mode === "cloud") return "cloud";
     // Maintainers 2026-11-12: custom headers go to the phone like the key, so they no longer exclude a model.
     if (!providers.hasApiKey(providerId)) return "no_key";
-    const model = await catalog.portableModel(providerId, modelId);
-    if (!model) return "protocol";
     return undefined;
+  }
+  async unavailable(
+    providerId: string,
+    modelId: string,
+    catalog: OfflineCatalog,
+  ): Promise<Unavailable | undefined> {
+    const reason = catalog.providerUnavailable(providerId);
+    if (reason) return reason;
+    return (await catalog.portableModel(providerId, modelId)) ? undefined : "protocol";
   }
   /** T7: a grant represents one catalog model, but the selection unit is its provider. */
   async candidates(grants: readonly OfflineGrantRecord[], catalog: OfflineCatalog) {
@@ -107,9 +126,6 @@ export class OfflineModels {
         });
     return [...seen.values()];
   }
-  providerName(providerId: string) {
-    return this.providers.providerName(providerId) ?? providerId;
-  }
   async modelName(providerId: string, modelId: string, catalog: OfflineCatalog) {
     return (await catalog.listed()).names.get(modelKey(providerId, modelId)) ?? modelId;
   }
@@ -126,7 +142,7 @@ export class OfflineModels {
     return {
       grantId: grant.grantId,
       providerId: grant.providerId,
-      providerName: this.providerName(grant.providerId).slice(0, 200),
+      providerName: catalog.providerName(grant.providerId).slice(0, 200),
       modelId: model.id,
       modelName: model.name.slice(0, 200) || model.id.slice(0, 200),
       api: model.api,

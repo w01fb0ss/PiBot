@@ -27,12 +27,12 @@ Per platform:
 | System | In-app updates |
 |---|---|
 | macOS | Pi Bot must be in the Applications folder; otherwise download the new version from the website |
-| Windows | Supported; installs silently in place |
+| Windows | Supported; installs in place, with a small "Updating Pi Bot…" window on screen until the new version opens |
 | Linux | Only the AppImage updates in-app; download other formats from the website |
 
 If an update fails, retry, or click **Open download** to get the installer from the website and install over the current version; your data is kept.
 
-**Going back one version**: your data is migrated automatically when you upgrade. From 0.1.3 on, each version keeps a data format the previous version can still open, so if a new version gives you trouble you can download the previous one from [GitHub Releases](https://github.com/w01fb0ss/PiBot/releases) and install it over the top. You can go back one version only; 0.1.3 cannot go back to 0.1.2.
+**Going back one version**: your data is migrated automatically when you upgrade. From 0.1.3 on, each version keeps a data format the previous version can still open, so if a new version gives you trouble you can download the previous one from [GitHub Releases](https://github.com/w01fb0ss/PiBot/releases) and install it over the top. You can go back one version only; 0.1.3 cannot go back to 0.1.2, and 0.2.1 cannot go back to 0.2.0.
 
 ## Where your data is stored
 
@@ -79,6 +79,6 @@ Your avatar › **About Pi Bot** shows the version, the pi engine version, and t
 
 ![About Pi Bot](../images/en/about.png)
 
-Settings › General also has language, appearance, startup at sign-in, the tray icon, the network proxy and the background command time limit:
+Settings › General also has language, appearance, startup at sign-in, the tray icon, the network proxy and the background command time limit. Under Language & appearance, **Language packs** › **Manage language packs** adds interface languages besides 中文 and English (see [8 · Connections](08-connections.md#language-packs)):
 
 ![General settings](../images/en/settings-general-1.png)

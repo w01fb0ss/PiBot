@@ -39,6 +39,18 @@ Web sitesi ve indirmeler: <https://pibot.space> · Kullanıcı kılavuzu: [docs/
 
 One API key, every model.
 
+## Yenilikler
+
+**v0.2.1**
+- **Arayüz dil paketleri:** 中文 ve English dışındaki diller için Settings › General › Language packs bölümünden İngilizce metni dışa aktarın, çevirip geri içe aktarın; telefon da aynı dili gösterir. Pi'den dil değiştirmesini, paket içe aktarmasını, kaldırmasını ya da yeni bir paket hazırlamasını da isteyebilirsiniz. Onaylar, izinler ve anahtarlarla ilgili metinler her zaman İngilizce kalır.
+- **Önce kendi tarayıcınız:** Chrome, Edge veya Firefox dediğinizde Bot, Pi Bot uzantısı üzerinden oturumlarınız açık olarak kendi tarayıcınızda çalışır (yazma, kısayol tuşları, dosya yükleme, isteklerin bitmesini bekleme, sitenin kendi çizdiği düğmelere tıklama). Yalnızca uzantının yapamadığı adımlar bilgisayar kullanımına geçer ve bu karar herhangi bir onay kartından önce verilir.
+- **Modeller:** OpenRouter'a anahtar kopyalamadan tek tıkla bağlanın (ücretsiz hesaplar ücretsiz bir modelle başlar); düşünme düzeyini konu veya grup görevi başına, modelin hemen yanında ayarlayın; DeepSeek Harness'ı harici ajan Bot olarak ekleyin (önizleme), komutları Pi Bot'un onaylarından geçer.
+- **Daha güvenli dosyalar, daha akıcı çalışmalar:** Botların sildiği dosyalar sistem Çöp Kutusu'na / Geri Dönüşüm Kutusu'na taşınır, böylece geri alabilirsiniz; rutinler izin verdiğiniz erişim belirteçlerini yeniden kullanır; uzun sohbetler hangi bölümün düzenlendiğini gösterir; grup planında biten her adım teslim ettiği dosyaları listeler.
+- **Daha fazlası:** eski Office dosyaları (`.doc`/`.xls`/`.ppt`/`.rtf`) Windows dahil üç platformda da okunur; Windows'ta güncelleme sırasında "Updating Pi Bot…" penceresi görünür; Bot sormadan hemen önce gelen SMS kodları artık kaçmaz; web sitesindeki Mac yükleyicileri Apple tarafından onaylanmıştır (notarized); Windows yolları, OpenCode, zamanlamalar ve klasör izleme için topluluk düzeltmeleri.
+
+[Tüm sürümler](https://github.com/w01fb0ss/PiBot/releases) ·
+[Web sitesindeki sürüm notları (İngilizce)](https://pibot.space/en/releases/)
+
 ## Neler yapar
 
 - **Botlar ve roller.** Bir ada, bir role (geliştirici, araştırmacı, yazar, çevirmen, …), kendi modeline, becerilerine, izinlerine ve belleğine sahip Botlar oluşturun.

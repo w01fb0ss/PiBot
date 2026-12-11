@@ -43,6 +43,8 @@ export interface AppUpdaterOptions {
   currentVersion: string;
   channel?: UpdateChannel;
   blocker: DesktopUpdateReason | undefined;
+  /** Re-checks that app-update.yml is readable before download/install. */
+  hasUpdateConfig?(): Promise<boolean>;
   /** Loads electron-updater; injected so the background owner never loads it. */
   load(): Promise<UpdaterModule>;
   /** Squirrel.Mac's own events: it, not electron-updater, says when an update is staged. */
@@ -54,6 +56,11 @@ export interface AppUpdaterOptions {
   shutdown(): Promise<boolean>;
   /** Last resort when the installer did not take over after shutdown: restart the old version. */
   relaunch(): void;
+  /**
+   * Windows: puts 「正在更新」 on screen for the minutes between quitting and the new version
+   * starting; close() takes it down again when the install does not go ahead.
+   */
+  updating?(installer: string | undefined): Promise<{ close(): Promise<void> } | undefined>;
   /** Marks the first automatic check of each UTC day (daily active installs, no identifier). */
   daily?: DailyCheck;
 }
@@ -78,6 +85,8 @@ export function createAppUpdater(options: AppUpdaterOptions) {
   // 「稍后」 on the first prompt holds for this launch only.
   const dismissed = new Set<string>();
   let token: CancellationToken | undefined;
+  /** The downloaded installer (Windows), so the updating window can follow its process. */
+  let installer: string | undefined;
   let downloadExceptionGuard: ((error: Error) => void) | undefined;
   let disposed = false;
   let timers: ReturnType<typeof setTimeout>[] = [];
@@ -100,6 +109,23 @@ export function createAppUpdater(options: AppUpdaterOptions) {
       /net::ERR_[A-Z0-9_]+/.test(text) &&
       /(electron-updater|builder-util-runtime|DifferentialDownloader)/.test(text)
     );
+  };
+  const isMissingUpdateConfigError = (error: unknown) => {
+    if (!error || typeof error !== "object") return false;
+    const err = error as { code?: unknown; path?: unknown; message?: unknown };
+    const text = `${typeof err.message === "string" ? err.message : ""}\n${typeof err.path === "string" ? err.path : ""}`;
+    const isEnoent = err.code === "ENOENT" || /\bENOENT\b/.test(text);
+    return isEnoent && /app-update\.yml/i.test(text);
+  };
+  const markUnsupportedCopy = () => {
+    logger.warn("In-app update unavailable (missing app-update.yml); download page offered");
+    set({
+      phase: "error",
+      installable: false,
+      reason: "unsupported_copy",
+      error: "unsupported",
+      percent: undefined,
+    });
   };
   const stopDownloadExceptionGuard = () => {
     if (!downloadExceptionGuard) return;
@@ -141,6 +167,12 @@ export function createAppUpdater(options: AppUpdaterOptions) {
     // Errors also reject the awaited call. Keep the emitter from throwing and publish the same
     // retryable state when an updater error arrives after its promise has settled.
     const error = (reason?: unknown) => {
+      if (isMissingUpdateConfigError(reason)) {
+        // A failed check emits this before rejecting; its catch decides (an automatic check stays quiet).
+        if (["downloading", "downloaded", "installing"].includes(state.phase))
+          markUnsupportedCopy();
+        return;
+      }
       if (state.phase !== "downloading") return;
       logger.warn(`Update download failed (${failure(reason)})`);
       set({ phase: "error", error: "download", percent: undefined });
@@ -226,6 +258,15 @@ export function createAppUpdater(options: AppUpdaterOptions) {
         notice: automatic ? !dismissed.has(version.data) : state.notice,
       });
     } catch (error) {
+      if (isMissingUpdateConfigError(error)) {
+        if (!automatic) {
+          markUnsupportedCopy();
+          return;
+        }
+        logger.warn("In-app update unavailable (missing app-update.yml); download page offered");
+        set({ ...previous, installable: false, reason: "unsupported_copy", error: undefined });
+        return;
+      }
       const code = failure(error);
       // No feed for this platform on the release server (none published yet, or a release was
       // withdrawn) means nothing newer to install, not a network problem; showing "check your
@@ -252,6 +293,10 @@ export function createAppUpdater(options: AppUpdaterOptions) {
   async function download() {
     const retry = state.phase === "error" && state.error === "download";
     if (!state.installable || !state.version || (state.phase !== "available" && !retry)) return;
+    if (options.hasUpdateConfig && !(await options.hasUpdateConfig().catch(() => false))) {
+      markUnsupportedCopy();
+      return;
+    }
     const instance = await updater.catch(() => undefined);
     const module = await loaded.catch(() => undefined);
     if (!instance || !module || disposed || state.phase === "downloading") return;
@@ -259,6 +304,10 @@ export function createAppUpdater(options: AppUpdaterOptions) {
     token = current;
     set({ phase: "downloading", percent: 0, error: undefined });
     const uncaught = (error: Error) => {
+      if (state.phase === "downloading" && isMissingUpdateConfigError(error)) {
+        markUnsupportedCopy();
+        return;
+      }
       if (isUpdaterNetworkException(error) && state.phase === "downloading") {
         logger.warn(`Update download failed (${failure(error)})`);
         set({ phase: "error", error: "download", percent: undefined });
@@ -283,14 +332,16 @@ export function createAppUpdater(options: AppUpdaterOptions) {
         }
         return instance.downloadUpdate(current);
       })
-      .then(() => {
+      .then((files) => {
         if (disposed || current.cancelled) return;
+        installer = files?.find((file) => /\.exe$/i.test(file));
         logger.info(`Update ${state.version} downloaded`);
         // Squirrel.Mac verifies the signature after this; its own event marks the update ready.
         if (options.platform !== "darwin") staged();
       })
       .catch((error: unknown) => {
         if (current.cancelled) set({ phase: "available", percent: undefined });
+        else if (isMissingUpdateConfigError(error)) markUnsupportedCopy();
         else if (state.phase === "downloading") {
           logger.warn(`Update download failed (${failure(error)})`);
           set({ phase: "error", error: "download", percent: undefined });
@@ -304,9 +355,18 @@ export function createAppUpdater(options: AppUpdaterOptions) {
 
   async function install() {
     if (state.phase !== "downloaded") return;
+    if (options.hasUpdateConfig && !(await options.hasUpdateConfig().catch(() => false))) {
+      markUnsupportedCopy();
+      return;
+    }
     const instance = await updater.catch(() => undefined);
     if (!instance) return;
     set({ phase: "installing", error: undefined, notice: false });
+    // Shown before shutdown: the window closes first, and nothing else is on screen from here.
+    // A throw while preparing the window (before its promise exists) must not stop the install.
+    const updating = await Promise.resolve()
+      .then(() => options.updating?.(installer))
+      .catch(() => undefined);
     let released = false;
     try {
       released = await options.shutdown();
@@ -314,6 +374,7 @@ export function createAppUpdater(options: AppUpdaterOptions) {
       released = false;
     }
     if (!released) {
+      await updating?.close();
       // Quitting now must not start the installer over files that are still in use (#47).
       instance.autoInstallOnAppQuit = false;
       logger.warn("Update install postponed: the app could not release its files");
@@ -321,9 +382,15 @@ export function createAppUpdater(options: AppUpdaterOptions) {
       return;
     }
     logger.info(`Installing update ${state.version} and restarting`);
-    // Silent and relaunching: NSIS runs without its window and starts the new version; the
-    // AppImage is swapped and restarted; Squirrel.Mac relaunches on its own.
-    instance.quitAndInstall(true, true);
+    if (options.platform === "win32") {
+      // Non-silent NSIS with --force-run: build/installer.nsh skips wizard prompts, shows the
+      // native install progress bar during extraction, and relaunches Pi Bot automatically.
+      instance.autoRunAppAfterInstall = true;
+      instance.quitAndInstall(false, true);
+    } else {
+      // Silent and relaunching: the AppImage is swapped and restarted; Squirrel.Mac relaunches on its own.
+      instance.quitAndInstall(true, true);
+    }
     // Everything is already shut down; if the installer never quit this process, come back up
     // as the old version instead of lingering without a window (the update stays cached).
     timers.push(

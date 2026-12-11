@@ -89,6 +89,24 @@
 .danger {
   color: var(--danger);
 }
+.languageLockNotice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--b1);
+  border-radius: 10px;
+  background: var(--side);
+  color: var(--text2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.languageLockNotice > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text2);
+}
 @media (prefers-reduced-motion: reduce) {
   .fold > svg,
   .row {

@@ -55,10 +55,15 @@ export const appMenuZh = {
   "appMenu.update.downloaded": "新版本已下载，重启后完成更新",
   "appMenu.update.restartHint":
     "「立即重启」会关闭 Pi Bot 和后台服务，安装后自动重新打开；选「稍后」则在下次退出 Pi Bot 时自动安装。",
+  "appMenu.update.restartHintWin":
+    "「立即重启」会关闭 Pi Bot 和后台服务并安装更新，期间屏幕上会显示「正在更新」，完成后自动重新打开；选「稍后」则在下次退出 Pi Bot 时静默安装。",
   "appMenu.update.installing": "正在关闭 Pi Bot 并安装更新…",
+  "appMenu.update.updatingTitle": "正在更新 Pi Bot…",
+  "appMenu.update.updatingDetail": "更新完成后 Pi Bot 会自动打开。",
   "appMenu.update.error.network": "暂时无法检查更新，请检查网络后重试。",
   "appMenu.update.error.download": "新版本没有下载完成，请重试。",
   "appMenu.update.error.install": "暂时无法安装这个更新。可以重试，或前往官网下载安装。",
+  "appMenu.update.error.unsupported": "这份副本不支持应用内更新，请前往官网下载新版本。",
   "appMenu.update.reason.dev": "开发版不会自动更新，可以前往官网下载。",
   "appMenu.update.reason.mac_unsigned":
     "这个版本没有可用于应用内更新的签名，请前往官网下载新版本。",
@@ -67,6 +72,7 @@ export const appMenuZh = {
   "appMenu.update.reason.linux_format": "只有 AppImage 版本能在应用内更新，请前往官网下载。",
   "appMenu.update.reason.linux_deb":
     "请从官网下载新版 .deb 安装包，或在已配置 Pi Bot 软件源时使用 apt 更新。",
+  "appMenu.update.reason.unsupported_copy": "这份副本不支持应用内更新，请前往官网下载新版本。",
   "appMenu.update.update": "更新",
   "appMenu.update.later": "稍后",
   "appMenu.update.restart": "立即重启",
@@ -145,12 +151,18 @@ export const appMenuEn = {
   "appMenu.update.downloaded": "The new version is downloaded and finishes installing on restart",
   "appMenu.update.restartHint":
     "Restart now closes Pi Bot and its background service, installs the update and reopens Pi Bot. Choose Later to install it the next time you quit Pi Bot.",
+  "appMenu.update.restartHintWin":
+    "Restart now closes Pi Bot and its background service and installs the update, showing “Updating Pi Bot…” until Pi Bot reopens. Choose Later to install it quietly the next time you quit Pi Bot.",
   "appMenu.update.installing": "Closing Pi Bot to install the update…",
+  "appMenu.update.updatingTitle": "Updating Pi Bot…",
+  "appMenu.update.updatingDetail": "Pi Bot opens again when the update is done.",
   "appMenu.update.error.network":
     "Couldn’t check for updates. Check your connection and try again.",
   "appMenu.update.error.download": "The new version didn’t finish downloading. Try again.",
   "appMenu.update.error.install":
     "Couldn’t install this update. Try again, or download it from the website.",
+  "appMenu.update.error.unsupported":
+    "This copy doesn’t support in-app updates. Download the new version from the website.",
   "appMenu.update.reason.dev":
     "Development builds don’t update themselves. Download from the website instead.",
   "appMenu.update.reason.mac_unsigned":
@@ -161,6 +173,8 @@ export const appMenuEn = {
     "Only the AppImage can update itself. Download the new version from the website.",
   "appMenu.update.reason.linux_deb":
     "Download the new .deb from the website, or update with apt if you have a Pi Bot package source configured.",
+  "appMenu.update.reason.unsupported_copy":
+    "This copy doesn’t support in-app updates. Download the new version from the website.",
   "appMenu.update.update": "Update",
   "appMenu.update.later": "Later",
   "appMenu.update.restart": "Restart now",

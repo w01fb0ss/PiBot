@@ -93,6 +93,7 @@ const TOOL_EFFECTS: Readonly<Record<string, ToolEffectClass>> = {
   background_command: "local_effect",
   write_stdin: "local_effect",
   reveal_in_folder: "local_effect",
+  trash_file: "local_effect",
   memory_add: "local_effect",
   todo_pause: "local_effect",
   finish_task: "local_effect",
@@ -116,6 +117,7 @@ const TOOL_EFFECTS: Readonly<Record<string, ToolEffectClass>> = {
   browser_click: "local_effect",
   browser_type: "local_effect",
   browser_select: "local_effect",
+  browser_keys: "local_effect",
   browser_scroll: "local_effect",
   browser_back: "local_effect",
   browser_close: "local_effect",
@@ -128,6 +130,7 @@ const TOOL_EFFECTS: Readonly<Record<string, ToolEffectClass>> = {
   // Leaves the machine: files handed out of the run, saved credentials submitted to a site, a
   // paid generation request, and connector writes (always a send draft, see connectorEffectClass).
   send_file: "external",
+  browser_upload: "external",
   browser_login: "external",
   image_generation: "external",
   connector_call: "external",
@@ -164,6 +167,13 @@ export function toolEffectClass(tool: string, input: Record<string, unknown>): T
   )
     return "read";
   if (tool === "browser_type" && input.submit === true) return "external";
+  // Enter or space can submit the focused form or press its button.
+  if (
+    tool === "browser_keys" &&
+    Array.isArray(input.keys) &&
+    input.keys.some((key) => ["enter", "return", "space"].includes(String(key).toLowerCase()))
+  )
+    return "external";
   if (tool === "image_result")
     return input.action === "inspect"
       ? "read"

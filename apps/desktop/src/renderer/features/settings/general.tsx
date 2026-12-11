@@ -12,7 +12,9 @@ import { SegmentedControl, Switch } from "@pibot/ui";
 import { LoginStartRow } from "../background/LoginStartRow.tsx";
 import { BackgroundLimit } from "./BackgroundLimit.tsx";
 import { DataStorageSection } from "./DataStorageSection.tsx";
+import { LanguagePacksSection } from "./LanguagePacksSection.tsx";
 import { LiveIslandSettings } from "./LiveIslandSettings.tsx";
+import { languageSegmentControl } from "./language-options.ts";
 import { NetworkProxySettings } from "./network-proxy.tsx";
 import { requirePeer } from "./operations.ts";
 
@@ -21,7 +23,7 @@ const THEMES = ["system", "light", "dark"] as const;
 
 export function GeneralSettings({ showNetworkProxy = false }: { showNetworkProxy?: boolean } = {}) {
   const { peer } = useRpc();
-  const { t, settings, update } = useSettings();
+  const { t, language, settings, update, availableLanguagePacks = [] } = useSettings();
   const task = useTask();
   const disabled = task.busy || !peer;
   const change = (patch: Partial<Settings>) =>
@@ -29,6 +31,14 @@ export function GeneralSettings({ showNetworkProxy = false }: { showNetworkProxy
       requirePeer(peer);
       await update(patch);
     });
+  const languageControl = languageSegmentControl({
+    setting: settings?.language,
+    resolvedLanguage: language,
+    packs: availableLanguagePacks,
+    systemLabel: t("language.system"),
+    zhLabel: t("language.zh"),
+    enLabel: t("language.en"),
+  });
   return (
     <SettingsPage>
       <TaskStatus task={task} />
@@ -38,14 +48,12 @@ export function GeneralSettings({ showNetworkProxy = false }: { showNetworkProxy
           <SegmentedControl
             label={t("language.label")}
             disabled={disabled}
-            value={settings?.language ?? "system"}
-            options={(["system", "zh", "en"] as const).map((value) => ({
-              value,
-              label: t(`language.${value}`),
-            }))}
-            onValueChange={(language) => change({ language })}
+            value={languageControl.value}
+            options={languageControl.options}
+            onValueChange={(next) => change({ language: next })}
           />
         </SettingsRow>
+        <LanguagePacksSection disabled={disabled} />
         <SettingsRow
           icon="moon"
           tone="violet"

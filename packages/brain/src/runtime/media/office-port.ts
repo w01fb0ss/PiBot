@@ -37,8 +37,13 @@ export interface OfficePort {
   convertAttachment?(
     data: Buffer,
     format: LegacyOfficeFormat,
-    botId: string,
+    botId: string | undefined,
     signal: AbortSignal,
-  ): Promise<{ bytes: Uint8Array; format: "docx" | "xlsx" | "pptx" | "txt" } | undefined>;
+  ): Promise<
+    | { bytes: Uint8Array; format: "docx" | "xlsx" | "pptx" | "txt" }
+    | { extracted: ExtractedOffice }
+    | { reason: "encrypted" }
+    | undefined
+  >;
   extract(data: Buffer, format: "xlsx" | "pptx", signal: AbortSignal): Promise<ExtractedOffice>;
 }

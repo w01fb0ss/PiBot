@@ -18,6 +18,18 @@ export function AgentLogo({ agentId, size = 42 }: { agentId: ExternalAgentId; si
   return <img className={styles.logo} style={style} src={AGENT_LOGOS[agentId]} alt="" />;
 }
 
+/**
+ * An agent's own note for the create dialog (`agentNote` always, `agentSandboxNote` in Pi Bot's
+ * sandbox), when its catalog strings have one.
+ */
+export function agentNoteKey(
+  agentId: ExternalAgentId,
+  note: "agentNote" | "agentSandboxNote",
+): TranslationKey | undefined {
+  const key = `externalAgents.${note}.${agentId}`;
+  return Object.hasOwn(externalAgentsZh, key) ? (key as TranslationKey) : undefined;
+}
+
 /** A refusal code from the brain as a translated sentence; unknown codes never show as text. */
 export function errorKey(error: unknown): TranslationKey {
   const code = error instanceof RpcError || error instanceof Error ? error.message : "";

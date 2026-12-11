@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import type { RoutineBlockedStep } from "@pibot/protocol";
 import { useRpc, useSettings } from "@pibot/renderer-kit";
 import { Button } from "@pibot/ui";
@@ -53,8 +54,8 @@ export function BlockedStepsList({
       </div>
       <ul className={styles.blockedList}>
         {steps.map((step) => {
-          const title = step.title[language];
-          const summary = step.summary[language];
+          const title = pickLocalized(step.title, language);
+          const summary = pickLocalized(step.summary, language);
           const canRemember = step.canPreauthorize && !!step.preauthorizeScope;
           const remember = rememberByStep[step.id] === true;
           return (

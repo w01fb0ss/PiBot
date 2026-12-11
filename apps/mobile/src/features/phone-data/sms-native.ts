@@ -4,7 +4,7 @@ import type { PhoneSmsSource } from "./serve.ts";
 
 const POLL_MS = 3_000;
 /** Messages from just before the request still count (the page may have sent the SMS first). */
-const LEAD_MS = 60_000;
+const LEAD_MS = 120_000;
 const failure = (error: unknown) => {
   const code = (error as { code?: unknown } | null)?.code;
   return new RpcError(
@@ -29,6 +29,18 @@ const sleep = (ms: number, signal: AbortSignal) =>
 function smsSource(android: PibotAndroidModule): PhoneSmsSource {
   return {
     capabilities: () => android.smsCapabilities(),
+    async lookBack(senderHint, sources) {
+      const since = Date.now() - LEAD_MS;
+      const hint = senderHint ?? null;
+      // A failed look-back is not a failed request: the consent wait that follows still runs.
+      const inbox = sources.inbox
+        ? await android.readRecentCode(hint, since).catch(() => null)
+        : null;
+      if (inbox) return inbox;
+      return sources.notifications
+        ? await android.recentNotificationCode(hint, since).catch(() => null)
+        : null;
+    },
     async waitConsent(senderHint, waitMs, signal) {
       signal.throwIfAborted();
       // The computer gave up (session ended or the Bot's call was cancelled): stop listening.

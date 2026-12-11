@@ -58,12 +58,13 @@ function validateConfig(value: unknown): void {
   }
 }
 
+// Built once: deriving it took longer than reading a provider.
+const StoredCustomProviderSchema = CustomProviderSchema.omit({ apiKey: true });
 const providerColumns = "id, kind, config, created_at AS createdAt, updated_at AS updatedAt";
 function parseProvider(row: Record<string, unknown>): StoredProvider {
   const provider = StoredProviderSchema.parse({ ...row, config: JSON.parse(String(row.config)) });
   validateConfig(provider.config);
-  if (provider.kind === "custom")
-    CustomProviderSchema.omit({ apiKey: true }).parse(provider.config);
+  if (provider.kind === "custom") StoredCustomProviderSchema.parse(provider.config);
   return provider;
 }
 
@@ -91,7 +92,7 @@ export class ProvidersRepo {
     if (!config || typeof config !== "object" || Array.isArray(config))
       throw new TypeError("Invalid provider config");
     validateConfig(config);
-    if (input.kind === "custom") CustomProviderSchema.omit({ apiKey: true }).parse(config);
+    if (input.kind === "custom") StoredCustomProviderSchema.parse(config);
     const now = new Date().toISOString();
     this.db
       .prepare(`INSERT INTO providers (id, kind, config, created_at, updated_at) VALUES (?, ?, ?, ?, ?)

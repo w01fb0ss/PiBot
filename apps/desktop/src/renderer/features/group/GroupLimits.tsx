@@ -117,3 +117,33 @@ export function GroupLimits({ peer, group }: { peer: ChatPeer; group: Group }) {
     </>
   );
 }
+
+export const GROUP_LIMITS_SECTION_ID = "group-run-limits";
+
+/**
+ * The stop notice's 「调整群预算」 opens the details panel, whose limits sit below the fold; the
+ * panel and the editor's toggle render only after the group data loads, so wait for them for a
+ * short while, then open the editor and scroll it in. A timer, not animation frames: frames stop
+ * while the window is covered.
+ */
+export function revealGroupLimits() {
+  const deadline = Date.now() + 5_000;
+  const step = () => {
+    const section = document.getElementById(GROUP_LIMITS_SECTION_ID);
+    const toggle = section?.querySelector<HTMLButtonElement>("button[aria-expanded]");
+    if (!section || !toggle) {
+      if (Date.now() < deadline) setTimeout(step, 100);
+      return;
+    }
+    // The user came to change the budget: open the collapsed editor too, or the fields stay
+    // one more click away. Its own toggle keeps the editor's state in one place.
+    const scroll = () => section.scrollIntoView({ block: "start" });
+    if (toggle.getAttribute("aria-expanded") === "false") {
+      toggle.click();
+      // Near the panel's end there is no room to scroll until the opened fields have rendered.
+      setTimeout(scroll, 150);
+    }
+    scroll();
+  };
+  step();
+}

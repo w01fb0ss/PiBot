@@ -1,4 +1,4 @@
-import { createTranslator, type Language } from "@pibot/i18n";
+import { createTranslator, type Language, pickLocalized } from "@pibot/i18n";
 import { rendererRecoveryText } from "@pibot/i18n/renderer-recovery";
 import type { UiNavigation } from "@pibot/protocol";
 import { Menu } from "electron";
@@ -65,7 +65,7 @@ export function installAppMenu(
         role("minimize", "nativeMenu.minimize"),
         role("zoom", "nativeMenu.zoom"),
         {
-          label: rendererRecoveryText[language].reload,
+          label: pickLocalized(rendererRecoveryText, language).reload,
           accelerator: "CmdOrCtrl+Shift+R",
           click: reloadWindow,
         },

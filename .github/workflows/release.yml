@@ -6,8 +6,9 @@
 #     the public website).
 #   - Push tag `vX.Y.Z` -> parallel builds -> GitHub Draft Release (download & test locally) ->
 #     manual Approve in GitHub `production` environment -> R2 multipart upload + public ETag/SHA-256
-#     verification -> automatic `PiBot_web` update & Cloudflare deploy -> publish GitHub Release.
-#   - Manual `workflow_dispatch` supports hotfixes (`desktop_only`, `update_only`) or partial skips.
+#     verification -> automatic `PiBot_web` update & Cloudflare deploy -> publish GitHub Release ->
+#     standalone `publish-npm` job publishes `pibot-desktop` to npm via OIDC Trusted Publishing.
+#   - Manual `workflow_dispatch` supports hotfixes (`desktop_only`, `update_only`, `npm_only`) or partial skips.
 name: Release
 
 on:
@@ -45,6 +46,10 @@ on:
         description: "Skip Runner builds"
         default: false
         type: boolean
+      npm_only:
+        description: "Publish pibot-desktop to npm only (skip builds, R2, website and GitHub Release)"
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -68,8 +73,11 @@ jobs:
       update_only: ${{ steps.meta.outputs.update_only }}
       skip_android: ${{ steps.meta.outputs.skip_android }}
       skip_runner: ${{ steps.meta.outputs.skip_runner }}
+      npm_only: ${{ steps.meta.outputs.npm_only }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.npm_only && inputs.tag || '' }}
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -84,6 +92,7 @@ jobs:
           INPUT_UPDATE_ONLY: ${{ inputs.update_only }}
           INPUT_SKIP_ANDROID: ${{ inputs.skip_android }}
           INPUT_SKIP_RUNNER: ${{ inputs.skip_runner }}
+          INPUT_NPM_ONLY: ${{ inputs.npm_only }}
         run: |
           node - <<'EOF'
           import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -96,7 +105,15 @@ jobs:
             throw new Error(`Invalid release tag "${tag}". Expected vX.Y.Z or vX.Y.Z-rc.N`);
           }
           const version = match[1];
-          const isRc = Boolean(match[2]) || process.env.INPUT_CHANNEL === "rc";
+          const npmOnly =
+            process.env.EVENT_NAME === "workflow_dispatch" && process.env.INPUT_NPM_ONLY === "true";
+          if (npmOnly && process.env.INPUT_UPDATE_ONLY === "true") {
+            throw new Error("npm_only and update_only cannot be used together");
+          }
+          if (npmOnly && match[2]) {
+            throw new Error(`npm_only requires a stable release tag vX.Y.Z (got "${tag}")`);
+          }
+          const isRc = npmOnly ? false : Boolean(match[2]) || process.env.INPUT_CHANNEL === "rc";
           const channel = isRc ? "rc" : "stable";
           const downloadFolder = tag.replace(/^v/u, "");
           if (isRc && !match[2]) {
@@ -108,6 +125,7 @@ jobs:
             "apps/desktop/package.json",
             "apps/mobile/package.json",
             "apps/runner/package.json",
+            "apps/pi-package/package.json",
           ]) {
             const pkg = JSON.parse(readFileSync(file, "utf8"));
             if (pkg.version !== version) {
@@ -115,20 +133,22 @@ jobs:
             }
           }
 
-          const notesPath = `apps/desktop/release-notes/${version}.json`;
-          if (!existsSync(notesPath)) {
-            throw new Error(`Missing release notes file: ${notesPath}`);
-          }
-          const notes = JSON.parse(readFileSync(notesPath, "utf8"));
-          for (const lang of ["zh", "en"]) {
-            const lines = notes[lang];
-            if (
-              !Array.isArray(lines) ||
-              !lines.length ||
-              lines.length > 20 ||
-              lines.some((l) => typeof l !== "string" || !l.trim() || l.length > 300)
-            ) {
-              throw new Error(`Invalid release notes (${lang}) in ${notesPath}`);
+          if (!npmOnly) {
+            const notesPath = `apps/desktop/release-notes/${version}.json`;
+            if (!existsSync(notesPath)) {
+              throw new Error(`Missing release notes file: ${notesPath}`);
+            }
+            const notes = JSON.parse(readFileSync(notesPath, "utf8"));
+            for (const lang of ["zh", "en"]) {
+              const lines = notes[lang];
+              if (
+                !Array.isArray(lines) ||
+                !lines.length ||
+                lines.length > 20 ||
+                lines.some((l) => typeof l !== "string" || !l.trim() || l.length > 300)
+              ) {
+                throw new Error(`Invalid release notes (${lang}) in ${notesPath}`);
+              }
             }
           }
 
@@ -143,12 +163,14 @@ jobs:
           write("update_only", String(process.env.INPUT_UPDATE_ONLY === "true"));
           write("skip_android", String(process.env.INPUT_SKIP_ANDROID === "true"));
           write("skip_runner", String(process.env.INPUT_SKIP_RUNNER === "true"));
-          console.log(`Prepared ${channel} release: tag=${tag} version=${version} folder=${downloadFolder}`);
+          write("npm_only", String(npmOnly));
+          console.log(`Prepared ${channel} release: tag=${tag} version=${version} folder=${downloadFolder} npm_only=${npmOnly}`);
           EOF
 
   check:
     name: Pre-release check
     needs: prepare
+    if: needs.prepare.outputs.npm_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -185,6 +207,11 @@ jobs:
           MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
           MAC_SIGN_IDENTITY: ${{ vars.MAC_SIGN_IDENTITY }}
+          # One-release hand-over from the old Apple Development signature (mac-bridge.ts); delete
+          # MAC_BRIDGE_SIGN_IDENTITY after the release that ships it.
+          MAC_BRIDGE_CERT_P12: ${{ secrets.MAC_BRIDGE_CERT_P12 }}
+          MAC_BRIDGE_CERT_PASSWORD: ${{ secrets.MAC_BRIDGE_CERT_PASSWORD }}
+          MAC_BRIDGE_SIGN_IDENTITY: ${{ vars.MAC_BRIDGE_SIGN_IDENTITY }}
           IS_RC: ${{ needs.prepare.outputs.is_rc }}
         run: |
           if [ -z "$MAC_CERT_P12" ] || [ -z "$MAC_CERT_PASSWORD" ] || [ -z "$MAC_SIGN_IDENTITY" ]; then
@@ -201,24 +228,47 @@ jobs:
           password=$(openssl rand -hex 24)
           printf '%s' "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/pibot-signing.p12"
           curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/wwdr-g3.cer"
+          # Developer ID Application certificates chain through this intermediate, not WWDR.
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/developer-id-g2.cer"
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           security import "$RUNNER_TEMP/pibot-signing.p12" -k "$keychain" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
           security import "$RUNNER_TEMP/wwdr-g3.cer" -k "$keychain" -T /usr/bin/codesign || true
+          security import "$RUNNER_TEMP/developer-id-g2.cer" -k "$keychain" -T /usr/bin/codesign || true
           rm -f "$RUNNER_TEMP/pibot-signing.p12"
+          if [ -n "$MAC_BRIDGE_SIGN_IDENTITY" ]; then
+            if [ -z "$MAC_BRIDGE_CERT_P12" ] || [ -z "$MAC_BRIDGE_CERT_PASSWORD" ]; then
+              echo "::error::MAC_BRIDGE_SIGN_IDENTITY is set, but MAC_BRIDGE_CERT_P12 / MAC_BRIDGE_CERT_PASSWORD are missing."
+              exit 1
+            fi
+            printf '%s' "$MAC_BRIDGE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/pibot-bridge.p12"
+            security import "$RUNNER_TEMP/pibot-bridge.p12" -k "$keychain" -P "$MAC_BRIDGE_CERT_PASSWORD" -T /usr/bin/codesign
+            rm -f "$RUNNER_TEMP/pibot-bridge.p12"
+            echo "PIBOT_BRIDGE_SIGN_IDENTITY=$MAC_BRIDGE_SIGN_IDENTITY" >> "$GITHUB_ENV"
+          fi
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           echo "PIBOT_SIGN_IDENTITY=$MAC_SIGN_IDENTITY" >> "$GITHUB_ENV"
-      # Notarization is opt-in: it starts once MAC_CERT_P12 / MAC_SIGN_IDENTITY hold the Developer ID
-      # Application certificate and these App Store Connect API key secrets exist. Without them the
-      # build is signed exactly as before and not notarized.
+      # A stable release must be Developer ID signed and notarized: 0.2.0 shipped unnotarized
+      # because this step skipped quietly when the key secrets were missing. An RC may still skip.
       - name: Prepare notarization key
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          IS_RC: ${{ needs.prepare.outputs.is_rc }}
         run: |
+          if [ "$IS_RC" != "true" ]; then
+            case "$PIBOT_SIGN_IDENTITY" in
+              "Developer ID Application:"*) ;;
+              *) echo "::error::A stable macOS release needs MAC_SIGN_IDENTITY set to the Developer ID Application certificate."; exit 1 ;;
+            esac
+            if [ -z "$APPLE_API_KEY_P8" ] || [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER" ]; then
+              echo "::error::A stable macOS release needs APPLE_API_KEY_P8, APPLE_API_KEY_ID and APPLE_API_ISSUER to notarize."
+              exit 1
+            fi
+          fi
           if [ -z "$APPLE_API_KEY_P8" ] || [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER" ]; then
             echo "No notarization key configured; this build is not notarized."
             exit 0
@@ -236,6 +286,11 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Package macOS arm64 release
         run: pnpm --filter @pibot/desktop package -- --release --mac --arm64 --dmg
+      # Every app, DMG and update zip must show "Notarized Developer ID": always for a stable
+      # release, and for an RC whenever notarization is set up, so an RC proves the certificate.
+      - name: Verify macOS arm64 notarization
+        if: needs.prepare.outputs.is_rc != 'true' || env.APPLE_API_KEY != ''
+        run: pnpm release:verify-mac --require
       - name: Package macOS arm64 Runner
         if: needs.prepare.outputs.desktop_only != 'true' && needs.prepare.outputs.skip_runner != 'true'
         env:
@@ -282,6 +337,11 @@ jobs:
           MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
           MAC_SIGN_IDENTITY: ${{ vars.MAC_SIGN_IDENTITY }}
+          # One-release hand-over from the old Apple Development signature (mac-bridge.ts); delete
+          # MAC_BRIDGE_SIGN_IDENTITY after the release that ships it.
+          MAC_BRIDGE_CERT_P12: ${{ secrets.MAC_BRIDGE_CERT_P12 }}
+          MAC_BRIDGE_CERT_PASSWORD: ${{ secrets.MAC_BRIDGE_CERT_PASSWORD }}
+          MAC_BRIDGE_SIGN_IDENTITY: ${{ vars.MAC_BRIDGE_SIGN_IDENTITY }}
           IS_RC: ${{ needs.prepare.outputs.is_rc }}
         run: |
           if [ -z "$MAC_CERT_P12" ] || [ -z "$MAC_CERT_PASSWORD" ] || [ -z "$MAC_SIGN_IDENTITY" ]; then
@@ -298,24 +358,47 @@ jobs:
           password=$(openssl rand -hex 24)
           printf '%s' "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/pibot-signing.p12"
           curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/wwdr-g3.cer"
+          # Developer ID Application certificates chain through this intermediate, not WWDR.
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/developer-id-g2.cer"
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
           security import "$RUNNER_TEMP/pibot-signing.p12" -k "$keychain" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
           security import "$RUNNER_TEMP/wwdr-g3.cer" -k "$keychain" -T /usr/bin/codesign || true
+          security import "$RUNNER_TEMP/developer-id-g2.cer" -k "$keychain" -T /usr/bin/codesign || true
           rm -f "$RUNNER_TEMP/pibot-signing.p12"
+          if [ -n "$MAC_BRIDGE_SIGN_IDENTITY" ]; then
+            if [ -z "$MAC_BRIDGE_CERT_P12" ] || [ -z "$MAC_BRIDGE_CERT_PASSWORD" ]; then
+              echo "::error::MAC_BRIDGE_SIGN_IDENTITY is set, but MAC_BRIDGE_CERT_P12 / MAC_BRIDGE_CERT_PASSWORD are missing."
+              exit 1
+            fi
+            printf '%s' "$MAC_BRIDGE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/pibot-bridge.p12"
+            security import "$RUNNER_TEMP/pibot-bridge.p12" -k "$keychain" -P "$MAC_BRIDGE_CERT_PASSWORD" -T /usr/bin/codesign
+            rm -f "$RUNNER_TEMP/pibot-bridge.p12"
+            echo "PIBOT_BRIDGE_SIGN_IDENTITY=$MAC_BRIDGE_SIGN_IDENTITY" >> "$GITHUB_ENV"
+          fi
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           echo "PIBOT_SIGN_IDENTITY=$MAC_SIGN_IDENTITY" >> "$GITHUB_ENV"
-      # Notarization is opt-in: it starts once MAC_CERT_P12 / MAC_SIGN_IDENTITY hold the Developer ID
-      # Application certificate and these App Store Connect API key secrets exist. Without them the
-      # build is signed exactly as before and not notarized.
+      # A stable release must be Developer ID signed and notarized: 0.2.0 shipped unnotarized
+      # because this step skipped quietly when the key secrets were missing. An RC may still skip.
       - name: Prepare notarization key
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          IS_RC: ${{ needs.prepare.outputs.is_rc }}
         run: |
+          if [ "$IS_RC" != "true" ]; then
+            case "$PIBOT_SIGN_IDENTITY" in
+              "Developer ID Application:"*) ;;
+              *) echo "::error::A stable macOS release needs MAC_SIGN_IDENTITY set to the Developer ID Application certificate."; exit 1 ;;
+            esac
+            if [ -z "$APPLE_API_KEY_P8" ] || [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER" ]; then
+              echo "::error::A stable macOS release needs APPLE_API_KEY_P8, APPLE_API_KEY_ID and APPLE_API_ISSUER to notarize."
+              exit 1
+            fi
+          fi
           if [ -z "$APPLE_API_KEY_P8" ] || [ -z "$APPLE_API_KEY_ID" ] || [ -z "$APPLE_API_ISSUER" ]; then
             echo "No notarization key configured; this build is not notarized."
             exit 0
@@ -333,6 +416,11 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Package macOS x64 release
         run: pnpm --filter @pibot/desktop package -- --release --mac --x64 --dmg
+      # Every app, DMG and update zip must show "Notarized Developer ID": always for a stable
+      # release, and for an RC whenever notarization is set up, so an RC proves the certificate.
+      - name: Verify macOS x64 notarization
+        if: needs.prepare.outputs.is_rc != 'true' || env.APPLE_API_KEY != ''
+        run: pnpm release:verify-mac --require
       - name: Package macOS x64 Runner
         if: needs.prepare.outputs.desktop_only != 'true' && needs.prepare.outputs.skip_runner != 'true'
         env:
@@ -445,7 +533,7 @@ jobs:
   build-android:
     name: Build Android APK
     needs: [prepare, check]
-    if: needs.prepare.outputs.desktop_only != 'true' && needs.prepare.outputs.update_only != 'true' && needs.prepare.outputs.skip_android != 'true'
+    if: needs.prepare.outputs.npm_only != 'true' && needs.prepare.outputs.desktop_only != 'true' && needs.prepare.outputs.update_only != 'true' && needs.prepare.outputs.skip_android != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -516,7 +604,7 @@ jobs:
   stage-release:
     name: Assemble SHA256SUMS & GitHub Draft Release
     needs: [prepare, build-mac-arm64, build-mac-x64, build-win-x64, build-linux-x64, build-android]
-    if: always() && needs.prepare.result == 'success' && needs.build-mac-arm64.result == 'success' && needs.build-mac-x64.result == 'success' && needs.build-win-x64.result == 'success' && needs.build-linux-x64.result == 'success' && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped')
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.npm_only != 'true' && needs.build-mac-arm64.result == 'success' && needs.build-mac-x64.result == 'success' && needs.build-win-x64.result == 'success' && needs.build-linux-x64.result == 'success' && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -643,16 +731,14 @@ jobs:
   publish-production:
     name: Publish Stable to R2, PiBot_web & GitHub Release
     needs: [prepare, stage-release, build-android]
-    if: always() && needs.prepare.outputs.is_rc != 'true' && needs.stage-release.result == 'success'
+    if: always() && needs.prepare.outputs.npm_only != 'true' && needs.prepare.outputs.is_rc != 'true' && needs.stage-release.result == 'success'
     runs-on: ubuntu-latest
     # Configure Required Reviewers on the GitHub `production` environment so stable rollout
     # waits for manual approval after local VM / real-device acceptance of the Draft Release.
     environment: production
     timeout-minutes: 45
-    # id-token lets npm trusted publishing (OIDC) publish the pi package without a stored token.
     permissions:
       contents: write
-      id-token: write
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -752,21 +838,73 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
         run: gh release edit "$TAG" --draft=false --latest
-      # The pi package (pibot-desktop on npm) ships with each stable release. npm trusted
-      # publishing binds this workflow file and the `production` environment to the package, so
-      # no npm token is stored. A version npm already has is skipped, never republished.
-      - name: Publish pi package to npm
-        if: needs.prepare.outputs.update_only != 'true'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: production-publish-receipts
+          path: release-out/**
+
+  # Standalone job for the pi package (`pibot-desktop` on npm): isolates npm Trusted Publishing
+  # (OIDC) with minimal permissions (`id-token: write`, `contents: read`), keeps R2/website/GitHub
+  # release receipts green if npm auth ever fails, and supports `workflow_dispatch` with `npm_only`
+  # against an already-tagged stable release (e.g. v0.2.0).
+  publish-npm:
+    name: Publish pibot-desktop to npm
+    needs: [prepare, publish-production]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.prepare.outputs.is_rc != 'true' &&
+      needs.prepare.outputs.update_only != 'true' &&
+      (needs.prepare.outputs.npm_only == 'true' || needs.publish-production.result == 'success')
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.npm_only == 'true' && needs.prepare.outputs.tag || '' }}
+      # Do not pass registry-url here: setup-node's generated `.npmrc` sets `_authToken=${NODE_AUTH_TOKEN}`
+      # which can interfere with npm Trusted Publishing (OIDC) when no static token is configured.
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Verify npm OIDC environment and publish pibot-desktop
         working-directory: apps/pi-package
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
-          npm install --global npm@11.12.1
+          set -euo pipefail
+          echo "Target tag: ${TARGET_TAG} (expected version: ${EXPECTED_VERSION})"
+          echo "Repository: ${GITHUB_REPOSITORY:-unset}"
+          echo "Workflow ref: ${GITHUB_WORKFLOW_REF:-unset}"
+          echo "Git ref: ${GITHUB_REF:-unset}"
+          echo "Node version: $(node --version)"
+          echo "Initial npm: $(command -v npm) ($(npm --version))"
+          if ! node -e 'const [maj, min, pat] = process.argv[1].split(".").map(Number); process.exit(maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1))) ? 0 : 1)' "$(npm --version)"; then
+            npm install --global npm@11.12.1
+            echo "Upgraded npm: $(command -v npm) ($(npm --version))"
+          fi
+          # Safe OIDC diagnostics (presence only; never log token values or request URLs).
+          echo "ACTIONS_ID_TOKEN_REQUEST_URL: $([ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && echo present || echo missing)"
+          echo "ACTIONS_ID_TOKEN_REQUEST_TOKEN: $([ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ] && echo present || echo missing)"
+          echo "NODE_AUTH_TOKEN: $([ -n "${NODE_AUTH_TOKEN:-}" ] && echo present || echo unset)"
+          echo "NPM_TOKEN: $([ -n "${NPM_TOKEN:-}" ] && echo present || echo unset)"
+          echo "NPM_CONFIG_USERCONFIG: ${NPM_CONFIG_USERCONFIG:-unset}"
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::GitHub Actions OIDC environment variables are missing; cannot use npm Trusted Publishing."
+            exit 1
+          fi
           version=$(node -p "require('./package.json').version")
+          if [ "$version" != "$EXPECTED_VERSION" ]; then
+            echo "::error::apps/pi-package/package.json version ($version) does not match tag version ($EXPECTED_VERSION)."
+            exit 1
+          fi
           if npm view "pibot-desktop@$version" version --registry https://registry.npmjs.org/ >/dev/null 2>&1; then
             echo "pibot-desktop@$version is already on npm; skipped."
             exit 0
           fi
           npm publish --access public --registry https://registry.npmjs.org/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: production-publish-receipts
-          path: release-out/**

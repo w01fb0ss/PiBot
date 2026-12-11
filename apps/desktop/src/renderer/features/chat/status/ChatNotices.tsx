@@ -10,6 +10,7 @@ import { RunnerMoveCard } from "../../folders/RunnerMoveCard.tsx";
 import { CommandProtectionCard } from "../../settings/permissions/CommandProtectionCard.tsx";
 import styles from "../chat.module.css";
 import { BrowserExtensionInstallCard } from "./BrowserExtensionInstallCard.tsx";
+import { BrowserExtensionUpdateLine } from "./BrowserExtensionUpdateLine.tsx";
 import { ConnectionNeeded } from "./ConnectionNeeded.tsx";
 import { type BlockWarning, SandboxBlockLine } from "./SandboxNotices.tsx";
 
@@ -167,6 +168,8 @@ export const ChatNoticeLine = memo(function ChatNoticeLine({
         {t(`runtime.groupVerification.${notice.reason}`)}
       </p>
     );
+  if (notice.kind === "browser_extension" && notice.reason)
+    return <BrowserExtensionUpdateLine notice={notice} />;
   if (notice.kind === "browser_extension") return <BrowserExtensionInstallCard notice={notice} />;
   if (notice.kind === "agent_warning" && notice.dependency) {
     const reason = notice.dependency;

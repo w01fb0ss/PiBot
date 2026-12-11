@@ -1,4 +1,4 @@
-import type { Language, TranslationKey } from "@pibot/i18n";
+import type { TranslationKey } from "@pibot/i18n";
 import { ProviderForm, type Task } from "@pibot/models/ui";
 import type { ModelInfo, Provider } from "@pibot/protocol";
 import { modelDisplayName, useComboboxText, useT } from "@pibot/renderer-kit";
@@ -14,9 +14,9 @@ import shared from "../../../../../../packages/renderer-kit/src/widgets/setup/se
 import styles from "./welcome.module.css";
 
 /**
- * One recommended route for a new user, by the language they chose (maintainers 2026-11-19):
- * Chinese starts with DeepSeek's own API, English with OpenRouter (one key for many vendors, free
- * models too). Either way the preselected model is cheap and handles tool calls well.
+ * The recommended route for a new user, the same in every language (owner 2026-12-10, replacing
+ * the 2026-11-19 DeepSeek-first route for Chinese): OpenRouter, one key for many vendors, free
+ * models too, with a preselected model that is cheap and handles tool calls well.
  */
 export interface RecommendedRoute {
   provider: string;
@@ -29,29 +29,18 @@ export interface RecommendedRoute {
   mark: { icon: IconName; brand?: never } | { brand: BrandGlyph; icon?: never };
   tone: Tone;
 }
-export const RECOMMENDED_ROUTES: Record<Language, RecommendedRoute> = {
-  zh: {
-    provider: "deepseek",
-    model: "deepseek-flash",
-    keyUrl: "https://platform.deepseek.com/api_keys",
-    label: "welcome.model.deepseek",
-    note: "welcome.model.deepseekShort",
-    privacy: "welcome.model.deepseekPrivacy",
-    getKey: "welcome.model.deepseekGetKey",
-    mark: { brand: "deepseek" },
-    tone: "blue",
-  },
-  en: {
-    provider: "openrouter",
-    model: "~deepseek/deepseek-v4-flash-latest",
-    keyUrl: "https://openrouter.ai/keys",
-    label: "welcome.model.openrouter",
-    note: "welcome.model.openrouterShort",
-    privacy: "welcome.model.recommendedPrivacy",
-    getKey: "welcome.model.getKey",
-    mark: { icon: "network" },
-    tone: "violet",
-  },
+/** OpenRouter's starting model on a paid (or not yet known) account, whichever route reached it. */
+export const OPENROUTER_START_MODEL = "~deepseek/deepseek-v4-flash-latest";
+export const RECOMMENDED_ROUTE: RecommendedRoute = {
+  provider: "openrouter",
+  model: OPENROUTER_START_MODEL,
+  keyUrl: "https://openrouter.ai/keys",
+  label: "welcome.model.openrouter",
+  note: "welcome.model.openrouterShort",
+  privacy: "welcome.model.recommendedPrivacy",
+  getKey: "welcome.model.getKey",
+  mark: { icon: "network" },
+  tone: "violet",
 };
 
 export function RecommendedSetup({
@@ -62,6 +51,7 @@ export function RecommendedSetup({
   refresh,
   onDirtyChange,
   selected,
+  freeStart,
   value,
   options,
   disabled,
@@ -74,6 +64,8 @@ export function RecommendedSetup({
   refresh(): Promise<void>;
   onDirtyChange(dirty: boolean): void;
   selected?: ModelInfo;
+  /** The selection is the free model a free OpenRouter account starts on. */
+  freeStart: boolean;
   value: string;
   options: ComboboxOption[];
   disabled: boolean;
@@ -103,7 +95,9 @@ export function RecommendedSetup({
       )}
       {selected && !picking && (
         <p className={shared.note}>
-          {t("welcome.model.recommendedModel", { name: modelDisplayName(selected.name) })}{" "}
+          {t(freeStart ? "openrouter.freeAccount" : "welcome.model.recommendedModel", {
+            name: modelDisplayName(selected.name),
+          })}{" "}
           <button
             type="button"
             className={styles.textButton}

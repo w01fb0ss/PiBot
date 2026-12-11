@@ -351,14 +351,17 @@ async function executePhase(
         input.hostSsh || e.docker
           ? []
           : processInspectionItems(input.command, deps.options.platform);
+      // User stop, timeout and app exit all arrive through `signal`. A null exit code without an
+      // abort means the process was killed by a signal (SIGTRAP straight from Chromium's
+      // mach-register abort, among others), which is still worth classifying.
       const sandboxBlock =
-        result.exitCode !== null &&
         !signal.aborted &&
         (denials ||
           violations.length ||
           credentials.length ||
           namespaced.length ||
-          processes.length)
+          processes.length ||
+          result.exitCode === 133)
           ? classifySandboxBlock({
               candidates: denials?.paths ?? [],
               signals: [...(denials?.signals ?? []), ...namespaced],
@@ -368,6 +371,7 @@ async function executePhase(
               processes,
               homes: [deps.options.systemHome, r.commandHome ?? r.home],
               succeeded: result.exitCode === 0,
+              exitCode: result.exitCode,
               command: input.command,
               cwd,
               profileCwd: hostCwd,

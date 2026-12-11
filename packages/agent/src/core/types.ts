@@ -217,8 +217,14 @@ export interface CompactionMetrics {
   completedChunks?: number;
   elapsedMs?: number;
 }
+export interface CompactionPart {
+  current: number;
+  total: number;
+}
 export interface CompactionActivity {
   phase: "start" | "end" | "progress";
+  /** The part being summarized now, for the user; only when the history needs several. */
+  part?: CompactionPart;
   metrics?: CompactionMetrics;
   reason: "manual" | "threshold" | "overflow";
   entryCount: number;
@@ -398,6 +404,30 @@ export interface MemoryDraftResult {
 }
 
 /** Brain fetched the page under policy; agent asks the auxiliary model what answers the question. */
+export interface TranslateStringsTarget {
+  locale: string;
+  name: string;
+  englishName: string;
+  direction?: "ltr" | "rtl";
+}
+
+export interface TranslateStringsRequest {
+  model: { provider: string; id: string };
+  target: TranslateStringsTarget;
+  strings: Record<string, string>;
+  signal: AbortSignal;
+  observer?: AgentRequestObserver;
+}
+
+export interface TranslateStringsResult {
+  strings: Record<string, string>;
+  usage?: {
+    inputTokens: number;
+    outputTokens: number;
+    costUsd?: number;
+  };
+}
+
 export interface PageExtractRequest {
   /** Internal timing scope only; never sent to a provider or persisted. */
   onQueue?(): () => void;
@@ -612,6 +642,7 @@ export interface CompactHistoryRequest {
   compactWithSelectedModel?: boolean;
   signal: AbortSignal;
   redact(text: string): string;
+  onPart?(part: CompactionPart): void;
 }
 /** How much conversation a topic already carries, without opening a model request. */
 export interface ContextEstimateRequest {
@@ -673,6 +704,8 @@ export interface AgentRuntime {
   draftSkill?(request: SkillDraftRequest): Promise<unknown>;
   /** 0–5 memory candidates plus the cost the daily cap accounts for. */
   draftMemories?(request: MemoryDraftRequest): Promise<MemoryDraftResult>;
+  /** Translate a fixed batch of English interface strings into a target language. */
+  translateStrings?(request: TranslateStringsRequest): Promise<TranslateStringsResult>;
   login?(providerId: string, interaction: LoginInteraction): Promise<void>;
   refreshAuth?(providerId: string, signal: AbortSignal): Promise<void>;
   // Model discovery refreshes credential presence without accessing the system keyring.
@@ -687,6 +720,12 @@ export interface AgentRuntime {
     signal: AbortSignal;
   }): Promise<MemoryDraftQuote | undefined>;
   listModels(opts?: { availableOnly?: boolean; includeRetired?: boolean }): Promise<ModelInfo[]>;
+  /**
+   * Ids of one provider's chat models known to accept tool calls. pi's pinned chat catalog lists
+   * only such models; OpenRouter's live catalog says so per model, and a model whose support is
+   * unknown (an older cache, a model the user added by hand) is left out.
+   */
+  toolCallingModels?(providerId: string): Promise<ReadonlySet<string>>;
   testProvider(
     providerId: string,
     modelId?: string,

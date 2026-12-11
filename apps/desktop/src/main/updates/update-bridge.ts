@@ -1,3 +1,4 @@
+import { createTranslator, type Language, toBuiltinLanguage } from "@pibot/i18n";
 import type { Logger } from "@pibot/observability";
 import {
   DESKTOP_UPDATES_CHANNEL,
@@ -5,11 +6,19 @@ import {
   DesktopUpdateActionSchema,
   type DesktopUpdateState,
 } from "@pibot/protocol";
-import { app, type BrowserWindow, ipcMain, autoUpdater as nativeUpdater } from "electron";
+import {
+  app,
+  type BrowserWindow,
+  ipcMain,
+  nativeTheme,
+  autoUpdater as nativeUpdater,
+} from "electron";
+import { opaqueWindowColors } from "../window/theme-tokens.ts";
 import { type AppUpdater, createAppUpdater, type UpdateChannel } from "./app-updater.ts";
 import { dailyCheck } from "./daily-check.ts";
 import { createUpdateProxy } from "./update-proxy.ts";
-import { updateBlocker } from "./update-support.ts";
+import { hasAppUpdateConfig, updateBlocker } from "./update-support.ts";
+import { clearUpdatingWindow, showUpdatingWindow } from "./windows-updating-window.ts";
 
 /**
  * In-app updates for the window's process (the GUI client on macOS / Linux, the embedded desktop
@@ -24,9 +33,19 @@ export function startAppUpdates(options: {
   appImage: string | undefined;
   /** Optional update channel override (PIBOT_UPDATE_CHANNEL=rc for release-candidate tests). */
   channel?: UpdateChannel;
+  /** The UI language in use, for the Windows 「正在更新」 window. */
+  language(): Language;
+  /** %SystemRoot%, read by the entry point; Windows only. */
+  systemRoot: string | undefined;
   shutdown(): Promise<boolean>;
 }) {
   const { window, logger } = options;
+  // Whichever version just started, an earlier 「立即重启」 is over: its updating window closes.
+  if (process.platform === "win32")
+    void clearUpdatingWindow(options.dataDir).catch(() => {
+      // A leftover marker only keeps that window up until its own time limit.
+      logger.warn("Update window marker could not be removed");
+    });
   const proxy = createUpdateProxy();
   let proxyReady = false;
   let updater: AppUpdater | undefined;
@@ -39,6 +58,7 @@ export function startAppUpdates(options: {
     platform: process.platform,
     execPath: process.execPath,
     appImage: options.appImage,
+    resourcesPath: process.resourcesPath,
   }).then((blocker) => {
     if (blocker) logger.info(`In-app update unavailable (${blocker}); download page offered`);
     const created = createAppUpdater({
@@ -52,10 +72,35 @@ export function startAppUpdates(options: {
       currentVersion: app.getVersion(),
       channel: options.channel,
       blocker,
+      ...(app.isPackaged
+        ? { hasUpdateConfig: () => hasAppUpdateConfig(process.resourcesPath) }
+        : {}),
       daily: dailyCheck(options.dataDir),
       load: () => import("electron-updater").then(commonJs),
       ...(process.platform === "darwin" ? { nativeUpdater } : {}),
       shutdown: options.shutdown,
+      ...(process.platform === "win32"
+        ? {
+            updating: (installer: string | undefined) => {
+              const language = options.language();
+              const t = createTranslator(language);
+              return showUpdatingWindow({
+                systemRoot: options.systemRoot,
+                dataDir: options.dataDir,
+                appPid: process.pid,
+                installer,
+                icon: process.execPath,
+                content: {
+                  title: t("appMenu.update.updatingTitle"),
+                  detail: t("appMenu.update.updatingDetail"),
+                  colors: opaqueWindowColors(nativeTheme.shouldUseDarkColors),
+                  font: toBuiltinLanguage(language) === "zh" ? "Microsoft YaHei UI" : "Segoe UI",
+                },
+                logger,
+              });
+            },
+          }
+        : {}),
       relaunch: () => {
         app.relaunch();
         app.quit();

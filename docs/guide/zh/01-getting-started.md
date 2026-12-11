@@ -28,7 +28,7 @@ Pi Bot 是一个桌面应用：一群有名字的 Bot 在你自己的电脑上�
 
 1. 打开下载的 `.dmg`，把 **Pi Bot** 拖进「应用程序」文件夹。
 2. 从「应用程序」或启动台打开 Pi Bot。
-3. 从 0.2.0 起，macOS 安装包已使用 Apple Developer ID 正式签名并经过 Apple 公证，可以直接打开。从旧版升级首次启动时，如系统询问是否允许访问钥匙串，请选「始终允许」，并在「设置 › 操作电脑」重新开启辅助功能和屏幕录制。如安装的是更早的未公证旧版遇到「无法验证」提示，可到「系统设置 › 隐私与安全性」点「仍要打开」（详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)）。
+3. 从 0.2.1 起，macOS 的 DMG 安装包使用 Apple Developer ID 正式签名并经过 Apple 公证，可以直接打开。已安装的 0.2.0 照常在应用内更新（数据都在）。第一次以公证版运行时（用新 DMG 覆盖旧版，或之后某次应用内更新切换过来），如果系统询问是否允许访问钥匙串，请选「始终允许」，并在「设置 › 操作电脑」重新打开辅助功能和屏幕录制；如果系统设置里 Pi Bot 已经是打开的、Pi Bot 里却仍显示未开启，请在那个列表里选中 Pi Bot 点「−」移除，再点「+」加回来。如安装的是更早的未公证旧版遇到「无法验证」提示，可到「系统设置 › 隐私与安全性」点「仍要打开」（详见 [Apple 官方说明](https://support.apple.com/zh-cn/102445)）。
 
 Pi Bot 平时没有程序坞图标，关掉窗口后在菜单栏的托盘图标里还能找到它（见 [托盘与后台](#托盘与后台)）。
 
@@ -74,9 +74,9 @@ Pi Bot 平时没有程序坞图标，关掉窗口后在菜单栏的托盘图标�
 
 「Pi 用哪个模型」有四个选项。点一张卡片才会展开它的填写项，其余卡片保持收起：
 
-- **推荐**：跟着你选的语言走。中文界面推荐 **DeepSeek**（官方 API，已选好 DeepSeek V4.1 Flash，消息直接发给 DeepSeek）；英文界面推荐 **OpenRouter**（一个 Key 用很多模型，消息先发给 OpenRouter，再转给模型厂商）。粘贴 Key 后点「保存并测试」。
+- **推荐 · OpenRouter**：一个 Key 用很多模型，也有免费模型，已选好一个便宜、会用工具的模型；消息先发给 OpenRouter，再转给模型厂商。可以点「通过 OpenRouter 一键连接」在浏览器里授权，不用复制 Key（OpenRouter 免费账户会从免费模型开始），也可以粘贴已有的 Key 后点「保存并测试」。详见[一键连接 OpenRouter](09-models-and-keys.md#一键连接-openrouter)。
 
-  ![推荐的模型来源](../images/zh/welcome-model-deepseek.png)
+  ![推荐的模型来源](../images/zh/welcome-model-openrouter.png)
 
 - **ChatGPT 计划**：用你的 ChatGPT 计划额度，不需要 API Key。点「通过 ChatGPT 继续」，在浏览器完成登录，再回到 Pi Bot 选模型（详见 [9 · 模型与密钥](09-models-and-keys.md#用-chatgpt-计划登录)）。
 

@@ -27,9 +27,16 @@ export function watchTree(options: TreeWatchOptions) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastFlush = 0;
   let stopped = false;
-  const flush = () => {
-    timer = undefined;
-    if (stopped || (!pending.size && !overflow)) return;
+  let native: FSWatcher | undefined;
+  let chokidar: ReturnType<typeof watchChokidar> | undefined;
+  let directories: Set<string> | undefined;
+  let stopping: Promise<void> | undefined;
+  const drainPending = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    if (!pending.size && !overflow) return;
     lastFlush = Date.now();
     const paths = [...pending];
     const dropped = overflow;
@@ -37,21 +44,49 @@ export function watchTree(options: TreeWatchOptions) {
     overflow = false;
     options.onChange(paths, dropped);
   };
+  const flush = () => {
+    timer = undefined;
+    if (stopped) return;
+    drainPending();
+  };
+  const close = (drain: boolean) => {
+    stopping ??= (async () => {
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      try {
+        // Drain coalesced events before closing; short turns otherwise lose their final writes.
+        if (drain) drainPending();
+      } finally {
+        pending.clear();
+        overflow = false;
+        directories?.clear();
+        native?.close();
+        await chokidar?.close();
+      }
+    })();
+    return stopping;
+  };
   const seen = (name: string) => {
     if (stopped) return;
     const path = name.split(sep).join("/");
     if (!path || options.ignore(path)) return;
-    if (pending.size >= maxPaths) overflow = true;
-    else pending.add(path);
+    if (!pending.has(path)) {
+      if (pending.size >= maxPaths) overflow = true;
+      else pending.add(path);
+    }
     timer ??= setTimeout(flush, Math.max(0, lastFlush + interval - Date.now()));
   };
   const fail = (reason: string) => {
     if (stopped) return;
-    void stop();
+    // Hand over what was already buffered: a turn's change list would otherwise miss the writes
+    // made just before the watch died. Failure is reported via onError, so a throwing drain or a
+    // failed close must not become an unhandled rejection.
+    void close(true).catch(() => undefined);
     options.onError(reason);
   };
-  let native: FSWatcher | undefined;
-  let chokidar: ReturnType<typeof watchChokidar> | undefined;
   if (options.platform === "darwin" || options.platform === "win32") {
     native = watchNative(options.root, { recursive: true, persistent: false }, (_event, name) => {
       // A null name means the OS could not say what changed; report the folder itself.
@@ -59,7 +94,8 @@ export function watchTree(options: TreeWatchOptions) {
     });
     native.on("error", () => fail("watch_failed"));
   } else {
-    const directories = new Set<string>();
+    const tracked = new Set<string>();
+    directories = tracked;
     chokidar = watchChokidar(options.root, {
       followSymlinks: false,
       ignoreInitial: true,
@@ -67,29 +103,32 @@ export function watchTree(options: TreeWatchOptions) {
       depth: 32,
       usePolling: false,
       ignored: (file, stat) => {
+        if (stopped) return true;
         const rel = relative(options.root, file).split(sep).join("/");
         if (rel && options.ignore(rel)) return true;
-        if (stat?.isDirectory() && directories.add(file).size > 4000) {
-          fail("watch_capacity");
-          return true;
+        if (stat?.isDirectory() && !tracked.has(file)) {
+          if (tracked.size >= 4000) {
+            fail("watch_capacity");
+            return true;
+          }
+          tracked.add(file);
         }
         return false;
       },
     });
-    chokidar.on("all", (_event, file) => seen(relative(options.root, file)));
-    chokidar.on("error", () => fail("watch_failed"));
+    if (stopped) {
+      // Close the watcher if ignored() tripped watch_capacity synchronously during construction.
+      stopping = chokidar.close();
+      void stopping.catch(() => undefined);
+    } else {
+      chokidar.on("all", (event, file) => {
+        // The directory budget tracks live directories, not every path seen over the watcher's life.
+        if (event === "unlinkDir") tracked.delete(file);
+        seen(relative(options.root, file));
+      });
+      chokidar.on("error", () => fail("watch_failed"));
+    }
   }
-  let stopping: Promise<void> | undefined;
-  function stop() {
-    stopping ??= (async () => {
-      if (timer) clearTimeout(timer);
-      // Drain coalesced events before closing; short turns otherwise lose their final writes.
-      flush();
-      stopped = true;
-      native?.close();
-      await chokidar?.close();
-    })();
-    return stopping;
-  }
+  const stop = () => close(true);
   return { stop };
 }

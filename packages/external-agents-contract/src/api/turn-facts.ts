@@ -15,6 +15,7 @@ const money = z.object({
 export const AgentTurnFactsSchema = z.object({
   externalAgent: z.object({
     name: z.string().max(200),
+    agentId: z.string().max(40).optional(),
     steps: count.optional(),
     commands: count.optional(),
     edits: count.optional(),
@@ -45,6 +46,12 @@ export const AgentTurnFactsSchema = z.object({
     thoughts: z.string().max(8000).optional(),
     /** The agent's own refusal text on a failed turn (redacted, account-masked, capped). */
     errorDetail: z.string().max(1000).optional(),
+    /**
+     * The model provider the agent has no key for (its own words "Provider is not configured"):
+     * only the provider's name, never its message. The reply is sent as `agent_login_required`
+     * so clients without this field still show a setup message.
+     */
+    providerKeyMissing: z.string().max(60).optional(),
     /** Per step: the paths the agent named and the output it showed (redacted, capped). */
     stepDetails: z
       .array(
@@ -62,6 +69,21 @@ export const AgentTurnFactsSchema = z.object({
   }),
 });
 export type AgentTurnFacts = z.infer<typeof AgentTurnFactsSchema>["externalAgent"];
+
+/**
+ * The sentence for an agent turn that failed because a model provider has no key saved in the
+ * agent itself, with its values; undefined for any other failure.
+ */
+export function agentProviderKeyText(facts: AgentTurnFacts | undefined) {
+  if (!facts?.providerKeyMissing) return undefined;
+  return {
+    key:
+      facts.agentId === "dsh"
+        ? ("externalAgents.errors.dshProviderKeyMissing" as const)
+        : ("externalAgents.errors.providerKeyMissing" as const),
+    values: { agent: facts.name, provider: facts.providerKeyMissing },
+  };
+}
 
 /** The facts of an agent turn's reply, or undefined for any other message. */
 export function agentTurnFacts(usage: unknown): AgentTurnFacts | undefined {

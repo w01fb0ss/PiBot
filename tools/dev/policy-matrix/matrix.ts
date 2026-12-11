@@ -111,6 +111,15 @@ function inputs(platform: Platform) {
     "list_dir/skill": { category: "list_dir", path: skill },
     "write_file/outside": { category: "write_file", path: targets.outside },
     "write_file/protected": { category: "write_file", path: targets.protected },
+    "write_file/trash_inside": { category: "write_file", path: targets.inside, trash: true },
+    "write_file/trash_outside": { category: "write_file", path: targets.outside, trash: true },
+    "write_file/trash_protected": { category: "write_file", path: targets.protected, trash: true },
+    "write_file/trash_root": { category: "write_file", path: work, trash: true },
+    "write_file/trash_git": {
+      category: "write_file",
+      path: path.join(work, ".git", "config"),
+      trash: true,
+    },
     "run_command/outside": command(targets.outside),
     "run_command/environment": command(targets.environment),
     "connector/unavailable": { category: "connector", operation: "discover", visible: false },
@@ -592,6 +601,10 @@ for (const platform of platforms) {
         { category: "pi_repair", operation: "repair", mainDirect: true, mustAsk: true },
         { yolo: true },
       ],
+      // Reversible trash inside the workplace executes under YOLO; outside still asks; roots stay denied.
+      "write_file/trash_inside_yolo": [cases["write_file/trash_inside"], { yolo: true }],
+      "write_file/trash_outside_yolo": [cases["write_file/trash_outside"], { yolo: true }],
+      "write_file/trash_root_yolo": [cases["write_file/trash_root"], { yolo: true }],
     };
     for (const [name, [request, extra]] of Object.entries(sendCases)) {
       const row = rows.get(name) ?? [];

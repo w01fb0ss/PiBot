@@ -32,14 +32,27 @@ export function restoreBounds(value: unknown, displays: readonly Bounds[]): Boun
   const bounds = { width: Math.round(width), height: Math.round(height) };
   if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y))
     return bounds;
-  const visible = displays.some(
-    (display) =>
-      x + width > (display.x ?? 0) + 80 &&
-      x < (display.x ?? 0) + display.width - 80 &&
-      y >= (display.y ?? 0) &&
-      y < (display.y ?? 0) + display.height - 80,
+  const display = displays.find(
+    (area) =>
+      x + width > (area.x ?? 0) + 80 &&
+      x < (area.x ?? 0) + area.width - 80 &&
+      y >= (area.y ?? 0) &&
+      y < (area.y ?? 0) + area.height - 80,
   );
-  return visible ? { ...bounds, x: Math.round(x), y: Math.round(y) } : bounds;
+  if (!display) return bounds;
+  // Saved on a larger screen (a lower resolution, an unplugged monitor): shrink to the screen it
+  // reopens on and move it fully inside, instead of leaving the edges and buttons off-screen.
+  const left = display.x ?? 0;
+  const top = display.y ?? 0;
+  const fitted = {
+    width: Math.min(bounds.width, display.width),
+    height: Math.min(bounds.height, display.height),
+  };
+  return {
+    ...fitted,
+    x: Math.round(Math.min(Math.max(x, left), left + display.width - fitted.width)),
+    y: Math.round(Math.min(Math.max(y, top), top + display.height - fitted.height)),
+  };
 }
 
 export function desktopState(dataDir: string, displays: readonly Bounds[], logger: Logger) {

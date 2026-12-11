@@ -225,6 +225,8 @@ async function runGuiClient(
     dataDir: options.dataDir,
     appImage: options.originalEnv.APPIMAGE,
     channel: options.originalEnv.PIBOT_UPDATE_CHANNEL === "rc" ? "rc" : "stable",
+    language: () => language,
+    systemRoot: options.originalEnv.SystemRoot ?? options.originalEnv.SYSTEMROOT,
     shutdown: shutdownForUpdate,
   });
   let rendererWaiting = false;

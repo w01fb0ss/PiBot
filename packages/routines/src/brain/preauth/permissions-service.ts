@@ -18,7 +18,11 @@ import {
   type WorkspaceSnapshot,
 } from "@pibot/protocol";
 import { AppBlocklistRepo, BotsRepo, transaction } from "@pibot/storage";
-import { RoutinePreauthRepo, routinePreauthKey } from "../../store/index.ts";
+import {
+  RoutinePreauthRepo,
+  RoutineSecretGrantsRepo,
+  routinePreauthKey,
+} from "../../store/index.ts";
 import type { RoutineService } from "../service.ts";
 import { paidImageMatchesBot } from "../validation/validation.ts";
 import {
@@ -139,6 +143,7 @@ export async function getPermissionsSummary(
     autoApprove,
     preauth: annotated.preauth,
     nonRememberable: [...ROUTINE_HARD_LIMITS],
+    secretGrants: new RoutineSecretGrantsRepo(s.deps.db).active(routine.id),
   };
 }
 

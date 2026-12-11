@@ -108,6 +108,8 @@ export const GroupPatchSchema = GroupSchema.pick({
   .extend({ externalAgentStepContext: z.boolean().optional() });
 export const GroupTaskSchema = z.strictObject({
   modelOverride: ModelOverrideSchema.optional(),
+  /** Model used after clearing the step's own override, if its thread or parent topic sets one. */
+  inheritedModelOverride: ModelOverrideSchema.optional(),
   executionMode: z.enum(["serial", "parallel"]).optional(),
   id: IdSchema,
   groupId: IdSchema,

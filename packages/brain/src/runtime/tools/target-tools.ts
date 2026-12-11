@@ -58,6 +58,8 @@ const runnerUnsupportedTools: ReadonlySet<string> = new Set([
   "project_notes",
   // local-run.ts:422 needs host.revealPath; a runner path is not on this desktop.
   "reveal_in_folder",
+  // Uses the desktop host's system Trash; a runner path is not on this desktop.
+  "trash_file",
   // Reads and pings from this desktop; a runner's own network is not what it would show.
   "local_network",
 ]);

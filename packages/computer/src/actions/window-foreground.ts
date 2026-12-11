@@ -19,10 +19,13 @@ export async function bringToFront(
   callerSignal?: AbortSignal,
 ) {
   // Resolving, raising and re-reading are several driver round trips; a slow Windows VM spent
-  // 5.97 s on a success and timed out at 6 s on a window it had in fact restored.
+  // 5.97 s on a success and timed out at 6 s on a window it had in fact restored. Later, under
+  // load, the app lookup (~5 s) plus a cold PowerShell activation (~20 s) overran 15 s and left
+  // the window restored but not in front. The user asked for this step, so it may take longer;
+  // the driver's own activation script still stops at 30 s.
   const signal = AbortSignal.any([
     call.signal,
-    AbortSignal.timeout(15_000),
+    AbortSignal.timeout(45_000),
     ...(callerSignal ? [callerSignal] : []),
   ]);
   const active = { ...call, signal };

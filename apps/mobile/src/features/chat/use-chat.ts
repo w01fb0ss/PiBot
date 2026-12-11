@@ -13,6 +13,8 @@ export interface RunStatus {
   runId: string | null;
   state: "queued" | "running" | "idle";
   compacting?: boolean;
+  /** Which part of a long history is being summarized. */
+  part?: { current: number; total: number };
 }
 /** History, streaming and run status of one topic; the target comes from the route + topic. */
 export function useChat(target: ChatTarget | undefined) {
@@ -255,6 +257,15 @@ export function useChat(target: ChatTarget | undefined) {
       }),
       peer.on("chat.tool", (e) => {
         if (matches(e)) refresh();
+      }),
+      peer.on("chat.compaction", (e) => {
+        if (!matches(e) || e.threadId || !e.runId) return;
+        setStatus({
+          runId: e.runId,
+          state: "running",
+          compacting: true,
+          part: { current: e.current, total: e.total },
+        });
       }),
       peer.on("chat.status", (e) => {
         if (!matches(e) || e.threadId) return;

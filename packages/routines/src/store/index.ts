@@ -1,6 +1,7 @@
 /** Routines, store entry: the repositories of routine tables (migrations stay in @pibot/storage). */
 export * from "./definitions/preauth.ts";
 export * from "./definitions/routines.ts";
+export * from "./definitions/secret-grants.ts";
 export * from "./definitions/triggers.ts";
 export * from "./definitions/workflow-retirements.ts";
 export * from "./proposals/proposals.ts";

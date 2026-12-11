@@ -36,6 +36,16 @@ Key 由这台电脑的系统密钥库加密保存（macOS 钥匙串、Windows �
 
 云厂商（Amazon Bedrock、Azure、Google Vertex AI、Cloudflare）用云端凭据而不是单个 Key，按页面上的「认证方式」填写。
 
+### 一键连接 OpenRouter
+
+OpenRouter 可以一键连接，这里和欢迎页都一样：
+
+1. 选 OpenRouter，点「通过 OpenRouter 一键连接」。
+2. 浏览器会打开 OpenRouter 的授权页，登录并同意。OpenRouter 会生成一个名为 Pi Bot 的 API Key，加密保存在这台电脑上，模型列表也会随之更新。
+3. 如果是 OpenRouter 免费账户，会自动选好一个免费模型，之后可以随时换。如果 OpenRouter 提示免费模型和隐私设置不匹配，到 OpenRouter 的隐私设置里允许免费端点。
+
+浏览器没有跳回 Pi Bot 时（比如在虚拟机或远程桌面里），展开「浏览器没有自动跳回 Pi Bot？」，把浏览器地址栏里的完整地址（以 `http://localhost` 开头）或授权码粘贴进去，点「完成连接」。也可以照旧选「或手动粘贴已有 API Key」。
+
 ## 用 ChatGPT 计划登录
 
 ![欢迎流程选择「ChatGPT 计划」后的页面](../images/zh/welcome-model-chatgpt.png)

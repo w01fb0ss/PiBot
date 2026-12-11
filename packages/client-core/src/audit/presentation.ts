@@ -125,6 +125,7 @@ const kindGroups: Record<AuditKind, readonly [AuditGroup, ...AuditGroup[]]> = {
   "file.sent": ["file"],
   "file.read": ["file"],
   "file.revealed": ["file"],
+  "file.trashed": ["file"],
   "web.fetched": ["web"],
   "image.loaded": ["web"],
   "image.started": ["web"],
@@ -614,6 +615,8 @@ export function auditSummary(
       return auditOperation({ ...detail, toolName: "read_file" }, t);
     case "file.revealed":
       return auditOperation({ ...detail, toolName: "reveal_in_folder" }, t);
+    case "file.trashed":
+      return auditOperation({ ...detail, toolName: "trash_file" }, t);
     case "web.fetched":
       return auditOperation({ ...detail, toolName: "web_fetch", target: detail.domain }, t);
     case "grant.created":
@@ -654,6 +657,17 @@ export function auditSummary(
     case "browser.user_opened":
       return t("botBrowser.audit.userOpened", { domain: detail.domain ?? "—" });
     case "browser.user_browser":
+      if (
+        detail.browserAction === "keys" ||
+        detail.browserAction === "upload" ||
+        detail.browserAction === "wait_request" ||
+        detail.browserAction === "type_trusted"
+      )
+        return t("botBrowser.audit.userBrowserDebugger", {
+          browser: USER_BROWSER_NAMES[detail.browser ?? ""] ?? "browser",
+          domain: detail.domain ?? "—",
+          purpose: t(`botBrowser.audit.debuggerPurpose.${detail.browserAction}`),
+        });
       return t("botBrowser.audit.userBrowser", {
         browser: USER_BROWSER_NAMES[detail.browser ?? ""] ?? "browser",
         domain: detail.domain ?? "—",
@@ -757,8 +771,12 @@ export function auditSummary(
       });
     case "topic.model_override":
     case "group.task.model_override":
-      return detail.reasonCode === "clear"
-        ? t("audit.summary.modelOverride.clear")
+      if (detail.reasonCode === "clear") return t("audit.summary.modelOverride.clear");
+      return detail.thinkingLevel
+        ? t("audit.summary.modelOverride.setThinking", {
+            model: safeAuditText(detail.modelId),
+            level: t(`models.thinking.${detail.thinkingLevel}`),
+          })
         : t("audit.summary.modelOverride.set", { model: safeAuditText(detail.modelId) });
     case "group.task.quiet":
       return t("audit.summary.group.task.quiet");
@@ -990,6 +1008,7 @@ function recordOutcome(entry: AuditEntry, t: T): AuditOutcome {
     entry.kind === "file.written" ||
     entry.kind === "file.read" ||
     entry.kind === "file.revealed" ||
+    entry.kind === "file.trashed" ||
     entry.kind === "web.fetched"
   )
     return { text: t("activity.done"), tone: "muted" };

@@ -2,6 +2,7 @@ import { ChatFontSizeSchema } from "@pibot/protocol";
 import { useNavigation, useRpc, useSettings } from "@pibot/renderer-kit";
 import { Avatar, Button, type IconName, IconTile, SegmentedControl, type Tone } from "@pibot/ui";
 import { useState } from "react";
+import { languageSegmentControl } from "../settings/language-options.ts";
 import { AboutYouMenuItem } from "./AboutYouMenuItem.tsx";
 import { AppDialog } from "./AppDialog.tsx";
 import { AboutPanel, FeedbackPanel, openWebsite } from "./AppPanels.tsx";
@@ -21,9 +22,17 @@ const marks: Record<Panel, { icon: IconName; tone: Exclude<Tone, "neutral" | "re
   updates: { icon: "refresh", tone: "green" },
 };
 export function AppMenu() {
-  const { t, settings, update } = useSettings(),
+  const { t, language, settings, update, availableLanguagePacks = [] } = useSettings(),
     { peer } = useRpc(),
     { openSettings } = useNavigation();
+  const languageControl = languageSegmentControl({
+    setting: settings?.language,
+    resolvedLanguage: language,
+    packs: availableLanguagePacks,
+    systemLabel: t("language.system"),
+    zhLabel: t("language.zh"),
+    enLabel: t("language.en"),
+  });
   const [menu, setMenu] = useState<{ opener: HTMLElement; x: number; y: number }>(),
     [panel, setPanel] = useState<MenuPanel>(),
     [failed, setFailed] = useState(false);
@@ -78,12 +87,9 @@ export function AppMenu() {
               <SegmentedControl
                 label={t("language.label")}
                 disabled={!peer}
-                value={settings?.language ?? "system"}
-                options={(["system", "zh", "en"] as const).map((value) => ({
-                  value,
-                  label: t(`language.${value}`),
-                }))}
-                onValueChange={(language) => void update({ language })}
+                value={languageControl.value}
+                options={languageControl.options}
+                onValueChange={(next) => void update({ language: next })}
               />
             </div>
             <div className={styles.pref}>

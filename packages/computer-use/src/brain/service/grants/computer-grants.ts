@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { LocalToolCall } from "@pibot/agent";
-import type { ComputerRunContext } from "@pibot/brain/kit";
+import type { ComputerInput, ComputerRunContext } from "@pibot/brain/kit";
 import {
   abortable,
   allowedByYolo,
@@ -29,6 +29,7 @@ import {
   ComputerGrantsRepo,
 } from "@pibot/storage";
 import type { ComputerContext } from "../../context.ts";
+import { browserAppGuard } from "../run/computer-browser-guard.ts";
 import { type ComputerRun, ComputerRuns } from "../run/computer-runs.ts";
 import {
   cardPayload,
@@ -106,7 +107,8 @@ const IDENTITY_UNAVAILABLE =
  * listed or resolved, so without this the model was told to try other names and every try failed.
  */
 const PERMISSION_MISSING =
-  "这台电脑还没给 Pi Bot 打开「辅助功能」和「屏幕录制」权限，所以不能操作电脑。不要换应用名重试；请告诉用户到「设置 › 操作电脑」按提示在系统设置里打开这两项，打开后再继续 / Pi Bot does not have Accessibility and Screen Recording permission on this computer, so it cannot operate apps. Do not retry with other app names; ask the user to open Settings › Computer use and turn both on in System Settings as prompted, then continue";
+  "这台电脑还没给 Pi Bot 打开「辅助功能」和「屏幕录制」权限，所以不能操作电脑。不要换应用名重试；请告诉用户到「设置 › 操作电脑」按提示在系统设置里打开这两项，打开后再继续；如果系统设置里 Pi Bot 已经是打开的（更新后系统可能还记着旧版的授权），请用户在那个列表里选中 Pi Bot 点「−」移除，再点「+」加回来，回来再试（屏幕录制可能还要重新打开 Pi Bot） / " +
+  "Pi Bot does not have Accessibility and Screen Recording permission on this computer, so it cannot operate apps. Do not retry with other app names; ask the user to open Settings › Computer use and turn both on in System Settings as prompted, then continue. If Pi Bot is already on there (after an update macOS may still remember the old version's permission), ask them to select Pi Bot in that list, click − to remove it, click + to add it back, then try again (Screen Recording may also need Pi Bot reopened)";
 const BLOCKED =
   "该应用在不能操作的应用名单里，请换办法 / This app is on the do-not-operate list; use another approach";
 const IDENTITY_LIST_LOADING =
@@ -270,6 +272,15 @@ export class ComputerGrantService implements ComputerGrantGate {
     signal.throwIfAborted();
     const ids = apps.map((app) => app.id);
     if (this.blocked(ids)) return deny(BLOCKED);
+    // Before any card: asking the person to allow computer use on a browser and then refusing
+    // the step in favour of the extension would waste their approval.
+    const extensionFirst = await browserAppGuard(
+      this.local,
+      context,
+      { tool: call.tool, args: { ...call.input, app: ids[0] ?? "" } } as ComputerInput,
+      signal,
+    );
+    if (extensionFirst) return deny(extensionFirst, "computer_browser_extension_first");
     const groupId = this.local.permissionScope(context);
     context.permissionGroupId = groupId;
     const restriction = this.local.connectionRestriction(context, call.tool, ids);

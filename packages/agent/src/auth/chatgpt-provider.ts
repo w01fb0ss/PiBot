@@ -118,7 +118,13 @@ export function chatGPTPlanFromCodex(
   // 400 "Unsupported parameter: prompt_cache_retention" (owner, r6, 2026-11-15). The same
   // omissions as pi's isChatGPTSignIn, stated as compat: no cache retention/options, no
   // max_output_tokens, no configuration_update items. Pi Bot never sends temperature for chat.
+  // Also set supportsStrictMode: true so pi's openai-responses route explicitly sends strict: false
+  // on non-strict tools (matching openai.json). openai-codex.json omits this flag because the Codex
+  // route defaults it to true, whereas openai-responses defaults it to false and omits `strict`,
+  // letting OpenAI's Responses API auto-enable strict mode on flat schemas and force models to
+  // fabricate optional fields.
   const signInCompat = {
+    supportsStrictMode: true,
     supportsLongCacheRetention: false,
     supportsExplicitPromptCacheMode: false,
     supportsMaxOutputTokens: false,

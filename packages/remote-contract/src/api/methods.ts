@@ -120,6 +120,11 @@ export const RemoteMethods = {
         groupEvidence: z.literal(1).optional(),
         // The phone reads memory layers (`layer`, `referenceCount`, graph `reference`).
         memoryLayers: z.literal(1).optional(),
+        // The phone knows the `chat.compaction` event; an older one would reject a whole resume.
+        compactionParts: z.literal(1).optional(),
+        // The phone reads a task's `inheritedModelOverride` and an audit entry's `thinkingLevel`;
+        // an older phone's strict schemas would reject a task list or audit page carrying them.
+        inheritedModels: z.literal(1).optional(),
       })
       .optional(),
     result: z.strictObject({

@@ -98,6 +98,28 @@ interface BrowserNamespace {
     setBadgeText(options: { text: string; tabId?: number }): Promise<void>;
     setBadgeBackgroundColor(options: { color: string; tabId?: number }): Promise<void>;
   };
+  /** Chrome and Edge only (the "debugger" permission); Firefox has no such namespace. */
+  debugger?: {
+    attach(target: { tabId: number }, version: string): Promise<void>;
+    detach(target: { tabId: number }): Promise<void>;
+    sendCommand(
+      target: { tabId: number },
+      method: string,
+      params?: Record<string, unknown>,
+    ): Promise<unknown>;
+    onEvent: {
+      addListener(
+        listener: (
+          source: { tabId?: number },
+          method: string,
+          params?: Record<string, unknown>,
+        ) => void,
+      ): void;
+    };
+    onDetach: {
+      addListener(listener: (source: { tabId?: number }, reason: string) => void): void;
+    };
+  };
   scripting: {
     executeScript(options: { target: { tabId: number }; files: string[] }): Promise<unknown[]>;
   };

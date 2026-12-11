@@ -1,4 +1,5 @@
 // Present downloads inside the existing card grid without inventing pre-install role details.
+import { pickLocalized, toIntlLocale } from "@pibot/i18n";
 import type { BuiltinRoleView, RoleCatalogEntry } from "@pibot/protocol";
 import { avatarColors, avatarEyes, avatarShapes, useT } from "@pibot/renderer-kit";
 import { Avatar, GroupAvatar, Icon } from "@pibot/ui";
@@ -11,7 +12,7 @@ export function CatalogRefresh({ cloud }: { cloud: RoleCatalogBrowser }) {
   if (cloud.state?.status === "untrusted") return null;
   const date = cloud.state?.checkedAt;
   const time = date
-    ? new Date(date).toLocaleString(cloud.language, {
+    ? new Date(date).toLocaleString(toIntlLocale(cloud.language), {
         month: "short",
         day: "numeric",
         hour: "2-digit",
@@ -78,8 +79,12 @@ export function CatalogCard({
   const t = useT();
   const pending = cloud.busy === `${entry.kind}:${entry.id}`;
   const update = entry.bundled !== null || entry.installed !== null;
-  const title = entry.title?.[cloud.language] ?? entry.name[cloud.language];
-  const summary = entry.summary?.[cloud.language] ?? entry.description[cloud.language];
+  const title = entry.title
+    ? pickLocalized(entry.title, cloud.language)
+    : pickLocalized(entry.name, cloud.language);
+  const summary = entry.summary
+    ? pickLocalized(entry.summary, cloud.language)
+    : pickLocalized(entry.description, cloud.language);
   const avatar = entry.avatar;
   const blurb = pending
     ? "builtin.cloud.downloading"
@@ -108,7 +113,9 @@ export function CatalogCard({
             <Avatar
               key={member.id}
               size={20}
-              label={member.defaultBotName?.[cloud.language] ?? ""}
+              label={
+                member.defaultBotName ? pickLocalized(member.defaultBotName, cloud.language) : ""
+              }
               shape={
                 avatarShapes.includes(member.avatar?.shape as (typeof avatarShapes)[number])
                   ? (member.avatar?.shape as (typeof avatarShapes)[number])
@@ -132,7 +139,7 @@ export function CatalogCard({
       ) : avatar ? (
         <Avatar
           size={32}
-          label={entry.defaultBotName?.[cloud.language] ?? ""}
+          label={entry.defaultBotName ? pickLocalized(entry.defaultBotName, cloud.language) : ""}
           shape={
             avatarShapes.includes(avatar.shape as (typeof avatarShapes)[number])
               ? (avatar.shape as (typeof avatarShapes)[number])

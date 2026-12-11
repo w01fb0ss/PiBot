@@ -161,6 +161,7 @@ export async function verifyMacPackage(
     readFileSync(join(resources, "icon.icns")),
     readFileSync(join(desktop, "build/icon.icns")),
   );
+  assert(existsSync(join(resources, "app-update.yml")), "Missing app-update.yml");
   accessSync(join(resources, "bin", "rg"), constants.X_OK);
   verifyCodeMapGrammars(join(resources, "wasm", "codemap"));
   for (const name of ["web-tree-sitter.wasm", "tree-sitter-bash.wasm"])

@@ -54,6 +54,7 @@ export interface PreparedToolView {
       scriptInterpreters?: readonly string[];
     };
     outsideWrites?: string[];
+    outsideWriteRoots?: string[];
   };
   boundary?: WorkspaceSnapshot;
   patchPaths?: string[];
@@ -114,20 +115,27 @@ export interface ToolResult {
   isError?: boolean;
 }
 
+/** A snapshot ref, or a role/name/text target resolved to one against a fresh snapshot. */
+export type BrowserElement = {
+  ref?: string;
+  target?: import("@pibot/protocol-base").BrowserTarget;
+};
 export type BrowserToolInput =
   | { tool: "browser_network"; args: import("@pibot/protocol-base").BrowserNetworkQuery }
   | { tool: "browser_request"; args: import("@pibot/protocol-base").BrowserRequest }
   | { tool: "browser_secret"; args: import("@pibot/protocol-base").BrowserSecret }
   | { tool: "browser_diagnostics"; args: { tab?: string; after?: number; limit?: number } }
   | { tool: "browser_inspect"; args: { tab?: string; ref: string; documentId?: string } }
-  | { tool: "browser_open"; args: { url: string; newTab?: boolean } }
+  | { tool: "browser_open"; args: { url: string; newTab?: boolean; userBrowser?: boolean } }
   | { tool: "browser_snapshot"; args: { tab?: string; maxChars?: number } }
   | { tool: "browser_click"; args: import("@pibot/protocol-base").BrowserClick }
   | {
       tool: "browser_type";
-      args: { ref: string; text: string; submit?: boolean; tab?: string };
+      args: BrowserElement & { text: string; submit?: boolean; tab?: string };
     }
-  | { tool: "browser_select"; args: { ref: string; value: string; tab?: string } }
+  | { tool: "browser_select"; args: BrowserElement & { value: string; tab?: string } }
+  | { tool: "browser_keys"; args: BrowserElement & { keys: string[]; tab?: string } }
+  | { tool: "browser_upload"; args: BrowserElement & { paths: string[]; tab?: string } }
   | {
       tool: "browser_scroll";
       args: { direction: "up" | "down" | "left" | "right"; amount?: number; tab?: string };
@@ -151,7 +159,7 @@ export type BrowserToolInput =
   | {
       tool: "browser_wait";
       args: {
-        for: "load" | "text" | "ref";
+        for: "load" | "text" | "ref" | "request";
         value?: string;
         timeoutMs?: number;
         tab?: string;
@@ -257,6 +265,10 @@ export interface ToolRuntime {
     input: { path: string; allowedRoots: string[] },
     signal: AbortSignal,
   ) => Promise<void>;
+  readonly trashPath?: (
+    input: { path: string; allowedRoots: string[] },
+    signal: AbortSignal,
+  ) => Promise<{ trashed: true }>;
   readonly browser?: BrowserToolPort;
 
   redact(text: string): string;
@@ -416,6 +428,7 @@ export interface ToolRuntime {
     }[],
   ): void;
   auditRevealed(fields: AuditDetail & { path: string }): void;
+  auditTrashed(fields: AuditDetail & { path: string }): void;
   postWrite(call: ToolCallView, signal: AbortSignal): Promise<string | undefined>;
   afterEdit(root: string, path: string, signal: AbortSignal): Promise<unknown>;
   markSkillUsed(path: string): string | undefined;

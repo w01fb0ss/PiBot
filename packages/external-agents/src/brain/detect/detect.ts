@@ -17,7 +17,12 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, delimiter as posixDelimiter, relative, win32 } from "node:path";
-import { AGENTS, type CustomAgent, type KnownAgentId } from "@pibot/external-agents-contract";
+import {
+  AGENTS,
+  type AgentDescriptor,
+  type CustomAgent,
+  type KnownAgentId,
+} from "@pibot/external-agents-contract";
 import { type LaunchDeps, launchAgent } from "../acp/launch.ts";
 
 /** Cursor took 3.3 s alone on an idle Mac (2026-11-14) and timed out at 10 s while the app ran. */
@@ -93,10 +98,14 @@ async function commonDirs(
   ];
 }
 
-/** First match of `names` on PATH, then in the common folders, as the resolved program path. */
+/**
+ * First match of `names` on PATH, then in the common folders, as the resolved program path.
+ * `accept` maps a match to the path to use, or refuses it (the next match is tried).
+ */
 export async function findOnPath(
   names: readonly string[],
   deps: Pick<LaunchDeps, "env" | "platform" | "dataDir" | "userHome">,
+  accept: (path: string) => Promise<string | undefined> = async (path) => path,
 ): Promise<string | undefined> {
   const env = Object.fromEntries(
     Object.entries(deps.env).map(([key, value]) => [key.toUpperCase(), value]),
@@ -122,14 +131,78 @@ export async function findOnPath(
     // Only stats: every candidate at once, then the first one in search order wins.
     const candidates = dirs.flatMap((dir) => extensions.map((ext) => join_(dir, `${name}${ext}`)));
     const found = await Promise.all(candidates.map((path) => executable(path, deps.platform)));
-    // Never treat something inside Pi Bot's own data as the user's agent.
-    const hit = found.find(
-      (path) =>
-        path && !inside(dataDir, path, deps.platform) && !inside(deps.dataDir, path, deps.platform),
-    );
-    if (hit) return hit;
+    for (const path of found) {
+      // Never treat something inside Pi Bot's own data as the user's agent.
+      if (
+        !path ||
+        inside(dataDir, path, deps.platform) ||
+        inside(deps.dataDir, path, deps.platform)
+      )
+        continue;
+      const accepted = await accept(path);
+      if (accepted) return accepted;
+    }
   }
   return undefined;
+}
+
+type NodePackage = NonNullable<AgentDescriptor["nodePackage"]>;
+
+/** The package folder of an entry script (`<root>/<bin>`), compared by path segments. */
+function packageRoot(entry: string, bin: string, platform: string) {
+  const parts = entry.split(platform === "win32" ? /[\\/]/ : /\//);
+  const tail = bin.split("/");
+  if (parts.length <= tail.length) return undefined;
+  const ends = tail.every((part, index) => parts[parts.length - tail.length + index] === part);
+  if (!ends) return undefined;
+  // Cut by length (the separators are one character each) so a drive or UNC prefix stays intact.
+  return entry.slice(0, entry.length - bin.length - 1) || undefined;
+}
+
+/** The package's own name and version, or undefined when the folder is not that package. */
+async function packageVersion(root: string, pkg: NodePackage, platform: string) {
+  const file = platform === "win32" ? win32.join(root, "package.json") : join(root, "package.json");
+  try {
+    const parsed = JSON.parse(await readFile(file, "utf8")) as {
+      name?: unknown;
+      version?: unknown;
+    };
+    if (parsed.name !== pkg.name) return undefined;
+    return typeof parsed.version === "string" && /^[0-9][0-9A-Za-z.+-]{0,60}$/.test(parsed.version)
+      ? parsed.version
+      : "";
+  } catch {
+    // No readable package.json there: not an install of this package.
+    return undefined;
+  }
+}
+
+/**
+ * The entry script of an npm-published agent, or undefined when the command found is some other
+ * program of the same name. macOS / Linux: the resolved command is the entry itself (npm, pnpm
+ * and the Node managers link it). Windows: an npm `.cmd` shim with the package beside it.
+ */
+async function nodePackageEntry(command: string, pkg: NodePackage, platform: string) {
+  const entry =
+    platform === "win32"
+      ? /\.cmd$/i.test(command)
+        ? win32.join(
+            win32.dirname(command),
+            "node_modules",
+            ...pkg.name.split("/"),
+            ...pkg.bin.split("/"),
+          )
+        : undefined
+      : command;
+  const root = entry && packageRoot(entry, pkg.bin, platform);
+  if (!entry || !root || (await packageVersion(root, pkg, platform)) === undefined)
+    return undefined;
+  return (await stat(entry).then(
+    (info) => info.isFile(),
+    () => false,
+  ))
+    ? entry
+    : undefined;
 }
 
 /** Resolves a custom agent's command: an absolute program, or a bare name on PATH. */
@@ -288,6 +361,13 @@ async function npmShimVersion(agentId: KnownAgentId, program: string) {
   }
 }
 
+/** An npm-published agent's version, from its package.json beside the entry; nothing is started. */
+async function nodePackageVersion(agentId: KnownAgentId, entry: string, platform: string) {
+  const pkg = AGENTS.find((agent) => agent.id === agentId)?.nodePackage;
+  const root = pkg && packageRoot(entry, pkg.bin, platform);
+  return (pkg && root && (await packageVersion(root, pkg, platform))) || undefined;
+}
+
 /** The version without a process where the path says it, else the cached or sandboxed probe. */
 export async function agentVersion(
   deps: LaunchDeps,
@@ -299,6 +379,7 @@ export async function agentVersion(
 ) {
   const fromPath =
     versionFromPath(agentId, program) ??
+    (await nodePackageVersion(agentId, program, deps.platform)) ??
     (deps.platform === "win32" ? await npmShimVersion(agentId, program) : undefined);
   if (fromPath) return fromPath;
   const key = await VersionCache.key(program).catch(() => undefined);
@@ -312,5 +393,11 @@ export async function agentVersion(
 
 export async function findAgentProgram(id: KnownAgentId, deps: LaunchDeps) {
   const descriptor = AGENTS.find((agent) => agent.id === id);
-  return descriptor ? findOnPath(descriptor.commands, deps) : undefined;
+  if (!descriptor) return undefined;
+  const pkg = descriptor.nodePackage;
+  return findOnPath(
+    descriptor.commands,
+    deps,
+    pkg ? (path) => nodePackageEntry(path, pkg, deps.platform) : undefined,
+  );
 }

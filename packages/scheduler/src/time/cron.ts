@@ -56,6 +56,19 @@ export class CronInputError extends Error {
   }
 }
 
+const MAX_DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+// cron-parser only rejects impossible day/month combinations when a single month is listed;
+// multi-month expressions such as `0 9 31 4,6,9,11 *` parse and later hit its iteration limit.
+function hasReachableCalendarDay(sequence: ReturnType<typeof CronExpressionParser.parse>) {
+  // Restricted day-of-week combines with day-of-month via OR, so every month still matches.
+  if (!sequence.fields.dayOfWeek.isWildcard) return true;
+  const minDay = Math.min(...sequence.fields.dayOfMonth.values.map(Number));
+  return sequence.fields.month.values.some(
+    (month) => (MAX_DAYS_IN_MONTH[Number(month) - 1] ?? 0) >= minDay,
+  );
+}
+
 export async function validateCron(
   expr: string,
   timezone: string,
@@ -73,6 +86,14 @@ export async function validateCron(
   const sequence = (() => {
     try {
       return CronExpressionParser.parse(expr, { tz: timezone, currentDate: new Date(now) });
+    } catch {
+      throw new CronInputError("invalid_cron");
+    }
+  })();
+  if (!hasReachableCalendarDay(sequence)) throw new CronInputError("invalid_cron");
+  const first = (() => {
+    try {
+      return sequence.next().getTime();
     } catch {
       throw new CronInputError("invalid_cron");
     }
@@ -96,7 +117,7 @@ export async function validateCron(
     Number(minutes[0]) -
     Number(minutes.at(-1));
   if (midnightGap * 60000 < minimum) {
-    let previous = sequence.next().getTime();
+    let previous = first;
     for (let n = 0; n < 300000; n++) {
       signal.throwIfAborted();
       const next = sequence.next().getTime();
@@ -109,7 +130,7 @@ export async function validateCron(
   }
   await validateClockTransitions(expr, timezone, minimum, signal, now);
   signal.throwIfAborted();
-  return nextCron(expr, timezone, now);
+  return first;
 }
 
 async function validateClockTransitions(

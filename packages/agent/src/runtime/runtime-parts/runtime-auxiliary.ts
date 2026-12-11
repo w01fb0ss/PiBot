@@ -10,6 +10,7 @@ import { parsePersona, personaInstruction } from "../persona.ts";
 import { RequestAccounting } from "../request-observer.ts";
 import type { RuntimeContext } from "../runtime.ts";
 import { parseSkillDraft, skillDraftInstruction } from "../skill-draft.ts";
+import { createTranslateStringsOperation } from "./translate-strings-runtime.ts";
 
 export function createAuxiliaryOperations({
   auxiliaryModel,
@@ -24,6 +25,7 @@ export function createAuxiliaryOperations({
   | "draftSkill"
   | "draftMemories"
   | "quoteMemoryDraft"
+  | "translateStrings"
 > {
   return {
     async transformMessage(request) {
@@ -239,5 +241,6 @@ export function createAuxiliaryOperations({
     },
     quoteMemoryDraft: createMemoryDraftQuote({ buildRuntime, ...context }),
     draftMemories: createMemoryDraft({ buildRuntime, ...context }),
+    translateStrings: createTranslateStringsOperation({ auxiliaryModel, buildRuntime, ...context }),
   };
 }

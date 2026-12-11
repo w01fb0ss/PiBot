@@ -85,6 +85,7 @@ export function emitStep(
     phase,
     summary:
       state.result?.summary ??
+      state.progressSummary ??
       toolSummary(state.call, this.local.deps.redactor, this.local.deps.capabilityTools, (id) => {
         const apps = this.local.computerGrants.grantedApps?.(this.context.runId);
         const lower = id.toLowerCase();

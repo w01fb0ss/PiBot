@@ -40,7 +40,7 @@ const kernelGroups: Record<KernelGroup, { description: string; tools: readonly s
   // for opening a web page in Safari (maintainers 2026-11-14).
   computer: {
     description:
-      "操作电脑：桌面应用、界面树、截图与键鼠；网页用 Bot 浏览器（browser_open），不用它开 Safari / Chrome / Desktop apps, accessibility, screenshots and input; web pages go to the Bot browser (browser_open), not to Safari or Chrome through these tools",
+      "操作电脑：桌面应用、界面树、截图与键鼠；网页用 browser_open（用户点名自己的浏览器时加 userBrowser:true，插件不可用才用这些工具操作那个浏览器） / Desktop apps, accessibility, screenshots and input; web pages go to browser_open (userBrowser:true when the user names their own browser; these tools drive that browser only when the extension cannot)",
     tools: ["screenshot", "ui_tree", "ui_action", "pointer", "keys", "open_app", "open_file"],
   },
   skills: {
@@ -84,7 +84,7 @@ const kernelGroups: Record<KernelGroup, { description: string; tools: readonly s
   },
   browser: {
     description:
-      "浏览器截图、诊断、样式、选择框、下载，以及用用户在 Pi Bot 里保存的账号密码登录网站（browser_login，含两步登录，账号密码由工具自己填，Bot 看不到密码） / Browser screenshots, diagnostics, styles, selects, downloads, and logging in to a website with an account the user saved in Pi Bot (browser_login, two-step logins included; the tool fills the account and password itself and the Bot never sees the password)",
+      "浏览器截图、诊断、样式、选择框、快捷键、上传文件、下载，以及用用户在 Pi Bot 里保存的账号密码登录网站（browser_login，含两步登录，账号密码由工具自己填，Bot 看不到密码） / Browser screenshots, diagnostics, styles, selects, shortcut keys, file uploads, downloads, and logging in to a website with an account the user saved in Pi Bot (browser_login, two-step logins included; the tool fills the account and password itself and the Bot never sees the password)",
     tools: [
       "browser_screenshot",
       "browser_network",
@@ -93,6 +93,8 @@ const kernelGroups: Record<KernelGroup, { description: string; tools: readonly s
       "browser_diagnostics",
       "browser_inspect",
       "browser_select",
+      "browser_keys",
+      "browser_upload",
       "browser_download_list",
       "browser_login",
     ],

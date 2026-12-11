@@ -15,7 +15,7 @@ export const OFFICE_FAILURES = {
   office_checkpoint_unavailable:
     "无法为当前版本保留检查点；未覆盖原件 / A checkpoint for this revision could not be retained; the original was not replaced",
   office_changed:
-    "文档版本已变化，请重新读取后编辑 / The document changed; read it again before editing",
+    "文档版本已变化：先不带 expectedRevision 从头（offset 0）重新读取，再用新的 revision 继续读或重试编辑 / The document changed: read it again from offset 0 without expectedRevision, then continue or retry the edit with the new revision",
   office_file_in_use:
     "文件正被别的程序打开，关掉后再试或另存 / The file is open in another program. Close it and try again, or save a copy",
   office_busy: "文档处理繁忙，请稍后重试 / Office processing is busy; try again later",

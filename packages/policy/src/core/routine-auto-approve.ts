@@ -1,8 +1,10 @@
+import { SECRET_ROUTINE_GRANT_MATCHED } from "../secrets/secret-use.ts";
 import {
   BOT_SEND_CONFIRMATION_REASON,
   GIT_CONFIGURATION_CONFIRMATION_REASON,
   GIT_HOOK_CONFIRMATION_REASON,
   GIT_HOOKS_PATH_CONFIRMATION_REASON,
+  LANGUAGE_PACK_CONFIRM,
   OUTSIDE_WRITE_REASON,
   PRIVATE_NETWORK_REASON,
   SETTINGS_SECURITY_CONFIRM,
@@ -44,6 +46,7 @@ const HARD_LIMIT_ASK_REASONS = new Set<string>([
   "paid_generation_confirmation",
   "video_generation_confirmation",
   SETTINGS_SECURITY_CONFIRM,
+  LANGUAGE_PACK_CONFIRM,
   PI_REPAIR_CONFIRM,
   ACP_CREATE_CONFIRM,
   "browser_sensitive_confirmation",
@@ -80,8 +83,9 @@ export interface RoutineAutoApproveOptions {
  * - Every `deny` result (sudo/privilege escalation, protected paths, Pi Bot self data / secrets /
  *   other Bots, cloud metadata, local network, blocked apps, `permission_never`) stays `deny`.
  * - Hard limits (`danger`, strict sandbox / outside-sandbox, outside-workspace writes, user sends,
- *   paid generation, secrets, computer use, memory, settings security, git hooks/config, always-ask
- *   connectors) ALWAYS remain `ask` and never auto-approve.
+ *   paid generation, secrets (unless the routine's own token grants cover every use), computer
+ *   use, memory, settings security, git hooks/config, always-ask connectors) ALWAYS remain `ask`
+ *   and never auto-approve.
  * - Commands require an active sandbox (`isolated: true`), except ordinary Windows commands when
  *   the user explicitly acknowledged the Windows no-sandbox warning for this routine.
  */
@@ -101,7 +105,10 @@ export function applyRoutineAutoApprove(
     result.risk === "danger" ||
     (result.category as string | undefined) === "computer" ||
     (result.category as string | undefined) === "memory" ||
-    (result.secretUses?.length ?? 0) > 0 ||
+    // Tokens stay a hard limit unless every one matched this routine's own token grant; a Bot's
+    // chat grant never stands in for the routine.
+    ((result.secretUses?.length ?? 0) > 0 &&
+      !result.explanation.some((step) => step.code === SECRET_ROUTINE_GRANT_MATCHED)) ||
     HARD_LIMIT_ASK_REASONS.has(result.reason) ||
     // Never looser than a conversation's YOLO: whatever YOLO keeps asking, this keeps asking
     // too, including reasons added after this list was written.

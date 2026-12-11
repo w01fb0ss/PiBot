@@ -36,6 +36,7 @@ A group also has its own working folder, **The group's own folder** by default. 
 - A development plan can assign the broad change check to one step. Testers run the requirement-specific cases independently and consult the broad check record for the same changes. When a delivery check blocks a step, steps with independent inputs can continue.
 - The top of the group shows "Automatic rounds: N / M": when Bots have replied to each other that many times, they stop and wait for you; a new message from you resets the count. The **Pause automatic conversation** switch next to it is the same as the **Pause** button described below (see [Pause and continue](#pause-and-continue)).
 - Each member's run can be stopped on its own ("Stop this run by …").
+- **Model and thinking level**: by default every member uses its own model and thinking level (**Use each member's model**, **Use each member's level**). The model control at the top of the group, after the folder name, sets one model and thinking level for everyone in this group topic only. In the tasks panel, a task's details have **Step model** and **Thinking level for this step** for that one step. Other topics and the members' own chats aren't affected.
 
 ![Group chat](../images/en/group-chat.png)
 
@@ -48,13 +49,14 @@ Click **Tasks** at the top of the group to open the tasks panel:
 - **Current plan**: a timeline of the steps with who does each one, what it is for, its deliverables and checks; steps that run at the same time are grouped together. The progress below shows whether each step is in progress, waiting, needs you, passed or failed, and how much has been spent.
 - **Main tasks** and **Child tasks**: who is doing what, and whether it's in progress or waiting for you.
 - When a step is waiting for a background command or automatic continuation, open its task details to see the command, elapsed time, and output. Pi Bot picks up the result when the command ends.
+- Each finished step lists the files it delivered under its row; click one to open it. Files from a step working in its own workspace appear once they're merged. The phone shows the file names in the step details.
 - Written files appear in the deliverables list first. Pi Bot checks the handoff and schedules downstream steps once the current step's background checks and follow-up work finish.
 - The process exit code describes the whole command. For checks run inside a wrapper script or pipeline, verify the check's result in the output.
 - **Finished tasks**.
 - **Usage this time**: tools, model requests, run time and cost across all runs in this round (with a note when some requests have no pricing).
 - **Group plan history**: earlier execution plans.
 
-For complex work the coordinator first posts an **Execution plan** card: who does each step, which steps depend on which, which can run at the same time, the deliverables, the output folder (with a one-click **Open folder** button), and an estimated cost. Click **Start** to run it, or **Modify** to say what to change and send it back to the coordinator. When the plan finishes, its output files are posted directly in the group chat; review screenshots open on both desktop and phone and support drawing black-out masks before export.
+For complex work the coordinator first posts an **Execution plan** card: who does each step, which steps depend on which, which can run at the same time, the deliverables, the output folder (with a one-click **Open folder** button), and an estimated cost. Click **Start** to run it, or **Modify** to say what to change and send it back to the coordinator. The coordinator can name a step's owner by member name; if a name doesn't match exactly one member, it gets the member list and picks again before the plan is shown. When the plan finishes, its output files are posted directly in the group chat; review screenshots open on both desktop and phone and support drawing black-out masks before export.
 
 ![Group plan advancing step by step and posting output files directly in the chat](../images/en/group-plan-output.png)
 
@@ -92,6 +94,7 @@ Click the group name to open its profile panel, with Profile, Topics, Skills, Pe
 - **Members**: see members and add another Bot. Members' private chats are unaffected.
 - **Used folders**, **Run limits (including the cost cap)**.
   - Open **Limits for the next run** to view or edit the group's budget. The defaults are 4 hours of active execution, 800 model requests, 4,000 tool calls, and 50 million tokens. Existing groups keep their saved budgets. Use **Restore defaults** to apply the new values.
+  - When a group stops because it has used up its budget, **Adjust group budget** appears at the top of the group; it opens these run limits directly, ready to edit.
 - **Skills**: a group can have its own skill list.
 - **Permissions**: a group has its own permission scope, which can only narrow members' permissions, never widen them.
 - **Archive**: stops the group's tasks and keeps chats and files; restore it from Archived in the sidebar.

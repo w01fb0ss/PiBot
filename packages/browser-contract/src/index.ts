@@ -23,4 +23,5 @@ export type BrowserEventPayloads = {
 
 export * from "./api/extension.ts";
 export * from "./api/extension-status.ts";
+export * from "./api/keys.ts";
 export * from "./endpoints/catalog.ts";

@@ -45,6 +45,10 @@ $h = [IntPtr]([long]::Parse('${window.id}'))
 $targetThread = [PiBotWindow]::GetWindowThreadProcessId($h, [ref]$actualOwnerPid)
 if ($targetThread -eq 0 -or $actualOwnerPid -ne ${ownerPid}) { exit 1 }
 function Test-IsFront {
+  # ShowWindowAsync returns before the restore finishes: a window that is still minimized is not
+  # in front yet, or the action retried right after "bring to front" finds it minimized again.
+  for ($wait = 0; $wait -lt 30 -and [PiBotWindow]::IsIconic($h); $wait++) { Start-Sleep -Milliseconds 50 }
+  if ([PiBotWindow]::IsIconic($h)) { return $false }
   $fg = [PiBotWindow]::GetForegroundWindow()
   if ($fg -eq $h) { return $true }
   if ($fg -eq [IntPtr]::Zero) { return $false }
@@ -108,7 +112,9 @@ for ($attempt = 0; $attempt -lt 2; $attempt++) {
         "-EncodedCommand",
         Buffer.from(script, "utf16le").toString("base64"),
       ],
-      { timeout: 8000, windowsHide: true, signal, maxBuffer: 16 * 1024 },
+      // A cold PowerShell alone took tens of seconds on a busy machine; the user already chose to
+      // bring the window forward, so waiting is better than failing the step.
+      { timeout: 30_000, windowsHide: true, signal, maxBuffer: 16 * 1024 },
       (error) => {
         if (error)
           reject(

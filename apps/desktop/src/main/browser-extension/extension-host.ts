@@ -15,6 +15,8 @@ export class ExtensionHost {
   private sequence = 0;
   private closed = false;
   browser?: string;
+  /** The extension's own version from hello; decides which methods it understands. */
+  version?: string;
 
   constructor(
     private readonly send: (message: unknown) => Promise<void>,
@@ -31,12 +33,34 @@ export class ExtensionHost {
     return this.app?.toLowerCase().includes("citrolabs.ego") ? "ego" : this.browser;
   }
 
+  /**
+   * The browser the extension runs in, as precisely as known. The Chrome build says hello as
+   * "chrome" in Edge, Brave and other Chromium browsers too; on macOS the launching app tells
+   * them apart, elsewhere only the engine family is known (`exact: false`).
+   */
+  get identity():
+    | { browser: "chrome" | "edge" | "brave" | "chromium" | "firefox" | "ego"; exact: boolean }
+    | undefined {
+    if (!this.browser) return undefined;
+    if (this.browser === "firefox") return { browser: "firefox", exact: true };
+    const app = this.app?.toLowerCase() ?? "";
+    if (app.includes("citrolabs.ego")) return { browser: "ego", exact: true };
+    if (app.includes("edgemac")) return { browser: "edge", exact: true };
+    if (app.includes("brave")) return { browser: "brave", exact: true };
+    if (app.includes("chromium")) return { browser: "chromium", exact: true };
+    if (app.includes("com.google.chrome")) return { browser: "chrome", exact: true };
+    const hello = this.browser as "chrome" | "edge" | "chromium";
+    return { browser: hello, exact: false };
+  }
+
   get connected() {
     return !this.closed && this.browser !== undefined;
   }
 
   hello(payload: unknown) {
-    this.browser = ExtensionHelloSchema.parse(payload).browser;
+    const hello = ExtensionHelloSchema.parse(payload);
+    this.browser = hello.browser;
+    this.version = hello.version;
   }
 
   response(value: unknown) {

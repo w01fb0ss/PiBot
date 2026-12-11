@@ -24,11 +24,14 @@ function AgentCard({
   path,
   installUrl,
   state,
+  preview,
   onOpen,
 }: {
   agentId: KnownAgentId;
   name: string;
   meta: string;
+  /** Its vendor still calls it a preview. */
+  preview?: boolean;
   /** Where detection found the program (PATH or a common install folder). */
   path?: string | null;
   installUrl: string;
@@ -47,6 +50,7 @@ function AgentCard({
       )}
       <span className={styles.agentState}>
         {state === "installed" && <Chip tone="ok">{t("externalAgents.installed")}</Chip>}
+        {preview && <Chip tone="warn">{t("externalAgents.preview")}</Chip>}
         {state === "missing" && <Chip>{t("externalAgents.notInstalled")}</Chip>}
         {state === "missing" && (
           <a className={styles.link} href={installUrl} target="_blank" rel="noreferrer">
@@ -125,6 +129,7 @@ export function ExternalAgentsCategory() {
               agentId={descriptor.id}
               name={descriptor.name}
               installUrl={descriptor.installUrl}
+              preview={descriptor.preview}
               path={installed ? found?.program : undefined}
               meta={
                 installed

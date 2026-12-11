@@ -164,7 +164,7 @@ export const connectionsZh = {
   "connections.skill.editTitle": "编辑技能 · {name}",
   "connections.skill.editOne": "只改 {owner} 这一份；另外 {count} 份副本不变。",
   "connections.skill.inGroup": "{bot}（{group} 群里）",
-  "connections.skill.team": "随群模板带来",
+  "connections.skill.team": "随角色或群模板带来",
   "connections.skill.imported": "导入的",
   "connections.skill.from": "从 {tool} 带过来",
   "connections.skill.fromPackage": "来自插件包「{name}」",
@@ -361,7 +361,7 @@ export const connectionsEn: Record<keyof typeof connectionsZh, string> = {
   "connections.skill.editOne":
     "Only {owner}'s copy changes; the other {count} copies stay as they are.",
   "connections.skill.inGroup": "{bot} (in {group})",
-  "connections.skill.team": "From a group template",
+  "connections.skill.team": "From a role or group template",
   "connections.skill.imported": "Imported",
   "connections.skill.from": "Brought over from {tool}",
   "connections.skill.fromPackage": "From the plugin package “{name}”",

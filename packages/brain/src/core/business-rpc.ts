@@ -60,6 +60,9 @@ export const PI_SETTINGS_METHODS = [
   "browserExtension.setPreference",
   "conversations.yolo.get",
   "conversations.yolo.set",
+  "languagePacks.list",
+  "languagePacks.import",
+  "languagePacks.remove",
 ] as const;
 export type PiSettingsMethod = (typeof PI_SETTINGS_METHODS)[number];
 export type PiSettingsRpc = (

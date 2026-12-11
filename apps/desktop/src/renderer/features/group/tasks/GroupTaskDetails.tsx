@@ -79,7 +79,8 @@ export function GroupTaskDetails({
             <ModelOverrideControl
               peer={peer}
               kind="task"
-              category={bot.category ?? "chat"}
+              bot={bot}
+              inheritedOverride={task.inheritedModelOverride}
               override={task.modelOverride}
               save={async (override) => {
                 await peer.call("groups.taskModel.set", { taskId: task.id, override });

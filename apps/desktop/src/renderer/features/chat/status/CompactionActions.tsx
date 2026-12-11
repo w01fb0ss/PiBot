@@ -22,10 +22,14 @@ export function CompactionActions({
   const active = useRef<{ requestId: string; signal: AbortController } | undefined>(undefined);
   const successTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<"done" | "mechanical" | "failed" | "nothing">();
+  const [part, setPart] = useState<{ current: number; total: number }>();
+  const [result, setResult] = useState<"done" | "mechanical" | "failed" | "nothing" | "stopped">();
+  // Set when the person presses stop, so the rejection that follows reads as stopped, not failed.
+  const stopped = useRef(false);
   const cancel = useCallback(() => {
     const current = active.current;
     if (!current) return;
+    stopped.current = true;
     void peer
       .call("chat.compact.cancel", { botId, conversationId, requestId: current.requestId })
       .catch(() => {
@@ -46,13 +50,23 @@ export function CompactionActions({
     },
     [],
   );
+  useEffect(
+    () =>
+      peer.on("chat.compaction", (event) => {
+        if (event.requestId && event.requestId === active.current?.requestId)
+          setPart({ current: event.current, total: event.total });
+      }),
+    [peer],
+  );
   const compact = async (fork: boolean) => {
     if (active.current || disabled) return;
     clearTimeout(successTimer.current);
     successTimer.current = undefined;
     const current = { requestId: crypto.randomUUID(), signal: new AbortController() };
     active.current = current;
+    stopped.current = false;
     setPending(true);
+    setPart(undefined);
     setResult(undefined);
     try {
       const result = await peer.call(
@@ -80,7 +94,9 @@ export function CompactionActions({
         setResult(
           error instanceof RpcError && error.message === "session_unavailable"
             ? "nothing"
-            : "failed",
+            : stopped.current
+              ? "stopped"
+              : "failed",
         );
     } finally {
       if (active.current === current) {
@@ -93,7 +109,7 @@ export function CompactionActions({
     <div className={`${styles.notice} ${styles.band}`} data-tone="info" role="status">
       {pending ? (
         <>
-          {t("chat.compacting")}{" "}
+          {part ? t("chat.compactingPart", part) : t("chat.compacting")}{" "}
           <Button variant="ghost" onClick={cancel}>
             {t("chat.compactCancel")}
           </Button>
@@ -117,7 +133,9 @@ export function CompactionActions({
                 ? "chat.compactNothing"
                 : result === "failed"
                   ? "chat.compactFailed"
-                  : "chat.compactDone",
+                  : result === "stopped"
+                    ? "chat.compactStopped"
+                    : "chat.compactDone",
           )}
         </span>
       )}

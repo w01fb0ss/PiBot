@@ -1,4 +1,4 @@
-import { resolveLanguage } from "@pibot/i18n";
+import { resolveLanguage, toBuiltinLanguage } from "@pibot/i18n";
 import { openPushRoute, unbase64 } from "@pibot/link";
 import { getLocales } from "expo-localization";
 import * as Notifications from "expo-notifications";
@@ -35,7 +35,9 @@ export function installWakeTask() {
     if (!parsed.success || !(await Notifications.getPermissionsAsync()).granted) return;
     // The phone's chosen language, as the app shows it; "system" falls back to the locale.
     const runtime = await mobileOwner.acquire(() =>
-      resolveLanguage(readDisplayPrefs().language, getLocales()[0]?.languageTag ?? "en"),
+      toBuiltinLanguage(
+        resolveLanguage(readDisplayPrefs().language, getLocales()[0]?.languageTag ?? "en"),
+      ),
     );
     try {
       for (const device of runtime.getSnapshot().devices) {

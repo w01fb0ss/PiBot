@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { within } from "../core/paths.ts";
 import { ExecError } from "../core/types.ts";
+import { isRunTempNamespace } from "./sandbox-temp-items.ts";
 
 /**
  * External agents get their temp folder here, not under the brain's temp root: tools such as
@@ -49,9 +50,7 @@ export async function commandTempBoundary(
     for (const parent of parents)
       if (
         within(parent, root) &&
-        /^(?:pibot-(?:run|job)-|office-convert-[A-Za-z0-9]{6}$)/.test(
-          relative(parent, root).split(/[\\/]/)[0] ?? "",
-        ) &&
+        isRunTempNamespace(relative(parent, root).split(/[\\/]/)[0] ?? "") &&
         !(own && within(own, root))
       )
         throw new ExecError("outside_workplace", "profile_temp_namespace");

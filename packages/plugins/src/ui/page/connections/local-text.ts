@@ -1,7 +1,7 @@
+import { type Language, pickLocalized, toBuiltinLanguage } from "@pibot/i18n";
 import type { ConnectorTool } from "@pibot/plugins-contract/full";
 import { connectorsZh } from "@pibot/plugins-contract/i18n";
 
-type Language = "zh" | "en";
 type Translate = (key: keyof typeof connectorsZh) => string;
 
 const CJK = /[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/u;
@@ -16,13 +16,13 @@ export function localText(text: string | undefined, language: Language): string 
   if (!text) return "";
   const trimmed = text.trim();
   let at = trimmed.indexOf(" / ");
+  const isZh = toBuiltinLanguage(language) === "zh";
   while (at > 0) {
     const zh = trimmed.slice(0, at).trim();
     const en = trimmed.slice(at + 3).trim();
-    if (en && CJK.test(zh) && !CJK.test(en)) return language === "zh" ? zh : en;
+    if (en && CJK.test(zh) && !CJK.test(en)) return isZh ? zh : en;
     // "Example / 示例": the English half first, as some packages write it.
-    if (zh && en && !CJK.test(zh) && CJK.test(en) && !en.includes(" / "))
-      return language === "zh" ? en : zh;
+    if (zh && en && !CJK.test(zh) && CJK.test(en) && !en.includes(" / ")) return isZh ? en : zh;
     at = trimmed.indexOf(" / ", at + 3);
   }
   // "GitHub / GitHub": a name both languages share is written once.
@@ -106,5 +106,8 @@ export function toolDescription(
   tool: Pick<ConnectorTool, "description" | "displayDescription">,
   language: Language,
 ) {
-  return tool.displayDescription?.[language] ?? localText(tool.description, language);
+  return (
+    (tool.displayDescription ? pickLocalized(tool.displayDescription, language) : undefined) ??
+    localText(tool.description, language)
+  );
 }

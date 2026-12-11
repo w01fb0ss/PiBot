@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import {
   type BuiltinApp,
   type Connector,
@@ -18,6 +19,7 @@ import { ConnectorPanel } from "../page/ConnectorPanel.tsx";
 import { DrawerField, DrawerHero, SecretInput } from "../page/connections/DrawerParts.tsx";
 import styles from "../page/connections/drawer.module.css";
 import { guideLinkKey } from "../page/connections/local-text.ts";
+import { builtinAppDescription, builtinAppName } from "../page/presentation.ts";
 import { useConnectorAction } from "../shell/remote.ts";
 
 /**
@@ -76,7 +78,7 @@ export function AppSetup({
   const local = app.category === "local";
   // Widened on purpose: the rows follow whatever the default becomes.
   const confirmation = newConnectionDefaults.confirmationMode as Connector["confirmationMode"];
-  const name = app.name[language];
+  const name = builtinAppName(app, language, t);
   return (
     <ConnectorPanel
       title={t("connections.drawer.connectTitle", { name })}
@@ -100,7 +102,7 @@ export function AppSetup({
       <div className={styles.drawer}>
         <DrawerHero
           name={name}
-          note={app.description[language]}
+          note={builtinAppDescription(app, language, t)}
           chips={
             <>
               <Chip>{t("connections.drawer.chip.builtin")}</Chip>
@@ -116,8 +118,9 @@ export function AppSetup({
         {app.outsideSandbox === "always" && (
           <SettingsSection title={t("connectors.outsideSandbox.alwaysTitle")}>
             <SettingsLine tone="warn" dot="warn" role="status">
-              {app.outsideSandboxNotice?.[language] ??
-                t("connectors.outsideSandbox.alwaysFallback", { name })}
+              {app.outsideSandboxNotice
+                ? pickLocalized(app.outsideSandboxNotice, language)
+                : t("connectors.outsideSandbox.alwaysFallback", { name })}
             </SettingsLine>
           </SettingsSection>
         )}
@@ -138,7 +141,7 @@ export function AppSetup({
             <div className={styles.prep}>
               <IconTile icon="file" tone="amber" size="lg" />
               <div className={styles.prepText}>
-                <span>{mode.help[language]}</span>
+                <span>{pickLocalized(mode.help, language)}</span>
                 <a
                   className={styles.link}
                   href={mode.documentationUrl}
@@ -161,7 +164,7 @@ export function AppSetup({
                   value={modeId ?? ""}
                   options={app.modes.map((item) => ({
                     value: item.id,
-                    label: item.capability[language],
+                    label: pickLocalized(item.capability, language),
                   }))}
                   disabled={action.disabled}
                   onValueChange={(value) => {
@@ -237,7 +240,7 @@ export function AppSetup({
             label={t("connections.drawer.run")}
             note={[
               t(local ? "connections.drawer.run.builtin" : "connections.drawer.chip.remote"),
-              mode?.capability[language],
+              mode ? pickLocalized(mode.capability, language) : undefined,
             ]
               .filter(Boolean)
               .join(" · ")}

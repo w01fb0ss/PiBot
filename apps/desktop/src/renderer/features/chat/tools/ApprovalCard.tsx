@@ -15,6 +15,7 @@ import {
 } from "@pibot/client-core";
 import { ComputerApprovalCard, ComputerApprovalResult } from "@pibot/computer-use/ui";
 import { LoginApprovalCard } from "@pibot/credentials/ui";
+import { pickLocalized } from "@pibot/i18n";
 import { type Approval, isPiManagerCategory, type ToolCallRecord } from "@pibot/protocol";
 import {
   ApprovalExplanation,
@@ -189,7 +190,7 @@ function StandardApprovalCard({
   const modelOption = paused
     ? undefined
     : approval.modelOptions?.find((option) => option.id === modelOptionId);
-  const text = modelOption?.localized[language] ?? originalText;
+  const text = modelOption ? pickLocalized(modelOption.localized, language) : originalText;
   const originalModel = originalText.facts.find((fact) => fact.labelKey === "videoModel");
   const modelOptions =
     originalModel && !paused && approval.modelOptions?.length

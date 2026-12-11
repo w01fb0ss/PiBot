@@ -3,7 +3,7 @@ import { abortable } from "@pibot/brain/kit";
 import { RpcError, toRoutineRunView } from "@pibot/protocol";
 import { resolveOnceTime } from "@pibot/scheduler";
 import { PowerEventsRepo, transaction } from "@pibot/storage";
-import { RoutinePreauthRepo } from "../store/index.ts";
+import { RoutinePreauthRepo, RoutineSecretGrantsRepo } from "../store/index.ts";
 import {
   addRoutinePreauth,
   firstRunSummary,
@@ -143,6 +143,26 @@ export function registerRoutineRpc(handle: RegisterRpc, s: RoutineService) {
           s.audit("routine.preauth.revoked", s.repo.require(value.routineId), { preauthId: id });
       });
       s.changed();
+      return { ok: true as const };
+    }),
+  );
+  handle("routines.secretGrants.revoke", ({ id }) =>
+    mutate(async () => {
+      const repo = new RoutineSecretGrantsRepo(s.deps.db),
+        value = repo.get(id);
+      if (!value) throw new RpcError(-32602, "Unknown routine access token grant");
+      transaction(s.deps.db, () => {
+        if (repo.revoke(id))
+          s.audit("routine.preauth.revoked", s.repo.require(value.routineId), {
+            grantId: id,
+            category: "run_command",
+            // Name and value revision only; the value never reaches the audit log.
+            secretNames: [value.name],
+            revision: value.revision,
+            actor: "user",
+          });
+      });
+      s.changed(value.routineId);
       return { ok: true as const };
     }),
   );

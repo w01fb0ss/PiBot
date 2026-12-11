@@ -1,5 +1,49 @@
-import type { ClientIdentity, Provider } from "@earendil-works/pi-ai";
+import { randomUUID } from "node:crypto";
+import type { ClientIdentity, Provider, ProviderHeaders } from "@earendil-works/pi-ai";
 import { withAnthropicThreadPolicy } from "./anthropic-threads.ts";
+
+const OPENCODE_SESSION_HEADER = "x-opencode-session";
+const OPENCODE_HOST = "opencode.ai";
+
+function isOpenCodeTarget(model: { provider: string; baseUrl?: string }): boolean {
+  if (model.provider === "opencode" || model.provider === "opencode-go") return true;
+  if (!model.baseUrl) return false;
+  try {
+    return new URL(model.baseUrl).hostname === OPENCODE_HOST;
+  } catch {
+    return false;
+  }
+}
+
+function hasHeader(headers: ProviderHeaders | undefined, name: string): boolean {
+  if (!headers) return false;
+  const expected = name.toLowerCase();
+  return Object.keys(headers).some((key) => key.toLowerCase() === expected);
+}
+
+/**
+ * OpenCode gateways reject requests without `x-opencode-session` (HTTP 400 MissingSessionID).
+ * Chat turns supply `options.sessionId`, while connection probes and auxiliary calls run outside
+ * a session; give those an ephemeral header without setting `options.sessionId`, which carries
+ * cache and cleanup semantics in SDK adapters.
+ */
+function openCodeSessionHeaders(
+  model: { provider: string; baseUrl?: string; headers?: Record<string, string> },
+  options?: { sessionId?: string; headers?: ProviderHeaders },
+): ProviderHeaders | undefined {
+  if (
+    !isOpenCodeTarget(model) ||
+    options?.sessionId?.trim() ||
+    hasHeader(options?.headers, OPENCODE_SESSION_HEADER) ||
+    hasHeader(model.headers, OPENCODE_SESSION_HEADER)
+  ) {
+    return options?.headers;
+  }
+  return {
+    ...options?.headers,
+    [OPENCODE_SESSION_HEADER]: randomUUID(),
+  };
+}
 
 function retention(model: { api: string; provider: string }, current?: "none" | "short" | "long") {
   if (current === "none") return current;
@@ -58,13 +102,15 @@ export function identifyProvider(provider: Provider): Provider {
   const classify = provider.classify?.bind(provider);
   return {
     ...provider,
-    stream: (model, context, options) =>
-      provider.stream(
+    stream: (model, context, options) => {
+      const headers = openCodeSessionHeaders(model, options);
+      return provider.stream(
         withAnthropicThreadPolicy(model),
         context,
         Object.assign({}, options, {
           identity: identity(options?.identity),
           cacheRetention: retention(model, options?.cacheRetention),
+          ...(headers !== undefined ? { headers } : {}),
           ...(prefixRetention(model, options?.cacheRetention)
             ? {
                 onPayload: async (payload: unknown, selected: typeof model) =>
@@ -72,19 +118,23 @@ export function identifyProvider(provider: Provider): Provider {
               }
             : {}),
         }),
-      ),
-    streamSimple: (model, context, options) =>
-      provider.streamSimple(withAnthropicThreadPolicy(model), context, {
+      );
+    },
+    streamSimple: (model, context, options) => {
+      const headers = openCodeSessionHeaders(model, options);
+      return provider.streamSimple(withAnthropicThreadPolicy(model), context, {
         ...options,
         identity: identity(options?.identity),
         cacheRetention: retention(model, options?.cacheRetention),
+        ...(headers !== undefined ? { headers } : {}),
         ...(prefixRetention(model, options?.cacheRetention)
           ? {
               onPayload: async (payload: unknown, selected: typeof model) =>
                 fixedPrefixCache((await options?.onPayload?.(payload, selected)) ?? payload),
             }
           : {}),
-      }),
+      });
+    },
     ...(generateImages
       ? ({
           generateImages: (model, context, options) =>

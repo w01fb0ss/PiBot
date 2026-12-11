@@ -115,6 +115,8 @@ export interface PlanStepView {
   title?: string;
   task?: string;
   botId?: string;
+  /** What the step hands over, by file name. */
+  files: string[];
   mark: StepMark;
   label: MobileKey;
   attempt: number;
@@ -171,6 +173,7 @@ export function planView(state: GroupPlanState) {
       title: step?.title,
       task: step?.task === undefined ? undefined : visibleTaskText(step.task),
       botId: owners.get(id),
+      files: step?.deliverables.map((file) => file.path.split("/").at(-1) ?? file.path) ?? [],
       ...stepLook(fact, terminalStopped),
       attempt: fact?.attempt ?? 0,
     };

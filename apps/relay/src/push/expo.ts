@@ -52,6 +52,8 @@ export async function sendExpo(
             body: bodies[push.kind],
             data: { route: push.route, kind: push.kind },
             channelId: channels[push.kind],
+            // iPhone only: without it the notice arrives silently. Android follows the channel.
+            sound: "default",
           }),
     }),
   });

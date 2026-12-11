@@ -113,6 +113,11 @@ export const ProviderSchema = z.strictObject({
   envVarName: name.optional(),
   envDetected: z.boolean(),
   available: z.boolean(),
+  /**
+   * OpenRouter only: the connected key belongs to a free account, so this free model that takes
+   * tool calls is the one to preselect. Absent for paid or unknown accounts.
+   */
+  freeModel: z.strictObject({ id: name.max(300), name: name.max(500) }).optional(),
 });
 export const ModelInfoSchema = z.strictObject({
   provider: name,

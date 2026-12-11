@@ -115,6 +115,8 @@ export function createCompactionOperations({
       });
       if (!file || !(await lstat(file)).isFile()) throw new AgentError("session_unavailable");
       const manager = pi.SessionManager.open(file, sessionDir, homeDir);
+      // A new topic gets a new session each time; finished parts are found again by the source's.
+      const source = manager.getSessionId();
       if (request.fork) {
         const leaf = manager.getLeafId();
         if (!leaf || !manager.createBranchedSession(leaf))
@@ -129,7 +131,11 @@ export function createCompactionOperations({
         redact: request.redact,
         cache: checkpointCache,
         accounting,
-        identity: () => manager.getSessionId(),
+        manual: true,
+        identity: () => source,
+        activity: (event) => {
+          if (event.part) request.onPart?.(event.part);
+        },
       };
       const { session } = await pi.createAgentSession({
         cwd: homeDir,

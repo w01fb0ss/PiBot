@@ -333,6 +333,7 @@ describe("database and migrations", () => {
       "routine_proposals",
       "routine_run_ledger",
       "routine_runs",
+      "routine_secret_grants",
       "routine_triggers",
       "routine_workflow_retirements",
       "routines",
@@ -374,8 +375,8 @@ describe("database and migrations", () => {
       "worktree_allocations",
     ]);
     const versions = db.prepare("SELECT * FROM schema_migrations").all();
-    expect(versions).toHaveLength(209);
-    expect(versions.at(-1)?.version).toBe(219);
+    expect(versions).toHaveLength(210);
+    expect(versions.at(-1)?.version).toBe(299);
     expect(versions[0]?.version).toBe(1);
     expect(String(versions[0]?.applied_at)).toMatch(/Z$/);
     const bot = new BotsRepo(db).ensureMainBot();

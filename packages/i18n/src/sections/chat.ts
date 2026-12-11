@@ -3,7 +3,10 @@
 
 export const chatZh = {
   "chat.topicModel.select": "这个话题用的模型",
-  "chat.topicModel.default": "默认模型",
+  "chat.topicModel.default": "选择模型",
+  "chat.topicModel.members": "各成员使用自己的模型",
+  "chat.topicModel.memberThinking": "跟随各成员",
+  "chat.topicModel.thinking": "本话题的思考强度",
   "chat.topicModel.current": "本话题用 {model}",
   "chat.topicModel.restore": "恢复 Bot 默认",
   "chat.topicModel.failed": "未能更改模型，请重试。",
@@ -11,6 +14,7 @@ export const chatZh = {
   "chat.topicModel.vision": "此话题或步骤含有图片，请选择支持图片输入的模型。",
   "chat.topicModel.external": "外部智能体使用自己的模型。",
   "chat.taskModel.select": "步骤模型",
+  "chat.taskModel.thinking": "本步骤的思考强度",
   "chat.taskModel.clear": "清除步骤模型",
   "chat.taskModel.current": "本步骤用 {model}",
   "chat.providerFailure": "模型服务返回：{response}",
@@ -165,6 +169,7 @@ export const chatZh = {
   "chat.appendUncertain": "追加是否已接受尚未确认。核对结果前暂停再次发送，草稿已保留。",
   "chat.groupAdditionUnsupported": "群聊发送沿原有多 Bot 队列，本轮不支持立即补充或跟进当前会话。",
   "chat.compacting": "正在整理上下文…",
+  "chat.compactingPart": "正在整理上下文（{current} / {total}）…",
   "chat.compactNow": "立即整理",
   "chat.compactMenu": "整理上下文",
   "chat.compactNewTopic": "带摘要开新话题",
@@ -172,6 +177,7 @@ export const chatZh = {
   "chat.compactDone": "上下文已整理。",
   "chat.compactMechanical": "模型摘要不可用，已保留机械检查点；省略的细节需要重新核实。",
   "chat.compactFailed": "整理未完成，请稍后重试。",
+  "chat.compactStopped": "已停止整理。",
   "chat.contextHint": "新模型的上下文更小，建议先整理一次。",
   "chat.contextHintDismiss": "不用",
   "chat.compactNothing": "这个话题还没有可整理的上下文。",
@@ -279,7 +285,10 @@ export const chatZh = {
 
 export const chatEn: { [K in keyof typeof chatZh]: string } = {
   "chat.topicModel.select": "Model for this topic",
-  "chat.topicModel.default": "Default model",
+  "chat.topicModel.default": "Select model",
+  "chat.topicModel.members": "Use each member’s model",
+  "chat.topicModel.memberThinking": "Use each member’s level",
+  "chat.topicModel.thinking": "Thinking level for this topic",
   "chat.topicModel.current": "Topic uses {model}",
   "chat.topicModel.restore": "Restore Bot default",
   "chat.topicModel.failed": "Could not change the model. Try again.",
@@ -288,6 +297,7 @@ export const chatEn: { [K in keyof typeof chatZh]: string } = {
     "This topic or step contains images. Choose a model that accepts image input.",
   "chat.topicModel.external": "External agents use their own model.",
   "chat.taskModel.select": "Step model",
+  "chat.taskModel.thinking": "Thinking level for this step",
   "chat.taskModel.clear": "Clear step model",
   "chat.taskModel.current": "Step uses {model}",
   "chat.providerFailure": "Provider response: {response}",
@@ -473,6 +483,7 @@ export const chatEn: { [K in keyof typeof chatZh]: string } = {
   "chat.groupAdditionUnsupported":
     "Group messages use the existing multi-Bot queue. Adding to or following up a live session is not supported here.",
   "chat.compacting": "Organizing context…",
+  "chat.compactingPart": "Organizing context ({current} / {total})…",
   "chat.compactNow": "Organize now",
   "chat.compactMenu": "Organize context",
   "chat.compactNewTopic": "New topic with summary",
@@ -481,6 +492,7 @@ export const chatEn: { [K in keyof typeof chatZh]: string } = {
   "chat.compactMechanical":
     "Model summary unavailable. A mechanical checkpoint was retained; omitted details need verification.",
   "chat.compactFailed": "Context could not be organized. Try again later.",
+  "chat.compactStopped": "Stopped organizing context.",
   "chat.contextHint": "The new model has a smaller context. Organize this topic first.",
   "chat.contextHintDismiss": "Not now",
   "chat.compactNothing": "This topic has no context to organize yet.",

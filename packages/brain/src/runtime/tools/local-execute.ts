@@ -12,6 +12,7 @@ import {
 import { executeFileTool } from "@pibot/tools/files";
 import { executePatch } from "@pibot/tools/patch";
 import { revealInFolder } from "@pibot/tools/reveal";
+import { trashFile } from "@pibot/tools/trash";
 import { executeWebFetch, readBlockedPage } from "@pibot/tools/web";
 import { sendFiles } from "../../conversations/attachments/send-files.ts";
 import { executePersonalTodo } from "../../conversations/bots/personal-todos.ts";
@@ -308,6 +309,7 @@ export async function executeTool(
         approvalId: prepared.approvalId,
         assertCurrent: () => run.assertDispatch(prepared),
         recordInputTranslation: (text) => run.recordInputTranslation(prepared.call.id, text),
+        reportProgress: (summary) => run.reportProgress(prepared.call.id, summary),
         // The capability's own prepare result for this exact call (never shared state).
         data: prepared.capabilityPolicyData,
       });
@@ -332,6 +334,8 @@ export async function executeTool(
     }
     if (input.tool === "reveal_in_folder")
       return await revealInFolder(run, prepared, auditFields, signal);
+    if (input.tool === "trash_file")
+      return await trashFile(run, prepared, auditFields, signal, started);
     if (input.tool === "local_network") return await localNetwork(local, input.args, signal);
     if (input.tool === "background_command")
       return await executeBackgroundCommand(run, input.args, signal);
@@ -387,7 +391,12 @@ export async function executeTool(
             },
           });
       }
-      const result = await executeBrowser(run, prepared, input, signal);
+      // Uploads take the paths policy resolved and judged, never the model's raw strings.
+      const browserInput =
+        input.tool === "browser_upload"
+          ? { ...input, args: { ...input.args, paths: prepared.sendPaths ?? [] } }
+          : input;
+      const result = await executeBrowser(run, prepared, browserInput, signal);
       if (input.tool === "browser_screenshot" && !result.isError && context.browserFailures)
         context.browserFailures.screenshotTaken = true;
       return result;

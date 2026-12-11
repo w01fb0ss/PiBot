@@ -1,4 +1,4 @@
-import type { TranslationKey } from "@pibot/i18n";
+import { pickLocalized, type TranslationKey } from "@pibot/i18n";
 import { type Peer, useRpc, useRpcEvent, useSettings, useWorkspace } from "@pibot/renderer-kit";
 import { useCallback } from "react";
 import { connectorError, useConnectorRead } from "../shell/remote.ts";
@@ -40,8 +40,8 @@ export function useConnectionChoices(target: AccessTarget) {
   );
   const rows = items.map((summary) => ({
     id: summary.installationId,
-    name: summary.name[language],
-    description: summary.description[language],
+    name: pickLocalized(summary.name, language),
+    description: pickLocalized(summary.description, language),
     on: accessIsOn(summary.access, target),
   }));
   const apply = async (

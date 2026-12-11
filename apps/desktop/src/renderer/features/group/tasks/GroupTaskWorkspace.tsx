@@ -1,5 +1,5 @@
 import type { ChatPeer } from "@pibot/client-core";
-import type { GroupTask } from "@pibot/protocol";
+import type { GroupTask, ModelInfo } from "@pibot/protocol";
 import { useT } from "@pibot/renderer-kit";
 import { Button, Icon } from "@pibot/ui";
 import { type ReactNode, useState } from "react";
@@ -16,6 +16,7 @@ import type { useTaskSummary } from "./use-task-summary.ts";
 export function GroupTaskWorkspace({
   peer,
   data,
+  models,
   task,
   threadId,
   threadError,
@@ -29,6 +30,7 @@ export function GroupTaskWorkspace({
 }: {
   peer: ChatPeer;
   data: GroupSnapshot;
+  models: readonly ModelInfo[];
   task?: GroupTask;
   threadId?: string;
   threadError: boolean;
@@ -82,6 +84,7 @@ export function GroupTaskWorkspace({
       <UnifiedGroupTasks
         peer={peer}
         data={data}
+        models={models}
         taskSummary={taskSummary}
         execution={execution}
         open={(task) => openThread(task.threadConversationId)}

@@ -223,6 +223,37 @@
   text-decoration: underline;
   cursor: pointer;
 }
+.stepFiles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 4px;
+}
+.stepFile {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--b2);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--card);
+  font: inherit;
+  font-size: 12px;
+}
+.stepFile > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.stepFile {
+  cursor: pointer;
+}
+button.stepFile:hover {
+  border-color: var(--accent);
+}
 @media (prefers-reduced-motion: reduce) {
   .bar > i {
     transition: none;

@@ -6,5 +6,6 @@ export * from "./api/teams.ts";
 export * from "./roles/verdict-roles.ts";
 export * from "./roles/verification.ts";
 export * from "./tools/pi-health.ts";
+export * from "./tools/pi-language-packs.ts";
 export * from "./tools/pi-manager.ts";
 export * from "./tools/pi-settings.ts";

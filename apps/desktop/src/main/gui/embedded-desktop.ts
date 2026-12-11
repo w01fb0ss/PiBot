@@ -126,6 +126,8 @@ export async function startEmbeddedDesktop(options: {
     dataDir,
     appImage: undefined,
     channel: originalEnv.PIBOT_UPDATE_CHANNEL === "rc" ? "rc" : "stable",
+    language: () => language,
+    systemRoot: originalEnv.SystemRoot ?? originalEnv.SYSTEMROOT,
     shutdown: async () => {
       if (quitting) return false;
       quitting = true;

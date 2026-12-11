@@ -17,15 +17,9 @@ import { useStartupTheme } from "./startup-theme.ts";
 
 type Language = "zh" | "en";
 /** Same rule as @pibot/i18n resolveLanguage, kept local for the reason above. */
-export function resolveStartupLanguage(
-  setting: "system" | Language,
-  systemLocale: string,
-): Language {
-  return setting === "system"
-    ? systemLocale.toLowerCase().startsWith("zh")
-      ? "zh"
-      : "en"
-    : setting;
+export function resolveStartupLanguage(setting: string, systemLocale: string): Language {
+  const effective = setting === "system" ? systemLocale : setting;
+  return effective.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
 /** Startup phases are identifiers; group them into the few steps a user can act on. */

@@ -1,6 +1,6 @@
 {
   "name": "pibot-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Install Pi Bot with pi install npm:pibot-desktop and open it from pi with /pibot: an open-source desktop app where a team of named Bots built on pi works on your own computer, with group chats, readable approvals and a phone app.",
   "keywords": [
     "pi-package",

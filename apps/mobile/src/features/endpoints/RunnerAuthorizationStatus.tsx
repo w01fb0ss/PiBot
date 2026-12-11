@@ -1,3 +1,4 @@
+import { toIntlLocale } from "@pibot/i18n";
 import { useEffect, useState } from "react";
 import { useOffline } from "../../offline/OfflineProvider.tsx";
 import { readRunnerAuthorizations } from "../../offline/runner-authorizations.ts";
@@ -71,7 +72,7 @@ export function RunnerAuthorizationStatus({
               ? t("offlineRunnerAuthorizationFailed")
               : expiry !== undefined && expiry > Date.now()
                 ? t("offlineRunnerAuthorizationUntil", {
-                    date: new Date(expiry).toLocaleString(language === "zh" ? "zh-CN" : "en"),
+                    date: new Date(expiry).toLocaleString(toIntlLocale(language)),
                   })
                 : t("offlineRunnerNoAuthorization")
       }`}

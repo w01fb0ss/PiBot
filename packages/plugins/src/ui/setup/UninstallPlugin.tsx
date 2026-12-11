@@ -71,7 +71,7 @@ export function UninstallPlugin({
         .filter((connector) => connector.pluginInstallationId === installation.id)
         .map((connector) => (
           <div className={styles.card} key={connector.id}>
-            <strong>{connectorName(connector, apps, language)}</strong>
+            <strong>{connectorName(connector, apps, language, t)}</strong>
             <span>{t(`connectors.status.${connector.status}`)}</span>
           </div>
         ))}

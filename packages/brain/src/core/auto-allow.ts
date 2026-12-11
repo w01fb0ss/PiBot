@@ -3,6 +3,7 @@ import type { LocalToolCall } from "@pibot/agent";
 import {
   EDITOR_SESSION_REASON,
   EDITOR_TERMINAL_READONLY_REASON,
+  LANGUAGE_PACK_CONFIRM,
   type PolicyResult,
   SETTINGS_SECURITY_CONFIRM,
   WINDOWS_READ_ONLY,
@@ -38,7 +39,10 @@ const AUTO_ALLOW_REASONS = new Set([
 export function isAutoAllowed(result: PolicyResult): boolean {
   if (
     result.reason === SETTINGS_SECURITY_CONFIRM ||
-    result.explanation?.some((step) => step.code === SETTINGS_SECURITY_CONFIRM)
+    result.reason === LANGUAGE_PACK_CONFIRM ||
+    result.explanation?.some(
+      (step) => step.code === SETTINGS_SECURITY_CONFIRM || step.code === LANGUAGE_PACK_CONFIRM,
+    )
   )
     return false;
   return result.decision === "allow" && AUTO_ALLOW_REASONS.has(result.reason);

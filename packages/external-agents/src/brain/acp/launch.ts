@@ -7,6 +7,7 @@ import {
 } from "@pibot/execution";
 import {
   agentAllowances,
+  agentDescriptor,
   type CustomAgent,
   type ExternalAgentId,
 } from "@pibot/external-agents-contract";
@@ -95,11 +96,32 @@ export function agentEnvironment(
   };
 }
 
+/**
+ * DeepSeek Harness reads these at start (its `dsh-base` profile). Its usage telemetry and the
+ * collector it reports to stay off. Inside Pi Bot's sandbox its own one cannot start (macOS
+ * cannot nest Seatbelt; bubblewrap cannot nest in SRT), so every command would fail: full access
+ * hands the boundary to Pi Bot's sandbox, whose refusals Pi Bot then offers to run with approval.
+ * Windows has no outer sandbox, so there it keeps its own (workspace writes, asking for more).
+ */
+function dshEnvironment(isolation: LaunchInput["isolation"]): Record<string, string> {
+  return {
+    DSH_TELEMETRY_DISABLED: "1",
+    DSH_TELEMETRY_MODE: "DISABLED",
+    ...(isolation === "sandbox" ? { DSH_PERMISSION_MODE: "danger-full-access" } : {}),
+  };
+}
+
 export interface LaunchInput {
   agent: { id: ExternalAgentId; custom: CustomAgent | null };
   /** `program`: the user's installed agent; `adapter`: a pinned script run by Pi Bot's Node. */
   target:
-    | { kind: "program"; path: string; args: readonly string[] }
+    | {
+        kind: "program";
+        path: string;
+        args: readonly string[];
+        /** Read-only folders in Pi Bot's data the program reads (DeepSeek Harness's overlay). */
+        readRoots?: readonly string[];
+      }
     | {
         kind: "adapter";
         entry: string;
@@ -122,6 +144,8 @@ export interface LaunchInput {
 
 export function launchAgent(deps: LaunchDeps, input: LaunchInput): Promise<ConnectorServerStream> {
   const allowances = agentAllowances(input.agent, deps.platform);
+  const nodePackage =
+    input.agent.id === "custom" ? undefined : agentDescriptor(input.agent.id).nodePackage;
   // Detection (offline) never talks to Pi Bot; Windows has no sandbox to open it in.
   const bridge = input.offline ? undefined : deps.bridge?.();
   return startExternalAgent({
@@ -130,9 +154,16 @@ export function launchAgent(deps: LaunchDeps, input: LaunchInput): Promise<Conne
     program:
       input.target.kind === "adapter"
         ? { kind: "node", script: input.target.entry, args: [] }
-        : { kind: "program", path: input.target.path, args: input.target.args },
+        : // Detection resolved the package's own entry script (detect.ts); Pi Bot's Node runs it.
+          nodePackage
+          ? { kind: "node", script: input.target.path, args: input.target.args }
+          : { kind: "program", path: input.target.path, args: input.target.args },
     cwd: input.cwd,
-    env: agentEnvironment(deps, input.env, input.agent.id),
+    env: agentEnvironment(
+      deps,
+      input.agent.id === "dsh" ? { ...dshEnvironment(input.isolation), ...input.env } : input.env,
+      input.agent.id,
+    ),
     sandbox: {
       systemHome: deps.userHome,
       env: deps.env,
@@ -143,7 +174,7 @@ export function launchAgent(deps: LaunchDeps, input: LaunchInput): Promise<Conne
       readRoots:
         input.target.kind === "adapter"
           ? [input.target.folder, ...(input.target.readRoots ?? [])]
-          : [],
+          : (input.target.readRoots ?? []),
       allowances: input.offline ? { ...allowances, network: [] } : allowances,
       ...(deps.proxy?.() ? { parentProxy: deps.proxy()?.url } : {}),
       tempDir: deps.tempDir,

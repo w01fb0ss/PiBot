@@ -49,6 +49,11 @@ export class GroupTaskSourcesRepo {
     return GroupTaskSchema.parse({
       ...row,
       ...modelOverrideProjection(modelOverride),
+      inheritedModelOverride: new ConversationsRepo(this.db).runModelOverride({
+        conversationId: String(row.threadConversationId),
+        groupId: String(row.groupId),
+        botId: String(row.assigneeBotId),
+      }),
       ...(handoff ? { handoff } : {}),
       activity: this.activity(
         String(row.id),

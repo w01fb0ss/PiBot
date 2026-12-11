@@ -24,3 +24,5 @@ export const DISPATCH_MODEL_CONFIRM = "dispatch_model_confirmation";
 
 /** A security settings change requires an explicit answer to its own card. */
 export const SETTINGS_SECURITY_CONFIRM = "settings_security_confirm";
+/** Importing, removing or creating a language pack always asks on its own card. */
+export const LANGUAGE_PACK_CONFIRM = "language_pack_confirm";

@@ -23,6 +23,7 @@
     "@pibot/i18n": "workspace:0.0.0",
     "@pibot/plugin-sdk": "workspace:0.0.0",
     "@pibot/policy": "workspace:0.0.0",
+    "@pibot/protocol-base": "workspace:0.0.0",
     "@pibot/renderer-kit": "workspace:0.0.0",
     "@pibot/skills-contract": "workspace:0.0.0",
     "@pibot/storage": "workspace:0.0.0",

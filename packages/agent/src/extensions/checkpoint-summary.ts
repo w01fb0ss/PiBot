@@ -127,16 +127,21 @@ export async function summarizeCheckpoint(
     Math.floor((window - maxTokens * 3 - textTokens(prompt) - 1024) / 2),
   );
   if (chunkLimit < 256) throw new AgentError("context_overflow");
-  let plannedChunks = 1,
-    plannedSize = 0;
-  for (const group of groups) {
-    const size = Math.min(textTokens(group.text), chunkLimit) + 2;
-    if (plannedSize && plannedSize + size > chunkLimit) {
-      plannedChunks++;
-      plannedSize = 0;
+  const groupTokens = groups.map((group) => textTokens(group.text));
+  const chunksFrom = (start: number) => {
+    let count = 1,
+      filled = 0;
+    for (const tokens of groupTokens.slice(start)) {
+      const size = Math.min(tokens, chunkLimit) + 2;
+      if (filled && filled + size > chunkLimit) {
+        count++;
+        filled = 0;
+      }
+      filled += size;
     }
-    plannedSize += size;
-  }
+    return count;
+  };
+  const plannedChunks = chunksFrom(0);
   const totalMs = state.timing?.totalMs ?? Math.min(1_200_000, (120 + 150 * plannedChunks) * 1000);
   const started = Date.now(),
     deadline = AbortSignal.timeout(totalMs);
@@ -177,7 +182,7 @@ export async function summarizeCheckpoint(
     );
   // Overflow splits consume this allowance; provider and response-shape retries have separate bounds.
   const requestLimit = plannedChunks + 16;
-  const originalTokens = groups.reduce((sum, group) => sum + textTokens(group.text), 0);
+  const originalTokens = groupTokens.reduce((sum, tokens) => sum + tokens, 0);
   while (cursor < groups.length) {
     assertCurrent();
     let next = cursor,
@@ -191,6 +196,15 @@ export async function summarizeCheckpoint(
       size += tokens;
       next++;
     }
+    // Recounted each time: a resumed checkpoint has less left, and an overflow makes smaller parts.
+    const total = chunks + chunksFrom(cursor);
+    if (total > 1 && !state.backgroundTask)
+      state.activity?.({
+        phase: "progress",
+        reason: "threshold",
+        entryCount: input.messages.length,
+        part: { current: chunks + 1, total },
+      });
     const writes = writesSection(
       mergeWrites(
         input.previousWrites ?? [],
@@ -330,7 +344,7 @@ export async function summarizeCheckpoint(
         state.redact,
       );
       fallback.usage = usage;
-      state.cache?.save(key, fallback);
+      if (!state.manual) state.cache?.save(key, fallback);
       await state.progress?.(fallback);
       return fallback;
     }

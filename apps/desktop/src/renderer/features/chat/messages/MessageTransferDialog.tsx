@@ -1,4 +1,5 @@
 import { forwardCard } from "@pibot/client-core";
+import { toBuiltinLanguage, toIntlLocale } from "@pibot/i18n";
 import type { MessageTransferReceipt, MethodParams, MethodResults } from "@pibot/protocol";
 import { useNavigation, useRpc, useSettings, useT, useWorkspace } from "@pibot/renderer-kit";
 import { Button, CloseButton, IconTile } from "@pibot/ui";
@@ -169,7 +170,7 @@ export function MessageTransferDialog({
     try {
       const result = await peer.call(
         "messages.handoff",
-        { ...source, language },
+        { ...source, language: toBuiltinLanguage(language) },
         { signal, timeoutMs: 95000 },
       );
       if (!signal.aborted) setSummary(result);
@@ -217,7 +218,7 @@ export function MessageTransferDialog({
                 {selection.previewForward
                   ? (() => {
                       const card = forwardCard(selection.previewForward, t, (iso) =>
-                        new Date(iso).toLocaleString(language === "zh" ? "zh-CN" : "en"),
+                        new Date(iso).toLocaleString(toIntlLocale(language)),
                       );
                       return [
                         card.title,

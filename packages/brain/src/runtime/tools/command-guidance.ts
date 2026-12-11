@@ -56,7 +56,11 @@ const CREDENTIAL_TAIL =
  * file; without this the model listed the file and the card offered the whole folder.
  */
 const SYSTEM_TEMP_ADVICE =
-  "系统临时文件夹（/tmp、/private/tmp、/var/folders/…/T）本身和里面别的 pibot-* 文件夹在沙箱里都不能写，也不要把其中的文件写进 writePaths；只有 $TMPDIR 里面可以写（它以 / 结尾，后面直接接文件名或再加一个 / 都在里面）。有的程序不管 TMPDIR 直接往 /tmp 写临时文件（macOS 的 diff 读管道或 <(…) 时）：先把内容写到 $TMPDIR 下的文件，再比较两个普通文件。 / The system temp folder itself (/tmp, /private/tmp, /var/folders/…/T) and the other pibot-* folders in it cannot be written in the sandbox; do not list files there in writePaths. Only the inside of $TMPDIR is writable (it ends in /, so a file name right after it, or after one more /, is inside). Some programs write their temp files to /tmp whatever TMPDIR says (macOS diff reading a pipe or <(…)): write the content to a file under $TMPDIR first, then compare two plain files.";
+  "系统临时文件夹（/tmp、/private/tmp、/var/folders/…/T）本身和里面别的 pibot-* 文件夹在沙箱里都不能直接读写，也不要把其中的文件写进 writePaths；只有 $TMPDIR 里面可以写（它以 / 结尾，后面直接接文件名或再加一个 / 都在里面）。有的程序不管 TMPDIR 直接在 /tmp 建临时文件或 socket（如 Chromium / Electron 的 SingletonSocket、macOS 的 diff 读管道或 <(…)）：可改用普通文件时先写到 $TMPDIR 下；无法避开时走沙箱外确认运行一次。 / The system temp folder itself (/tmp, /private/tmp, /var/folders/…/T) and the other pibot-* folders in it cannot be accessed directly in the sandbox; do not list files there in writePaths. Only the inside of $TMPDIR is writable (it ends in /, so a file name right after it, or after one more /, is inside). Some programs ignore TMPDIR and create temp files or sockets under /tmp (such as Chromium/Electron SingletonSocket or macOS diff reading a pipe or <(…)): write to $TMPDIR when possible, or confirm one run outside the sandbox when the program cannot avoid it.";
+
+/** Electron / Chromium abort with SIGTRAP when Seatbelt denies mach-register. */
+const MACH_REGISTER_ADVICE =
+  "macOS 命令沙箱不允许注册系统进程间通信端口（mach-register / MachPortRendezvousServer，Electron、Chromium、Remotion 启动时需要），因此进程会异常退出（如 SIGTRAP）；不能通过放行单项系统服务解决。 / The macOS command sandbox does not allow registering Mach IPC ports (mach-register / MachPortRendezvousServer, required by Electron, Chromium, and Remotion at startup), so the process aborts (for example with SIGTRAP); a single-service grant cannot unblock this.";
 
 /**
  * A process check the sandbox cannot answer must not become a silent "nothing is running", nor a
@@ -93,14 +97,17 @@ export function sandboxBlockGuidance(
   // Same service the block registry offers on the card (outside-sandbox.ts systemService). Without
   // this the advice spoke only of the clipboard and offered outsideSandbox, so the model asked for
   // a whole run outside instead of the one-service card (seen in acceptance: ipconfig getiflist).
+  const systemItems = block.items.filter((item) => item.kind === "system_service");
   const serviceCard =
     platform === "darwin" &&
     outsideSandbox &&
-    block.items.some(
-      (item) =>
-        item.kind === "system_service" &&
-        rememberableSystemService(item.rule.includes(".") ? item.rule : item.target),
-    );
+    systemItems.length > 0 &&
+    systemItems.every((item) => {
+      if (item.rule === "mach_register") return false;
+      const service = item.rule.includes(".") ? item.rule : item.target;
+      return service.includes(".") && rememberableSystemService(service);
+    });
+  const machRegister = block.items.some((item) => item.rule === "mach_register");
   const websiteCard = block.items.some((item) => item.networkDomain);
   const advice = block.kinds.flatMap((kind) =>
     kind === "outside_workplace_write"
@@ -114,9 +121,11 @@ export function sandboxBlockGuidance(
           ? [LOCAL_SERVICE_ELSEWHERE]
           : kind === "system_service" && serviceCard
             ? [SYSTEM_SERVICE_RETRY]
-            : kind === "network" && websiteCard
-              ? [WEBSITE_RETRY]
-              : (BLOCK_ADVICE[kind] ?? []),
+            : kind === "system_service" && machRegister
+              ? [MACH_REGISTER_ADVICE]
+              : kind === "network" && websiteCard
+                ? [WEBSITE_RETRY]
+                : (BLOCK_ADVICE[kind] ?? []),
   );
   if (block.items.some(isSharedTempItem)) advice.push(SYSTEM_TEMP_ADVICE);
   if (block.items.some((item) => item.rule === PROCESS_LIST_RULE))

@@ -27,10 +27,22 @@ export function secretCommandPolicy(
         !grant.revokedAt,
     ),
   );
+  // Only a scheduled run of a real routine: a trial's consent is never authority, and the
+  // routine's grants never reach its chats or another routine.
+  const routineGrants =
+    source === "command" && context.routineRunId && context.routineSource === "routine"
+      ? local.unattendedAuthorization.secretGrants(context)
+      : [];
+  const routineGranted =
+    routineGrants.length > 0 &&
+    uses.every((use) =>
+      routineGrants.some((grant) => grant.name === use.name && grant.revision === use.revision),
+    );
   return secretUsePolicy(result, {
     source,
     uses,
     granted,
+    routineGranted,
     yolo,
     rememberable: !context.routineRunId && result.risk !== "danger",
   });

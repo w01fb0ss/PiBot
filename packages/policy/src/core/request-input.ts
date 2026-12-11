@@ -104,7 +104,8 @@ const requestSchema = z.discriminatedUnion("category", [
   }),
   z.strictObject({
     category: z.literal("settings_change"),
-    operation: z.enum(["read", "ordinary", "security"]),
+    operation: z.enum(["read", "ordinary", "security", "language_pack"]),
+    languageOnly: z.literal(true).optional(),
     mainDirect: z.boolean().optional(),
     unattended: z.boolean().optional(),
   }),
@@ -172,6 +173,7 @@ const requestSchema = z.discriminatedUnion("category", [
         })
         .optional(),
       knowledgeRoot: z.string().min(1).optional(),
+      ...(category === "write_file" ? { trash: z.literal(true).optional() } : {}),
     }),
   ),
   z.strictObject({

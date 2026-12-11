@@ -6,6 +6,7 @@ import { browserPlatform as botBrowserPlatform } from "../browser-adapter/platfo
 import type { DesktopRegistrationSkipReason } from "../window/login-item-scope.ts";
 import { type BrowserDetection, detectDefaultBrowser } from "./browser-detection.ts";
 import { startExtensionServer } from "./extension-server.ts";
+import { extensionVersions } from "./extension-versions.ts";
 import {
   BROWSERS,
   browserProfileRoot,
@@ -40,7 +41,7 @@ export async function createUserBrowser(options: {
   args?: readonly string[];
   logger: { info(message: string): void; warn(message: string): void };
   /** Tell brain about a fallback (one grey line in the run's topic). */
-  fallback(botId: string, runId: string): void;
+  fallback(botId: string, runId: string, reason?: "update_required" | "needs_approval"): void;
   changed(): void;
 }): Promise<UserBrowser & { close(): Promise<void> }> {
   const stops = new Set<string>();
@@ -62,13 +63,19 @@ export async function createUserBrowser(options: {
     // Missing or unreadable: no browser has connected yet on this data folder.
     () => ({}),
   );
+  const versions = await extensionVersions(options.dataDir, options.logger);
+  // A start attempt found no extension; with an old version on record that means "allow it".
+  let startFailed = false;
   let server: Awaited<ReturnType<typeof startExtensionServer>> | undefined;
   server = await startExtensionServer({
     dataDir: options.dataDir,
     logger: options.logger,
     onChange: () => {
       const browser = server?.host?.browser as (typeof BROWSERS)[number] | undefined;
+      const version = server?.host?.version;
+      if (browser && version) versions.remember(browser, version);
       if (browser) {
+        startFailed = false;
         seen[browser] = Date.now();
         void writeFile(seenPath, JSON.stringify(seen), { mode: 0o600 }).catch(() =>
           options.logger.warn(
@@ -105,10 +112,12 @@ export async function createUserBrowser(options: {
       .then(
         (ok) => {
           if (!ok) failedAt = Date.now();
+          startFailed = !ok;
           return ok;
         },
         () => {
           failedAt = Date.now();
+          startFailed = true;
           return false;
         },
       )
@@ -243,16 +252,30 @@ export async function createUserBrowser(options: {
       const browser = server?.host?.browser;
       return BROWSERS.find((known) => known === browser);
     },
+    connection: () => {
+      const host = server?.host;
+      const identity = host?.identity;
+      return host && identity ? { ...identity, version: host.version ?? "" } : undefined;
+    },
+    needsApproval: () => !server?.host && startFailed && versions.awaitingPermission(),
     ensureConnected,
     supported: () => detected?.value.kind === "supported" || Object.keys(seen).length > 0,
     navigation,
     takeStop: (botId: string) => stops.delete(botId),
-    fallback: (botId, runId) => {
+    fallback: (botId, runId, reason) => {
       // Every page action of a run without the extension lands here; tell the brain once per run.
-      if (!runId || told.has(runId)) return;
-      told.add(runId);
+      const key = `${runId}:${reason ?? ""}`;
+      if (!runId) {
+        // Without a run the brain cannot find the topic for the line.
+        options.logger.warn(
+          JSON.stringify({ module: "browser-extension", event: "fallback_no_run", botId }),
+        );
+        return;
+      }
+      if (told.has(key)) return;
+      told.add(key);
       if (told.size > 500) told.delete(told.values().next().value as string);
-      options.fallback(botId, runId);
+      options.fallback(botId, runId, reason);
     },
     async status() {
       const value = await detect();
@@ -262,6 +285,9 @@ export async function createUserBrowser(options: {
         defaultBrowser: id ? { id, name: NAMES[id] } : null,
         supported: value.kind === "supported",
         ...(registration && !server?.host ? { registration } : {}),
+        ...(!server?.host && startFailed && versions.awaitingPermission()
+          ? { needsApproval: true as const }
+          : {}),
         ...(active && active !== id && NAMES[active]
           ? { activeBrowser: { name: NAMES[active] } }
           : {}),

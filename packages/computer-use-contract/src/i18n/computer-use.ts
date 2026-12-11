@@ -35,7 +35,7 @@ export const computerUseZh = {
   "computerUse.result.today": "今天",
   "computerUse.result.denied": "你拒绝了 · 不会操作你的电脑",
   "computerUse.system.cardNote":
-    "还缺系统授权。macOS 要你在系统设置里手动打开，打开后回到这里再允许。",
+    "还缺系统授权。macOS 要你在系统设置里手动打开，打开后回到这里再允许。如果那里 Pi Bot 已经是打开的（更新后系统可能还记着旧版的授权），请在列表里选中 Pi Bot 点「−」移除，再点「+」加回来。",
 
   "computerUse.permission.accessibility": "辅助功能",
   "computerUse.permission.screen": "屏幕录制",
@@ -47,7 +47,7 @@ export const computerUseZh = {
   "computerUse.permission.open": "去开启",
   "computerUse.permission.openError": "没能打开系统设置，请手动打开「隐私与安全性」。",
   "computerUse.permission.staleHint":
-    "如果系统设置里已经打开但这里仍显示未开启（常见于更新或重装之后），请在系统设置的列表里先把 Pi Bot 移除，再重新添加。",
+    "如果系统设置里 Pi Bot 已经是打开的，这里却仍显示未开启（更新后系统可能还记着旧版的授权）：请在系统设置的那个列表里选中 Pi Bot，点「−」移除，再点「+」把它加回来，然后回到这里看看。屏幕录制改好后可能还要重新打开 Pi Bot。",
   "computerUse.permissionStatus.granted": "已开启",
   "computerUse.permissionStatus.denied": "未开启",
   "computerUse.permissionStatus.not_determined": "未开启",
@@ -236,7 +236,7 @@ export const computerUseEn: { [K in keyof typeof computerUseZh]: string } = {
   "computerUse.result.today": "Today",
   "computerUse.result.denied": "You denied this · The Bot won't use your computer",
   "computerUse.system.cardNote":
-    "A system permission is missing. macOS requires you to turn it on in System Settings, then come back here to allow.",
+    "A system permission is missing. macOS requires you to turn it on in System Settings, then come back here to allow. If Pi Bot is already on there (after an update, macOS may still remember the old version's permission), select Pi Bot in the list, click − to remove it, then click + to add it back.",
 
   "computerUse.permission.accessibility": "Accessibility",
   "computerUse.permission.screen": "Screen Recording",
@@ -250,7 +250,7 @@ export const computerUseEn: { [K in keyof typeof computerUseZh]: string } = {
   "computerUse.permission.openError":
     "Couldn't open System Settings. Open Privacy & Security yourself.",
   "computerUse.permission.staleHint":
-    "If it is already on in System Settings but still shows off here (common after an update or reinstall), remove Pi Bot from that list and add it again.",
+    "If Pi Bot is already on in System Settings but still shows Off here (after an update, macOS may still remember the old version's permission), select Pi Bot in that list, click − to remove it, click + to add it back, then come back here. For Screen Recording you may also need to reopen Pi Bot.",
   "computerUse.permissionStatus.granted": "On",
   "computerUse.permissionStatus.denied": "Off",
   "computerUse.permissionStatus.not_determined": "Off",

@@ -1,3 +1,4 @@
+import { pickLocalized } from "@pibot/i18n";
 import type { RoutinePreauthInput } from "@pibot/protocol";
 import { type Peer, useRpc, useSettings } from "@pibot/renderer-kit";
 import { Button } from "@pibot/ui";
@@ -143,7 +144,7 @@ export function FirstRunPromotion({
                     });
                   }}
                 />
-                <span>{item.summary[language]}</span>
+                <span>{pickLocalized(item.summary, language)}</span>
                 {item.alreadyAuthorized && (
                   <span className={styles.firstRunBadge}>
                     {t("routines.firstRun.alreadyAuthorized")}
@@ -163,7 +164,7 @@ export function FirstRunPromotion({
           <ul>
             {summary.nonRememberable.map((item) => (
               <li key={`${item.category}-${item.reason}-${item.summary.en}`}>
-                {item.summary[language]} — {item.reasonText[language]}
+                {pickLocalized(item.summary, language)} — {pickLocalized(item.reasonText, language)}
               </li>
             ))}
           </ul>

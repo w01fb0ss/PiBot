@@ -1,4 +1,5 @@
 import { messageShownText } from "@pibot/client-core";
+import { toBuiltinLanguage } from "@pibot/i18n";
 import type { Message } from "@pibot/protocol";
 import { useRpc, useSettings, useT } from "@pibot/renderer-kit";
 import { Button, Icon } from "@pibot/ui";
@@ -66,11 +67,14 @@ export function MessageActionsProvider({ children }: { children: ReactNode }) {
     )
       return;
     if (translations.get(message.id)?.status === "loading") return;
-    setTranslations((old) => new Map(old).set(message.id, { status: "loading", language }));
+    const targetLanguage = toBuiltinLanguage(language);
+    setTranslations((old) =>
+      new Map(old).set(message.id, { status: "loading", language: targetLanguage }),
+    );
     void peer
       .call(
         "messages.translate",
-        { conversationId: message.conversationId, messageId: message.id, language },
+        { conversationId: message.conversationId, messageId: message.id, language: targetLanguage },
         { signal, timeoutMs: 95000 },
       )
       .then(
@@ -78,7 +82,7 @@ export function MessageActionsProvider({ children }: { children: ReactNode }) {
           if (!signal.aborted)
             setTranslations((old) =>
               old.get(message.id)?.status === "loading" &&
-              old.get(message.id)?.language === language
+              old.get(message.id)?.language === targetLanguage
                 ? new Map(old).set(message.id, { status: "done", ...result })
                 : old,
             );
@@ -87,8 +91,8 @@ export function MessageActionsProvider({ children }: { children: ReactNode }) {
           if (!signal.aborted)
             setTranslations((old) =>
               old.get(message.id)?.status === "loading" &&
-              old.get(message.id)?.language === language
-                ? new Map(old).set(message.id, { status: "error", language })
+              old.get(message.id)?.language === targetLanguage
+                ? new Map(old).set(message.id, { status: "error", language: targetLanguage })
                 : old,
             );
         },

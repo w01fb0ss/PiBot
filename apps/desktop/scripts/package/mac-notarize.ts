@@ -155,14 +155,15 @@ async function sha512(file: string) {
 }
 
 /**
- * Signing and stapling rewrite the disk image after builder recorded its checksum and blockmap.
- * The update manifests must name the final bytes (publish.mjs compares them), and the stale
- * blockmap goes: only .zip and .exe blockmaps are used for differential updates.
+ * Signing and stapling rewrite the disk image (and the bridge rewrites the update zip) after
+ * builder recorded its checksum and blockmap. The update manifests must name the final bytes
+ * (publish.mjs compares them), and the stale blockmap goes: without one, electron-updater
+ * downloads the whole file instead of a differential update.
  */
-export async function refreshDiskImageRecords(directory: string, version: string, dmg: string) {
-  const name = basename(dmg);
-  const checksum = await sha512(dmg);
-  const size = String((await stat(dmg)).size);
+export async function refreshArtifactRecords(directory: string, version: string, file: string) {
+  const name = basename(file);
+  const checksum = await sha512(file);
+  const size = String((await stat(file)).size);
   const named = (raw: string | undefined) => raw !== undefined && basename(raw) === name;
   for (const file of await readdir(directory)) {
     if (!FEED_FILE.test(file)) continue;
@@ -185,5 +186,5 @@ export async function refreshDiskImageRecords(directory: string, version: string
     }
     if (changed) await writeFile(path, formatFeed(feed));
   }
-  await rm(`${dmg}.blockmap`, { force: true });
+  await rm(`${file}.blockmap`, { force: true });
 }

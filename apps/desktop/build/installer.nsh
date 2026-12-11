@@ -7,6 +7,22 @@
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "app.pibot.desktop"
 !macroend
 
+; When electron-updater launches an explicit in-app update without /S (`--updated --force-run`),
+; skip the install-mode wizard page by matching the existing per-machine or per-user installation
+; (still elevating via UAC for per-machine installs), so extraction progress shows immediately.
+!macro customInstallMode
+  !ifndef BUILD_UNINSTALLER
+    ${if} ${isUpdated}
+      ${if} $hasPerMachineInstallation == "1"
+      ${andIf} $hasPerUserInstallation == "0"
+        StrCpy $isForceMachineInstall "1"
+      ${else}
+        StrCpy $isForceCurrentInstall "1"
+      ${endIf}
+    ${endIf}
+  !endif
+!macroend
+
 ; Windows acceptance 2026-11-12: electron-builder's default "is the app running" check stops every
 ; process whose path starts with $INSTDIR ("...\Programs\Pi Bot"), and the separate runner lives in
 ; "...\Programs\Pi Bot Runner", so every desktop install or upgrade silently stopped the runner.
@@ -112,5 +128,16 @@ Var pid
         SetOutPath $R0
       ${EndIf}
     !endif
+  ${EndIf}
+
+  ; For non-silent in-app updates (`--updated --force-run`), skip the manual Finish
+  ; page once files, shortcuts and registry entries are in place, and relaunch Pi Bot as the
+  ; desktop user (avoiding StartApp macro re-declaring startAppArgs alongside installSection.nsh).
+  ${If} ${isUpdated}
+  ${AndIfNot} ${Silent}
+  ${AndIf} ${isForceRun}
+    HideWindow
+    ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "--updated"
+    !insertmacro quitSuccess
   ${EndIf}
 !macroend

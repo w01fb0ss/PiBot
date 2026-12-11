@@ -20,6 +20,13 @@ import { z } from "zod";
 import type { ProviderStore } from "../catalog/providers.ts";
 import { chatgptHostId } from "./chatgpt-host.ts";
 import { prepareCloud } from "./cloud-credentials.ts";
+import {
+  type InteractiveLoginFlow,
+  OPENROUTER_PROVIDER,
+  type OpenRouterPageText,
+  OpenRouterPkceError,
+  OpenRouterPkceFlow,
+} from "./openrouter-pkce.ts";
 import { LoginFlow } from "./provider-login.ts";
 
 const materialSchema = z.strictObject({
@@ -41,6 +48,7 @@ export interface ProviderAuthHooks {
 }
 
 function failureState(error: unknown): NonNullable<ProviderAuthState["error"]> {
+  if (error instanceof OpenRouterPkceError) return error.code;
   if (error instanceof RpcError && error.code === RpcErrorCodes.secretsUnavailable)
     return "secrets_unavailable";
   const failure = chatGPTSignInFailure(error);
@@ -56,7 +64,7 @@ export class ProviderAuth {
   readonly ports: AgentAuthPorts;
   readonly shutdown = new AbortController();
   readonly states = new Map<string, ProviderAuthState>();
-  readonly flows = new Map<string, LoginFlow>();
+  readonly flows = new Map<string, InteractiveLoginFlow>();
   readonly work = new Set<Promise<unknown>>();
   private readonly providerWork = new Map<string, Set<Promise<unknown>>>();
   agent?: AgentRuntime;
@@ -67,7 +75,16 @@ export class ProviderAuth {
     cipher: SecretCipher,
     readonly redactor: Redactor,
     readonly providers: ProviderStore,
-    readonly options: { home: string; platform: string; appData?: string },
+    readonly options: {
+      home: string;
+      platform: string;
+      appData?: string;
+      fetchImpl?: typeof fetch;
+      /** The OpenRouter return page, in the app's language. */
+      openRouterPage?: () => OpenRouterPageText;
+      /** Learns whether the connected OpenRouter account is free; never throws. */
+      openRouterTier?: (apiKey: string, signal: AbortSignal) => Promise<unknown>;
+    },
     readonly changed: () => void,
     readonly hooks: ProviderAuthHooks = {},
   ) {
@@ -199,6 +216,9 @@ export class ProviderAuth {
     this.patch(id, { chatgptUsageLimited: limited ? true : null });
   }
   getState(id: string): ProviderAuthState {
+    if (id === OPENROUTER_PROVIDER) {
+      return this.states.get(id) ?? { providerId: id, state: "disconnected" };
+    }
     if (!this.chatgptOpen(id)) return { providerId: id, state: "disconnected" };
     const saved = this.providers.repo.authState(id);
     return (
@@ -213,7 +233,7 @@ export class ProviderAuth {
   state(id: string, state: ProviderAuthState["state"], error?: ProviderAuthState["error"]) {
     const previous = this.getState(id).state;
     const value = { providerId: id, state, ...(error ? { error } : {}) };
-    this.providers.repo.setAuthState(value);
+    if (id !== OPENROUTER_PROVIDER) this.providers.repo.setAuthState(value);
     this.states.set(id, value);
     this.hooks.stateChanged?.(value);
     this.changed();
@@ -222,6 +242,7 @@ export class ProviderAuth {
     return value;
   }
   assertLoginSupported(id: string) {
+    if (id === OPENROUTER_PROVIDER) return;
     if (!isChatGPTPlanProvider(id)) throw new RpcError(-32602, "subscription_unsupported");
     const access = chatGPTSignInAvailability();
     if (!access.available)
@@ -247,6 +268,7 @@ export class ProviderAuth {
   }
   private beginLogin(id: string): ProviderAuthState {
     this.shutdown.signal.throwIfAborted();
+    if (id === OPENROUTER_PROVIDER) return this.beginOpenRouterLogin();
     if (!this.agent?.login) throw new RpcError(-32001, "login_busy");
     const flow = new LoginFlow(
       id,
@@ -300,10 +322,78 @@ export class ProviderAuth {
     this.track(id, work);
     return this.getState(id);
   }
+  private beginOpenRouterLogin(): ProviderAuthState {
+    const id = OPENROUTER_PROVIDER;
+    const flow = new OpenRouterPkceFlow(
+      this.shutdown.signal,
+      this.redactor,
+      (step) => this.hooks.stepChanged?.(step),
+      async (url, signal) => {
+        if (!this.hooks.openExternal) throw new RpcError(-32603, "browser_unavailable");
+        await this.hooks.openExternal(url, signal);
+      },
+      this.options.fetchImpl,
+      this.options.openRouterPage,
+    );
+    this.flows.set(id, flow);
+    try {
+      this.state(id, "connecting");
+    } catch (error) {
+      flow.dispose();
+      this.flows.delete(id);
+      throw error;
+    }
+    const work = flow
+      .run()
+      .then(async (apiKey) => {
+        const saveSignal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(20_000)]);
+        await this.providers.serialize(() => this.providers.setKey(id, apiKey, saveSignal));
+        // Best-effort refresh so live OpenRouter models (including :free models) appear immediately.
+        const catalogSignal = AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(10_000)]);
+        await Promise.allSettled([
+          this.agent?.refreshModels?.(id, catalogSignal),
+          this.providers.refreshVideoCatalogForKey(id, catalogSignal),
+        ]);
+        // After the refresh, so a free account's starting model comes from the fresh catalog and
+        // is known by the time the screen reacts to "connected".
+        await this.options.openRouterTier?.(apiKey, this.shutdown.signal);
+        this.state(id, "connected");
+        this.hooks.audit?.(id, "oauth.connected");
+      })
+      .catch((error: unknown) => {
+        const code =
+          error instanceof OpenRouterPkceError
+            ? error.code
+            : flow.signal.aborted
+              ? flow.cancelled
+                ? "cancelled"
+                : "timeout"
+              : failureState(error);
+        this.state(id, code === "cancelled" ? "disconnected" : "error", code);
+        this.hooks.audit?.(id, "oauth.failed");
+      })
+      .finally(() => {
+        flow.dispose();
+        this.flows.delete(id);
+      })
+      .catch(() => {
+        /* State/audit observers may fail during shutdown; the loopback server is already closed. */
+      });
+    this.track(id, work);
+    return this.getState(id);
+  }
   cancel(id: string) {
     this.flows.get(id)?.cancel();
   }
+  clearState(id: string) {
+    if (id !== OPENROUTER_PROVIDER) return;
+    this.flows.get(id)?.cancel();
+    const next = { providerId: id, state: "disconnected" as const };
+    this.states.set(id, next);
+    this.hooks.stateChanged?.(next);
+  }
   async logout(id: string) {
+    if (!isChatGPTPlanProvider(id)) throw new RpcError(-32602, "subscription_unsupported");
     this.assertLoginSupported(id);
     this.cancel(id);
     await Promise.allSettled([...(this.providerWork.get(id) ?? [])]);

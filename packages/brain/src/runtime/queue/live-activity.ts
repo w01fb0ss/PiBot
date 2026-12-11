@@ -16,6 +16,7 @@ const fileTools = new Set([
   "read_file",
   "write_file",
   "edit_file",
+  "trash_file",
   "open_file",
   "reveal_in_folder",
   "office_inspect",

@@ -1,6 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentRuntime } from "@pibot/agent";
-import { type KernelMethodParams, RpcError, RpcErrorCodes } from "@pibot/protocol-base";
+import {
+  type KernelEventPayloads,
+  type KernelMethodParams,
+  RpcError,
+  RpcErrorCodes,
+} from "@pibot/protocol-base";
 import {
   AuditRepo,
   BotSessionsRepo,
@@ -23,6 +28,7 @@ export function registerChatCompaction(
     chat: ChatService;
     agent: AgentRuntime;
     redactor: BrainRedactor;
+    progress(event: KernelEventPayloads["chat.compaction"]): void;
     changed(botId: string, conversationId: string, forked: boolean): void;
   },
 ) {
@@ -81,6 +87,15 @@ export function registerChatCompaction(
           fork: input.fork,
           signal,
           redact: (text) => redactor.redact(text),
+          onPart: (part) => {
+            if (!signal.aborted)
+              deps.progress({
+                botId: bot.id,
+                conversationId: topic.id,
+                requestId: input.requestId,
+                ...part,
+              });
+          },
         });
         signal.throwIfAborted();
         const currentBot = new BotsRepo(db).get(bot.id),

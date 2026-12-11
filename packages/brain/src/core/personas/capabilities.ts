@@ -64,7 +64,9 @@ export function capabilityPrompt(language: "zh" | "en", facts: CapabilityFacts):
   return [
     zh ? capabilitiesPrompts.boundaries.zh : capabilitiesPrompts.boundaries.en,
     facts.workplace &&
-    ["write_file", "edit_file", "apply_patch", "run_command"].some((name) => available.has(name))
+    ["write_file", "edit_file", "apply_patch", "trash_file", "run_command"].some((name) =>
+      available.has(name),
+    )
       ? zh
         ? capabilitiesPrompts.workplaceFiles.zh
         : capabilitiesPrompts.workplaceFiles.en
@@ -91,6 +93,12 @@ export function capabilityPrompt(language: "zh" | "en", facts: CapabilityFacts):
       ["write_file", "edit_file", "apply_patch"],
       zh ? "写入/编辑" : "Write/edit",
       facts.levels?.write_file,
+    ),
+    describe(
+      ["trash_file"],
+      zh ? "移到回收站" : "Move to Trash",
+      facts.levels?.write_file,
+      zh ? capabilitiesPrompts.trashFile.zh : capabilitiesPrompts.trashFile.en,
     ),
     describe(["run_command"], zh ? "命令" : "Commands", facts.levels?.run_command),
     describe(["send_file"], zh ? "发文件" : "Attach files", facts.levels?.read_file),

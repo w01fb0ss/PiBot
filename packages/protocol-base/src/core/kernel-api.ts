@@ -1,5 +1,6 @@
 // The brain kernel uses these wire contracts before product capabilities are composed.
 import { z } from "zod";
+import { LanguagePackEvents, LanguagePackMethods } from "../app/language-packs.ts";
 import { ProxyAddressSchema } from "../app/network-proxy.ts";
 import { MemoryGraphMethods } from "../bots/memory-graph.ts";
 import { MemoryLocalModelMethods, MemoryOllamaHostMethods } from "../bots/memory-local-model.ts";
@@ -194,6 +195,7 @@ export const KernelEvents = {
     message: z.string(),
   }),
   "settings.changed": SettingsSchema,
+  ...LanguagePackEvents,
   "network.changed": NetworkProxyConfigSchema,
   "brain.status": z.strictObject({ state: z.enum(["starting", "ready", "restarting", "failed"]) }),
 } as const;
@@ -228,11 +230,13 @@ export const KernelEventEnvelopeSchema = z.discriminatedUnion("method", [
   eventSchema("chat.activity"),
   eventSchema("permissions.changed"),
   eventSchema("chat.delta"),
+  eventSchema("chat.compaction"),
   eventSchema("chat.status"),
   eventSchema("chat.done"),
   eventSchema("chat.attachments"),
   eventSchema("chat.error"),
   eventSchema("settings.changed"),
+  eventSchema("languagePacks.changed"),
   eventSchema("network.changed"),
   eventSchema("brain.status"),
   eventSchema("bots.changed"),
@@ -354,6 +358,7 @@ export const KernelMethods = {
       .refine((params) => !params.initializeMainBot || !!params.defaultModel),
     result: SettingsSchema,
   },
+  ...LanguagePackMethods,
   "bots.list": {
     params: z.union([
       noParams,
@@ -556,6 +561,13 @@ export const KernelHostMethods = {
       allowedRoots: z.array(name.max(32768)).min(1).max(202),
     }),
     result: z.null(),
+  },
+  "host.trashPath": {
+    params: z.strictObject({
+      path: name.max(32768),
+      allowedRoots: z.array(name.max(32768)).min(1).max(202),
+    }),
+    result: z.strictObject({ trashed: z.literal(true) }),
   },
   "host.attachments.image": {
     params: ImageContentSchema,

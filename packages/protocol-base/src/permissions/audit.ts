@@ -78,6 +78,8 @@ export const AuditKindSchema = z.enum([
   "file.read",
   // A Bot showed a file or folder in the system file manager (path only).
   "file.revealed",
+  // A Bot moved a file or directory to the system Trash / Recycle Bin (path only).
+  "file.trashed",
   "web.fetched",
   "image.loaded",
   "image.started",
@@ -346,6 +348,7 @@ export const AuditDetailSchema = z.strictObject({
   messageCount: count.max(50).optional(),
   conversationCount: count.max(50).optional(),
   modelId: text.max(200).optional(),
+  thinkingLevel: ThinkingLevelSchema.optional(),
   previousModelId: text.max(200).optional(),
   imageMode: z.enum(["text-to-image", "image-to-image"]).optional(),
   imageCount: count.max(MAX_GENERATED_IMAGES).optional(),
@@ -369,7 +372,7 @@ export const AuditDetailSchema = z.strictObject({
   /** Which external agent, how it ran and what kind of action it asked for; no content. */
   externalAgent: z
     .strictObject({
-      agentId: z.enum(["codex", "claude", "cursor", "opencode", "antigravity", "custom"]),
+      agentId: z.enum(["codex", "claude", "cursor", "opencode", "antigravity", "dsh", "custom"]),
       isolation: z.enum(["sandbox", "unisolated"]).optional(),
       actionKind: z
         .string()

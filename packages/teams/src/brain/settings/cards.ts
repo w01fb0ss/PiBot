@@ -73,6 +73,10 @@ function words(value: unknown, row: SettingsRow, t: Translate): string {
   if (value === "[redacted]") return t("piSettings.redacted");
   if (value === "home" && row.field.source === "folder") return t("folders.home");
   if (typeof value === "string" && row.names?.[value]) return row.names[value];
+  if (typeof value === "string" && row.key === "language")
+    return value === "system" || value === "zh" || value === "en"
+      ? t(`language.${value}` as TranslationKey)
+      : value;
   if (typeof value === "string" && row.field.values)
     return t(`${row.field.values}.${value}` as TranslationKey);
   return String(value) || t("piSettings.empty");

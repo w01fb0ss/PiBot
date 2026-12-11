@@ -1,6 +1,6 @@
 import { activeToolLabel, toolTarget } from "@pibot/client-core";
 import type { GuardRenderState, GuardWindow } from "@pibot/computer-use/host";
-import { createTranslator, type Language } from "@pibot/i18n";
+import { createTranslator, type Language, pickLocalized } from "@pibot/i18n";
 import type { Logger } from "@pibot/observability";
 import {
   DEFAULT_LIVE_ISLAND_OPACITY,
@@ -29,7 +29,7 @@ function compactApprovalTitle(title: string, botName: string) {
 }
 
 function statusText(item: LiveActivityItem, language: Language, t: Translate) {
-  const title = item.localizedTitle?.[language] ?? item.title;
+  const title = item.localizedTitle ? pickLocalized(item.localizedTitle, language) : item.title;
   if (item.kind === "waiting")
     return title
       ? t("liveIsland.status.waitingNamed", { title: compactApprovalTitle(title, item.botName) })

@@ -10,6 +10,7 @@ import {
   RoutineHardLimitCodeSchema,
   RoutineNonRememberableReasonSchema,
   RoutinePreauthInputSchema,
+  SecretNameSchema,
 } from "@pibot/protocol-base";
 import { z } from "zod";
 import {
@@ -126,11 +127,27 @@ export const RoutineAutoApproveStateSchema = z.strictObject({
     windowsWarning: LocalizedTextSchema.nullable(),
   }),
 });
+/**
+ * An access token this routine may keep using without asking, saved when the person chose
+ * "Always allow for this routine" on a card whose command used it. Holds the token's name and
+ * the revision of its value at that moment, never the value.
+ */
+export const RoutineSecretGrantSchema = z.strictObject({
+  id: IdSchema,
+  routineId: IdSchema,
+  name: SecretNameSchema,
+  revision: z.number().int().nonnegative(),
+  createdAt: CanonicalTimeSchema,
+  revokedAt: CanonicalTimeSchema.nullable(),
+});
+export type RoutineSecretGrant = z.infer<typeof RoutineSecretGrantSchema>;
 export const RoutinePermissionsSummarySchema = z.strictObject({
   routineId: IdSchema,
   autoApprove: RoutineAutoApproveStateSchema,
   preauth: z.array(RoutinePreauthSchema).max(200),
   nonRememberable: z.array(RoutineHardLimitItemSchema).max(20),
+  // Optional: a client built before token grants existed never sends or expects it.
+  secretGrants: z.array(RoutineSecretGrantSchema).max(200).optional(),
 });
 export const RoutineFirstRunFilteredItemSchema = z.strictObject({
   category: ApprovalCategorySchema,
@@ -307,6 +324,7 @@ export const RoutineMethods = {
     result: z.array(RoutinePreauthSchema).max(50),
   },
   "routines.preauth.revoke": { params: id, result: ok },
+  "routines.secretGrants.revoke": { params: id, result: ok },
   "routines.permissions.get": {
     params: id,
     result: RoutinePermissionsSummarySchema,

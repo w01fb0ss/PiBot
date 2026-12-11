@@ -79,7 +79,11 @@ function UpdateStatus({ state, place }: { state: DesktopUpdateState; place: "pan
       break;
     case "downloaded":
       message = t("appMenu.update.downloaded");
-      detail = state.error ? t("appMenu.update.error.install") : t("appMenu.update.restartHint");
+      detail = state.error
+        ? t("appMenu.update.error.install")
+        : window.pibot.platform === "win32"
+          ? t("appMenu.update.restartHintWin")
+          : t("appMenu.update.restartHint");
       actions = (
         <>
           <Button onClick={() => run("install")}>{t("appMenu.update.restart")}</Button>
@@ -94,7 +98,7 @@ function UpdateStatus({ state, place }: { state: DesktopUpdateState; place: "pan
       message = t(`appMenu.update.error.${state.error ?? "network"}`);
       actions = (
         <>
-          {state.error === "install" ? (
+          {state.error === "install" || state.error === "unsupported" ? (
             download
           ) : (
             <Button

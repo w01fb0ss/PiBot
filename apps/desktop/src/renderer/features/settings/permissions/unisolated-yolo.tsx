@@ -1,4 +1,5 @@
 // Show and withdraw the Windows consent that was recorded in the YOLO confirmation.
+import { toIntlLocale } from "@pibot/i18n";
 import { SettingsLine, SettingsRow, useAction, useSettings } from "@pibot/renderer-kit";
 import { Button } from "@pibot/ui";
 
@@ -8,7 +9,7 @@ export function UnisolatedYoloRow({ disabled }: { disabled: boolean }) {
   if (window.pibot.platform !== "win32") return null;
   const consented = settings?.yoloUnisolatedCommands === true;
   const at = settings?.yoloUnisolatedCommandsAt;
-  const date = at ? new Date(at).toLocaleDateString(language === "zh" ? "zh-CN" : "en") : null;
+  const date = at ? new Date(at).toLocaleDateString(toIntlLocale(language)) : null;
   const status = !settings
     ? t("common.loading")
     : consented

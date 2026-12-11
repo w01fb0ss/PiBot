@@ -221,6 +221,7 @@ export function MoreSheet({
     router = useRouter(),
     actions = useTopicActions(page, onClose);
   const compacting = page.compact.running || !!page.chat.status.compacting;
+  const part = page.compact.part ?? page.chat.status.part;
   const startCompact = () => {
     onClose();
     toast(t("compacting"));
@@ -268,6 +269,7 @@ export function MoreSheet({
             {compacting ? (
               <OptionRow
                 title={t("compactCancel")}
+                subtitle={part ? t("compactingPart", part) : t("compacting")}
                 lead={lead("close")}
                 disabled={!page.online || !page.compact.running}
                 right={chevron}

@@ -92,6 +92,8 @@ export const policyExplanationZh = {
   "policy.reason.outside_workplace_write": "要写工作文件夹之外的路径，只能允许这一次",
   "policy.reason.protected_path":
     "根目录、主目录本身、系统目录、Pi Bot 数据目录和凭据位置始终不能写",
+  "policy.reason.trash_workplace_root_denied": "不能把整个工作文件夹或它的上级目录移到回收站",
+  "policy.reason.trash_unsupported": "当前环境不支持系统回收站",
   "policy.reason.outside_workplace_send_denied": "附件不在当前可读取的工作范围内",
   "policy.reason.readonly_workplace": "只读参考文件夹不能写入",
   "policy.reason.workspace_readonly": "原保存位置不再允许写入",
@@ -160,6 +162,8 @@ export const policyExplanationZh = {
   "policy.reason.secret_yolo": "当前对话的自动批准模式允许本次密钥使用，不记住授权",
   "policy.reason.secret_grant_required": "本次密钥使用还没有获得授权",
   "policy.reason.secret_grant_matched": "所需密钥已有有效使用授权",
+  "policy.reason.secret_routine_grant_matched":
+    "这项例行任务已获准使用这些访问令牌，令牌的值没有变过",
   "policy.reason.secret_connector_config": "这个连接配置里的令牌随连接一起使用，不再单独授权",
   "policy.reason.secret_write_out": "内容含密钥，不能写出或发送",
   "policy.reason.connector_unavailable": "当前连接不可用",
@@ -191,7 +195,9 @@ export const policyExplanationZh = {
   "policy.reason.computer_run_grant": "本轮操作电脑的授权范围仍有效",
   "policy.reason.computer_grant_required": "操作电脑需要选择应用和本次授权范围",
   "policy.reason.computer_permission_missing":
-    "操作电脑还没授权：请到「设置 › 操作电脑」，按提示在系统设置里打开「辅助功能」和「屏幕录制」",
+    "操作电脑还没授权：请到「设置 › 操作电脑」，按提示在系统设置里打开「辅助功能」和「屏幕录制」；如果系统设置里 Pi Bot 已经是打开的（更新后系统可能还记着旧版的授权），请在列表里选中它点「−」移除，再点「+」加回来",
+  "policy.reason.computer_browser_extension_first":
+    "这个浏览器装了 Pi Bot 插件，先改用插件操作网页，不用操作电脑",
   "policy.reason.routine_preauth": "这次操作匹配当前任务的预授权",
   "policy.reason.routine_preauth_eligible": "此操作可按精确范围预授权",
   "policy.reason.routine_preauth_valid": "预授权的权限和工作文件夹仍有效",
@@ -436,6 +442,9 @@ export const policyExplanationEn: Record<keyof typeof policyExplanationZh, strin
     "This writes outside the working folders and can only be allowed once",
   "policy.reason.protected_path":
     "The filesystem root, the home folder itself, system folders, Pi Bot data and credential stores can never be written",
+  "policy.reason.trash_workplace_root_denied":
+    "Cannot move a working folder or its parent directory to Trash",
+  "policy.reason.trash_unsupported": "System Trash is not available in this environment",
   "policy.reason.outside_workplace_send_denied":
     "The attachment is outside the readable working folders",
   "policy.reason.readonly_workplace": "Reference folders are read-only",
@@ -521,6 +530,8 @@ export const policyExplanationEn: Record<keyof typeof policyExplanationZh, strin
     "Auto-approve permits this secret use without remembering permission",
   "policy.reason.secret_grant_required": "This secret use has not been authorized",
   "policy.reason.secret_grant_matched": "Valid permission covers the required secret use",
+  "policy.reason.secret_routine_grant_matched":
+    "This routine is allowed to use these access tokens, and their values have not changed",
   "policy.reason.secret_connector_config":
     "Tokens in this connection's configuration are used with the connection, without a separate permission",
   "policy.reason.secret_write_out": "Content contains a secret and cannot be written or sent",
@@ -561,7 +572,9 @@ export const policyExplanationEn: Record<keyof typeof policyExplanationZh, strin
   "policy.reason.computer_run_grant": "The computer grant for this run remains valid",
   "policy.reason.computer_grant_required": "Computer use requires choosing apps and the run scope",
   "policy.reason.computer_permission_missing":
-    "Computer use is not permitted yet: open Settings › Computer use and turn on Accessibility and Screen Recording in System Settings as prompted",
+    "Computer use is not permitted yet: open Settings › Computer use and turn on Accessibility and Screen Recording in System Settings as prompted; if Pi Bot is already on there (after an update, macOS may still remember the old version's permission), select it in the list, click − to remove it, then click + to add it back",
+  "policy.reason.computer_browser_extension_first":
+    "This browser has the Pi Bot extension, so the page is handled through the extension first instead of computer use",
   "policy.reason.routine_preauth": "This operation matches the routine's preauthorization",
   "policy.reason.routine_preauth_eligible":
     "This operation is eligible for scoped preauthorization",

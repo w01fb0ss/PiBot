@@ -3,6 +3,7 @@ import { setupStyles as styles, useSettings } from "@pibot/renderer-kit";
 import { SegmentedControl } from "@pibot/ui";
 import tokenStyles from "@pibot/ui/tokens.css?raw";
 import { useEffect, useState } from "react";
+import { languageSegmentControl } from "./language-options.ts";
 
 // Scope the UI package's existing palettes so light and dark previews work
 // independently of the current document theme without duplicating color values.
@@ -20,7 +21,15 @@ export function AppearanceControls({
   onChange(patch: Partial<Settings>): void;
   previews?: boolean;
 }) {
-  const { t, settings } = useSettings();
+  const { t, language, settings, availableLanguagePacks = [] } = useSettings();
+  const languageControl = languageSegmentControl({
+    setting: settings?.language,
+    resolvedLanguage: language,
+    packs: availableLanguagePacks,
+    systemLabel: t("language.system"),
+    zhLabel: t("language.zh"),
+    enLabel: t("language.en"),
+  });
   const [systemDark, setSystemDark] = useState(
     () =>
       typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -39,12 +48,9 @@ export function AppearanceControls({
       <SegmentedControl
         label={t("language.label")}
         disabled={disabled}
-        value={settings?.language ?? "system"}
-        options={(["system", "zh", "en"] as const).map((value) => ({
-          value,
-          label: t(`language.${value}`),
-        }))}
-        onValueChange={(language) => onChange({ language })}
+        value={languageControl.value}
+        options={languageControl.options}
+        onValueChange={(next) => onChange({ language: next })}
       />
       {previews && <p className={styles.note}>{t("language.note")}</p>}
       <h2>{t("theme.label")}</h2>

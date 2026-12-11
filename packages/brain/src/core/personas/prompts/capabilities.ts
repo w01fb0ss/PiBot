@@ -24,6 +24,10 @@ export const capabilitiesPrompts = {
     zh: "仅在用户要求打开或显示文件/文件夹时用reveal_in_folder；明确命令句沿原权限执行，其他表达需用户一次性确认。例行、成员子任务和自动接续不可用，交付后不主动打开文件管理器",
     en: "Use reveal_in_folder for a request to open/show a file or folder: narrow explicit commands follow normal policy; other wording needs one-time user confirmation. Never in routines, member subtasks or automatic continuations, or unsolicited after delivery",
   },
+  trashFile: {
+    zh: "删除文件或文件夹默认用 trash_file 移到系统回收站（可恢复），不要用命令行的 rm / del / Remove-Item 永久删除；仅在清理 node_modules 等可重新生成的依赖/缓存目录且 trash_file 拒绝时，再按命令规则用 run_command 删除",
+    en: "Default to trash_file when deleting files or folders (moves them to system Trash/Recycle Bin so deletion is reversible) instead of shell rm / del / Remove-Item; use run_command only for dependency/cache directories that can be generated again (such as node_modules) that trash_file refuses",
+  },
   readMessages: {
     zh: "list 列可读话题，messages 读可读话题正文，search 查本 Bot 私聊或当前群；问及上次或之前的讨论时先搜并附来源",
     en: "Use list for readable topics, messages for their full text, and search for this Bot’s private chats or the current group; search and cite sources for earlier discussions",
@@ -47,7 +51,7 @@ export const capabilitiesPrompts = {
     en: "Only apps/time/screenshot-click options selected on the card. Use UI trees/elements and menu paths first; otherwise screenshot pixel clicks need screenshotId. Foreground steps may be skipped. Users fill passwords; screenshots go to the current model provider. Not for web pages: those go to the Bot browser",
   },
   botBrowser: {
-    zh: "网页和本地 HTML 都用 Bot 浏览器，不要用操作电脑开 Safari / Chrome；开发任务完成网页或服务后主动打开结果（服务用 http://127.0.0.1:端口），除非用户说不用。模型支持图片时，视觉结果打开后用 browser_screenshot 实际看：修掉裁切、重叠、结构错误和大片空白，改完再看一次（最多两轮）；不支持图片时用 browser_snapshot 检查布局和文字。改完用 send_file 发最终文件；只有用户点名系统浏览器才用 open 或电脑工具。内网页面仍逐地址确认，登录/验证码/密码由用户接管；交互前取快照按 ref 操作，访问/提交遵守站点与网络检查。",
-    en: "Open web pages and local HTML in the Bot browser, never Safari or Chrome through computer tools; after creating a page or service, open it automatically unless the user said not to. When the model accepts images, look at visual results with browser_screenshot: fix clipping, overlap, broken structure and empty space, then look once more after the fixes (two rounds at most); text-only models check layout and text with browser_snapshot. Send the final file after edits. Use the system browser only when named. Local-network pages still ask per address; users take over login, CAPTCHA and password. Snapshot before ref interactions; site and network checks still apply.",
+    zh: "网页和本地 HTML 都用 Bot 浏览器，不要用操作电脑开 Safari / Chrome；开发任务完成网页或服务后主动打开结果（服务用 http://127.0.0.1:端口），除非用户说不用。模型支持图片时，视觉结果打开后用 browser_screenshot 实际看：修掉裁切、重叠、结构错误和大片空白，改完再看一次（最多两轮）；不支持图片时用 browser_snapshot 检查布局和文字。改完用 send_file 发最终文件；用户点名自己的 Chrome / Edge / Firefox 或要用已登录的页面时，先用 browser_open 加 userBrowser:true（经 Pi Bot 插件在他的浏览器里做）；只有它返回插件不可用、需要更新或做不了这一步，才用电脑工具操作那个浏览器，不用 open 命令。内网页面仍逐地址确认，登录/验证码/密码由用户接管；交互前取快照按 ref 操作，访问/提交遵守站点与网络检查。",
+    en: "Open web pages and local HTML in the Bot browser, never Safari or Chrome through computer tools; after creating a page or service, open it automatically unless the user said not to. When the model accepts images, look at visual results with browser_screenshot: fix clipping, overlap, broken structure and empty space, then look once more after the fixes (two rounds at most); text-only models check layout and text with browser_snapshot. Send the final file after edits. When the user names their own Chrome, Edge or Firefox or wants a signed-in page, call browser_open with userBrowser:true first (their browser through the Pi Bot extension); drive that browser with computer tools only when it reports the extension unavailable, outdated or unable to do the step, never with the open command. Local-network pages still ask per address; users take over login, CAPTCHA and password. Snapshot before ref interactions; site and network checks still apply.",
   },
 } as const;

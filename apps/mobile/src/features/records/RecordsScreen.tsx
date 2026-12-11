@@ -1,4 +1,5 @@
 import { collapseRepeats } from "@pibot/client-core";
+import { toIntlLocale } from "@pibot/i18n";
 import { useRouter } from "expo-router";
 import { Fragment, useMemo, useRef, useState } from "react";
 import { RefreshControl, ScrollView, Text, View } from "react-native";
@@ -110,7 +111,7 @@ export function RecordsScreen() {
     yesterday.setDate(now.getDate() - 1);
     if (date.toDateString() === now.toDateString()) return t("today");
     if (date.toDateString() === yesterday.toDateString()) return t("yesterday");
-    return new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en", {
+    return new Intl.DateTimeFormat(toIntlLocale(language), {
       month: "long",
       day: "numeric",
       weekday: "short",

@@ -30,6 +30,11 @@ export const CatalogModelSchema = z.strictObject({
     .min(1)
     .max(2),
   cost: z.strictObject({ input: cost, output: cost, cacheRead: cost, cacheWrite: cost }),
+  /**
+   * Whether OpenRouter lists tool calling for the model. Absent in caches written before it was
+   * recorded, so callers treat a missing value as unknown rather than as support.
+   */
+  tools: z.boolean().optional(),
 });
 export const CatalogSnapshotSchema = z
   .strictObject({
@@ -109,6 +114,7 @@ export async function fetchOpenRouterCatalog(signal: AbortSignal): Promise<Catal
       ),
       input: model.architecture.input_modalities.includes("image") ? ["text", "image"] : ["text"],
       reasoning: model.supported_parameters?.includes("reasoning") ?? false,
+      tools: model.supported_parameters?.includes("tools") ?? false,
       cost: {
         input: rate(model.pricing?.prompt),
         output: rate(model.pricing?.completion),
@@ -177,7 +183,8 @@ async function fetchOpenRouterImageCatalog(
 export function withOpenRouterCatalog(provider: Provider, snapshot?: CatalogSnapshot): Provider {
   if (provider.id !== "openrouter" || !snapshot) return provider;
   const known = new Map(provider.getModels().map((model) => [model.id, model]));
-  const models: Model<Api>[] = snapshot.models.map((model) => ({
+  // The tool flag is Pi Bot's own catalog metadata, not a pi model field.
+  const models: Model<Api>[] = snapshot.models.map(({ tools: _tools, ...model }) => ({
     // Keep SDK-specific compatibility and thinking mappings for already known model IDs.
     ...known.get(model.id),
     ...model,

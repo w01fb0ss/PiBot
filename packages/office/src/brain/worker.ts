@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import type { ExtractedOffice } from "@pibot/brain/kit";
 import {
+  type LegacyOfficeFormat,
   OfficeChangeItemSchema,
   OfficeRenderCheckSchema,
   OfficeStructurePageSchema,
@@ -23,6 +24,7 @@ import {
 } from "@pibot/protocol-base/office-ooxml";
 import { z } from "zod";
 import { OfficeError, officeErrorCode } from "./errors.ts";
+import type { LegacyExtractionOutcome } from "./legacy/index.ts";
 
 const renderCheck = z.strictObject({
   check: OfficeRenderCheckSchema,
@@ -49,6 +51,7 @@ export type OfficeWork =
     }
   | { action: "delivery"; bytes: Uint8Array; format: "docx" | "xlsx" }
   | { action: "extract"; bytes: Uint8Array; format: OfficeFormat }
+  | { action: "extract-legacy"; bytes: Uint8Array; format: LegacyOfficeFormat }
   | {
       action: "inspect";
       bytes: Uint8Array;
@@ -161,6 +164,22 @@ const response = z.union([
   }),
   z.strictObject({
     ok: z.literal(true),
+    legacyExtracted: z.discriminatedUnion("status", [
+      z.strictObject({
+        status: z.literal("ok"),
+        extracted: z.strictObject({
+          text: z.string().max(1_000_000),
+          totalChars: z.number().int().nonnegative(),
+          scanned: z.boolean(),
+          pages: z.number().int().nonnegative(),
+        }),
+      }),
+      z.strictObject({ status: z.literal("encrypted") }),
+      z.strictObject({ status: z.literal("unsupported") }),
+    ]),
+  }),
+  z.strictObject({
+    ok: z.literal(true),
     diff: z.strictObject({
       items: z.array(OfficeChangeItemSchema).max(200),
       omitted: z.number().int().nonnegative(),
@@ -251,6 +270,7 @@ export class OfficeWorkers {
     renderCheck?: z.infer<typeof renderCheck>;
     bytes?: Uint8Array;
     extracted?: ExtractedOffice;
+    legacyExtracted?: LegacyExtractionOutcome;
     delivery?: { text: string; columns: string[]; hasChart: boolean };
     converted?: {
       text?: string;
@@ -263,7 +283,7 @@ export class OfficeWorkers {
   }> {
     parent.throwIfAborted();
     // Attachment admission remains with its caller, as before the codec moved packages.
-    const counted = input.action !== "extract";
+    const counted = input.action !== "extract" && input.action !== "extract-legacy";
     if (counted && this.active >= 4) throw new OfficeError("office_busy");
     if (
       Buffer.byteLength(
@@ -318,6 +338,8 @@ export class OfficeWorkers {
             });
           else if ("validation" in checked.data)
             resolve({ validation: checked.data.validation, bytes: checked.data.bytes });
+          else if ("legacyExtracted" in checked.data)
+            resolve({ legacyExtracted: checked.data.legacyExtracted });
           else resolve({ extracted: checked.data.extracted });
         });
         worker?.once("error", () => reject(new OfficeError("office_invalid")));

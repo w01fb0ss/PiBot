@@ -6,6 +6,7 @@ import {
   createGrantScope,
   DISPATCH_AUTO_APPROVE_OFFER,
   explainPolicyResult,
+  LANGUAGE_PACK_CONFIRM,
   OUTSIDE_SANDBOX_REASON,
   type PolicyResult,
   SETTINGS_SECURITY_CONFIRM,
@@ -256,7 +257,7 @@ export class ApprovalService {
     private readonly providerName: (providerId: string) => string | null = () => null,
   ) {
     this.repo = new ApprovalsRepo(deps.db);
-    this.audit = new AuditRepo(deps.db, deps.redactor);
+    this.audit = new AuditRepo(deps.db, deps.redactor, undefined, deps.logger);
     this.grants = new GrantsRepo(deps.db);
     this.bots = new BotsRepo(deps.db);
     this.settings = new SettingsRepo(deps.db);
@@ -1394,7 +1395,9 @@ export class ApprovalService {
     if (
       by !== "user" &&
       waiter.approval.category === "settings_change" &&
-      waiter.approval.explanation?.some((step) => step.code === SETTINGS_SECURITY_CONFIRM)
+      waiter.approval.explanation?.some(
+        (step) => step.code === SETTINGS_SECURITY_CONFIRM || step.code === LANGUAGE_PACK_CONFIRM,
+      )
     )
       return { ok: true as const };
     if (waiter.approval.connectorNetworkSite && by !== "user") return { ok: true as const };

@@ -32,6 +32,11 @@ const name = z.string().min(1);
 const label = z.string().trim().min(1).max(200);
 const count = z.number().int().nonnegative().safe();
 const ok = z.strictObject({ ok: z.literal(true) });
+/** A saved key; an OpenRouter key on a free account also names the free model to try it with. */
+const keySaved = z.strictObject({
+  ok: z.literal(true),
+  freeModel: z.string().min(1).max(300).optional(),
+});
 const noParams = z.union([z.undefined(), z.strictObject({})]);
 const providerId = z.strictObject({ providerId: name });
 const magpiePort = z.number().int().min(1).max(65535);
@@ -115,9 +120,9 @@ export const ModelProviderMethods = {
   "providers.list": { params: noParams, result: z.array(ProviderSchema) },
   "providers.setApiKey": {
     params: z.strictObject({ providerId: name, apiKey: SafeSecretSchema }),
-    result: ok,
+    result: keySaved,
   },
-  "providers.importFromEnv": { params: providerId, result: ok },
+  "providers.importFromEnv": { params: providerId, result: keySaved },
   /** A model id for a built-in API-key provider that its pinned catalog does not list yet. */
   "providers.addModel": {
     params: z.strictObject({ providerId: name, modelId: AddedModelIdSchema }),

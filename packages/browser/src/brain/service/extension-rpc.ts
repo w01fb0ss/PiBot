@@ -1,4 +1,5 @@
 // Keeps browser extension settings and owner reports on the brain RPC boundary.
+import { randomUUID } from "node:crypto";
 import type { CapabilityContext } from "@pibot/brain/kit";
 import {
   type BrowserExtensionStatusSchema,
@@ -26,6 +27,8 @@ export function registerExtensionRpc(
   ctx: Pick<CapabilityContext, "db" | "peer" | "logger" | "host" | "local">,
 ) {
   const settings = new SettingsRepo(ctx.db);
+  // Topics that already showed an update / allow-again line in this session.
+  const shownLines = new Set<string>();
   const preference = () =>
     settings.get().browserExtensionPreference ?? DEFAULT_BROWSER_EXTENSION_PREFERENCE;
   const status = async (signal: AbortSignal): Promise<Status> => {
@@ -49,10 +52,29 @@ export function registerExtensionRpc(
     ctx.peer.emit("browserExtension.changed", value);
     return value;
   });
-  handle("browserExtension.fallback", async ({ botId, runId }, { signal }) => {
+  handle("browserExtension.fallback", async ({ botId, runId, reason }, { signal }) => {
     const run = new RunsRepo(ctx.db).get(runId);
     if (!run || run.botId !== botId)
       throw new RpcError(RpcErrorCodes.invalidParams, "browser_extension_unknown_run");
+    if (reason) {
+      // Shown live, never stored: the model's reply explains the step anyway, and a stored
+      // notice with a field the previous release does not know would break that release's
+      // strict notice parsing after a downgrade.
+      const key = `${run.conversationId}:${reason}`;
+      if (!shownLines.has(key)) {
+        if (shownLines.size >= 512) shownLines.clear();
+        shownLines.add(key);
+        ctx.peer.emit("chat.notice", {
+          id: randomUUID(),
+          conversationId: run.conversationId,
+          botId,
+          kind: "browser_extension",
+          reason,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      return { ok: true as const };
+    }
     const notice = new ChatNoticesRepo(ctx.db).addBrowserExtension({
       conversationId: run.conversationId,
       botId,

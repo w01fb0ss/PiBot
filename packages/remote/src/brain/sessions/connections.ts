@@ -739,7 +739,8 @@ export class RemoteConnections {
         else if (
           event.method !== "chat.delta" &&
           event.method !== "chat.tool" &&
-          event.method !== "chat.activity"
+          event.method !== "chat.activity" &&
+          event.method !== "chat.compaction"
         )
           buffer.append(event.method, event.payload);
       } catch {

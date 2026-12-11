@@ -3,12 +3,11 @@ import type { TranslationKey } from "@pibot/i18n";
 import type { Bot, GroupTask, GroupTaskBrief, GroupTaskBriefStep } from "@pibot/protocol";
 import { BotAvatar, useSettings } from "@pibot/renderer-kit";
 import { Icon, type IconName, IconTile, type Tone } from "@pibot/ui";
-import { type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Markdown } from "../../chat/messages/Markdown.tsx";
-import { OfficePreviewContext } from "../../office/preview-context.tsx";
 import { inboxAge } from "../../workspace/inbox/InboxOriginCard.tsx";
 import styles from "../group.module.css";
-import { GroupFileBrowser } from "../resources/files.ts";
+import { useOpenFile } from "./use-open-file.ts";
 
 type BriefState = "done" | "todo" | "wait" | "fail";
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
@@ -132,52 +131,6 @@ export function TaskBriefFlow({ brief, bots }: { brief: GroupTaskBrief; bots: Bo
       )}
     </nav>
   );
-}
-
-/**
- * Opens a delivered file the way the group's file list does: through `groups.files.open`, which
- * checks the path against the group folder and hands it to the host's openPath (the system's
- * default app). Only a runner's folder, whose file is not on this computer, comes back as a
- * built-in preview.
- */
-function useOpenFile(peer: ChatPeer, groupId: string) {
-  const preview = useContext(OfficePreviewContext);
-  const [busy, setBusy] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  const pending = useRef<(() => void) | undefined>(undefined);
-  useEffect(
-    () => () => {
-      pending.current?.();
-      pending.current = undefined;
-    },
-    [],
-  );
-  const open = async (target: { folderId: string; path: string }) => {
-    if (pending.current) return;
-    setBusy(target.path);
-    setFailed(false);
-    const parent = target.path.split("/").slice(0, -1).join("/");
-    const browser = new GroupFileBrowser(
-      peer,
-      groupId,
-      parent,
-      target.folderId,
-      (name, groupFile) => preview?.({ name, source: { groupFile } }),
-    );
-    const stop = browser.start();
-    pending.current = stop;
-    try {
-      const opened = await browser.openDeliverable(target.path);
-      if (pending.current === stop) setFailed(!opened);
-    } finally {
-      if (pending.current === stop) {
-        stop();
-        pending.current = undefined;
-        setBusy(undefined);
-      }
-    }
-  };
-  return { open, busy, failed };
 }
 
 export function TaskBriefCards({

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import {
   type ActivityCountQuery,
   type AuditDetail,
@@ -8,13 +8,19 @@ import {
   type AuditQuery,
   AuditQuerySchema,
   IdSchema,
+  PageSchema,
   type RunOriginRecord,
   RunOriginSchema,
 } from "@pibot/protocol-base";
 import type { Redactor } from "@pibot/secrets";
-import { readPage } from "../database/paging.ts";
 import { auditCounts, auditGroupSql, auditKindSql } from "./audit-counts.ts";
 
+export interface AuditWarningLogger {
+  warn(message: string): void;
+}
+
+const MAX_LIST_BATCHES = 20;
+const MAX_WARNED_ROWS = 1000;
 const retentionMs = 90 * 24 * 60 * 60 * 1000;
 const columns = `id, at, bot_id AS botId, ${auditKindSql} AS kind, summary, detail, run_id AS runId, CASE WHEN origin_channel IS NOT NULL THEN 'channel' ELSE origin END AS origin, origin_channel AS originChannel, origin_device_id AS originDeviceId, origin_label AS originLabel, origin_bot_id AS originBotId, origin_routine_id AS originRoutineId`;
 
@@ -150,11 +156,19 @@ function resolveOrigin(
   return inferOriginFromDetail(input.kind, detail);
 }
 
-function parseEntry(
+type EntryParseResult =
+  | { ok: true; entry: AuditEntry }
+  | {
+      ok: false;
+      reason: "invalid_json" | "detail_not_object" | "schema_mismatch";
+      issues?: { path: string; code: string }[];
+    };
+
+function tryParseEntry(
   row: Record<string, unknown>,
   devices: Map<string, string>,
   redactor: Pick<Redactor, "redact">,
-): AuditEntry {
+): EntryParseResult {
   const {
     origin,
     originChannel,
@@ -165,7 +179,16 @@ function parseEntry(
     detail: rawDetail,
     ...base
   } = row;
-  const detail = JSON.parse(String(rawDetail)) as Record<string, unknown>;
+  let parsedDetail: unknown;
+  try {
+    parsedDetail = typeof rawDetail === "string" ? JSON.parse(rawDetail) : null;
+  } catch {
+    return { ok: false, reason: "invalid_json" };
+  }
+  if (parsedDetail === null || typeof parsedDetail !== "object" || Array.isArray(parsedDetail)) {
+    return { ok: false, reason: "detail_not_object" };
+  }
+  const detail = parsedDetail as Record<string, unknown>;
   const parsedOrigin = RunOriginSchema.safeParse(origin).data;
   const deviceId = typeof originDeviceId === "string" ? originDeviceId : undefined;
   const label = cleanOriginLabel(
@@ -175,7 +198,7 @@ function parseEntry(
   const liveDeviceName = deviceId ? cleanOriginLabel(devices.get(deviceId), redactor) : undefined;
   const deviceName =
     liveDeviceName ?? (parsedOrigin === "phone" || parsedOrigin === "runner" ? label : undefined);
-  return AuditEntrySchema.parse({
+  const parsed = AuditEntrySchema.safeParse({
     ...base,
     detail: {
       ...detail,
@@ -194,13 +217,28 @@ function parseEntry(
         : {}),
     },
   });
+  if (!parsed.success) {
+    return {
+      ok: false,
+      reason: "schema_mismatch",
+      issues: parsed.error.issues.slice(0, 5).map((issue) => ({
+        path: issue.path.map(String).join(".").slice(0, 120),
+        code: issue.code,
+      })),
+    };
+  }
+  return { ok: true, entry: parsed.data };
 }
 
 export class AuditRepo {
+  /** Rows already reported: the page reads them again on every refresh. */
+  private readonly warnedRows = new Set<string>();
+
   constructor(
     private readonly db: DatabaseSync,
     private readonly redactor: Pick<Redactor, "redact">,
     private readonly originResolver?: () => RunOriginRecord | undefined,
+    private readonly logger?: AuditWarningLogger,
   ) {
     this.cleanup();
   }
@@ -277,6 +315,7 @@ export class AuditRepo {
 
   list(query: AuditQuery = {}): AuditEntry[] {
     const { botId, groupId, kind, ...page } = AuditQuerySchema.parse(query);
+    const { before, limit = 50 } = PageSchema.parse(page);
     const filters: [string, string][] = [];
     if (botId !== undefined) filters.push(["bot_id", botId]);
     if (kind !== undefined) {
@@ -286,16 +325,103 @@ export class AuditRepo {
         filters.push([auditKindSql, kind]);
     }
     if (groupId !== undefined) filters.push([auditGroupSql, groupId]);
-    const rows = readPage(this.db, "audit_log", columns, "at", page, filters);
-    const devices = deviceNamesByIds(
-      this.db,
-      rows.flatMap((row) => (typeof row.originDeviceId === "string" ? [row.originDeviceId] : [])),
+    const basePredicates = filters.map(([column]) => `${column} IS ?`);
+    const baseValues: SQLInputValue[] = filters.map(([, value]) => value);
+    let cursor: { at: string; id: string | null } | undefined;
+    if (before !== undefined) {
+      const anchor = this.db.prepare("SELECT at, id FROM audit_log WHERE id = ?").get(before);
+      if (!anchor || typeof anchor.at !== "string" || typeof anchor.id !== "string") return [];
+      const matching = this.db
+        .prepare(
+          `SELECT id FROM audit_log WHERE id = ?${
+            basePredicates.length ? ` AND ${basePredicates.join(" AND ")}` : ""
+          }`,
+        )
+        .get(before, ...baseValues);
+      if (!matching) return [];
+      cursor = { at: anchor.at, id: anchor.id };
+    }
+    const entries: AuditEntry[] = [];
+    // Parse rows individually and top up across skipped invalid rows so one malformed row never
+    // breaks the activity view or short-circuits caller pagination (which treats < limit as done).
+    // Bounded, so a log full of unreadable rows cannot hold up the page.
+    for (let batch = 0; batch < MAX_LIST_BATCHES && entries.length < limit; batch++) {
+      const predicates = [...basePredicates];
+      const values: SQLInputValue[] = [...baseValues];
+      if (cursor !== undefined) {
+        if (cursor.id === null) {
+          predicates.push("at < ?");
+          values.push(cursor.at);
+        } else {
+          predicates.push("(at < ? OR (at = ? AND id < ?))");
+          values.push(cursor.at, cursor.at, cursor.id);
+        }
+      }
+      const rows = this.db
+        .prepare(
+          `SELECT ${columns} FROM audit_log${
+            predicates.length ? ` WHERE ${predicates.join(" AND ")}` : ""
+          } ORDER BY at DESC, id DESC LIMIT ?`,
+        )
+        .all(...values, limit) as Record<string, unknown>[];
+      if (!rows.length) break;
+      const devices = deviceNamesByIds(
+        this.db,
+        rows.flatMap((row) => (typeof row.originDeviceId === "string" ? [row.originDeviceId] : [])),
+      );
+      for (const row of rows) {
+        const parsed = tryParseEntry(row, devices, this.redactor);
+        if (parsed.ok) {
+          entries.push(parsed.entry);
+          if (entries.length >= limit) return entries;
+        } else {
+          this.warnInvalidRow(row, parsed);
+        }
+      }
+      if (rows.length < limit) break;
+      const last = rows[rows.length - 1];
+      if (!last || typeof last.at !== "string") break;
+      const next: { at: string; id: string | null } = {
+        at: last.at,
+        id: typeof last.id === "string" ? last.id : null,
+      };
+      if (cursor && next.at === cursor.at && next.id === cursor.id) break;
+      cursor = next;
+    }
+    return entries;
+  }
+
+  private warnInvalidRow(
+    row: Record<string, unknown>,
+    failure: Extract<EntryParseResult, { ok: false }>,
+  ) {
+    if (!this.logger) return;
+    const id = typeof row.id === "string" ? row.id.slice(0, 64) : undefined;
+    if (id !== undefined) {
+      if (this.warnedRows.has(id) || this.warnedRows.size >= MAX_WARNED_ROWS) return;
+      this.warnedRows.add(id);
+    }
+    const at = typeof row.at === "string" ? row.at.slice(0, 64) : undefined;
+    this.logger.warn(
+      this.redactor.redact(
+        JSON.stringify({
+          module: "audit",
+          event: "audit_row_invalid",
+          ...(id !== undefined ? { id } : {}),
+          ...(at !== undefined ? { at } : {}),
+          reason: failure.reason,
+          ...(failure.issues?.length ? { issues: failure.issues } : {}),
+        }),
+      ),
     );
-    return rows.map((row) => parseEntry(row, devices, this.redactor));
   }
 
   counts(query: ActivityCountQuery) {
-    return auditCounts(this.db, query);
+    return auditCounts(
+      this.db,
+      query,
+      this.logger ? (message) => this.logger?.warn(this.redactor.redact(message)) : undefined,
+    );
   }
 
   hasRunReason(runId: string, kind: AuditEntry["kind"], reasonCode: string): boolean {

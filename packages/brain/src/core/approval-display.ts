@@ -33,6 +33,7 @@ const warnings: Record<string, [string, string]> = {
     "The write location is unknown; safety isolation restricts writes to the working folders. This approval cannot be remembered or used for routine preauthorization",
   ],
   knowledge_move_to_trash: ["移到废纸篓，可恢复", "Moves to Trash and can be restored"],
+  move_to_trash: ["移到回收站，可恢复", "Moves to Trash and can be restored"],
   readonly: ["只读操作", "Read-only operation"],
   incomplete_analysis: [
     "无法完全确定会做什么，不能记住授权",
@@ -254,6 +255,7 @@ export function approvalDisplay(
     write_file: [`${bot} 想写入文件`, `${bot} wants to write a file`],
     edit_file: [`${bot} 想修改文件`, `${bot} wants to edit a file`],
     apply_patch: [`${bot} 想应用文件补丁`, `${bot} wants to apply a file patch`],
+    trash_file: [`${bot} 想将文件移到回收站`, `${bot} wants to move a file to Trash`],
     read_file: [`${bot} 想读取文件`, `${bot} wants to read a file`],
     reveal_in_folder: [`${bot} 想在文件夹中显示文件`, `${bot} wants to show a file in its folder`],
     list_dir: listingTitle,
@@ -262,10 +264,15 @@ export function approvalDisplay(
       `${bot} 想在文件或文件夹里搜索内容`,
       `${bot} wants to search a file or folder's contents`,
     ],
-    // Bot browser: site visits, and form submissions confirmed per site and run.
-    browser_open: [
-      `${bot} 想用自己的浏览器访问网站`,
-      `${bot} wants to visit a website in its own browser`,
+    // Site visits, and form submissions confirmed per site and run. userBrowser opens the page in
+    // the person's own browser through the extension, so "its own browser" would mislead there.
+    browser_open:
+      call.input.userBrowser === true
+        ? [`${bot} 想在你的浏览器里打开网站`, `${bot} wants to open a website in your browser`]
+        : [`${bot} 想用自己的浏览器访问网站`, `${bot} wants to visit a website in its own browser`],
+    browser_upload: [
+      `${bot} 想把文件上传到这个网站`,
+      `${bot} wants to upload a file to this website`,
     ],
     browser_submit: [
       `${bot} 想在这个网站上提交表单`,

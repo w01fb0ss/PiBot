@@ -1,5 +1,5 @@
 // Keep cloud availability and fixed failure messages consistent across both pickers.
-import type { TranslationKey } from "@pibot/i18n";
+import { type Language, pickLocalized, type TranslationKey } from "@pibot/i18n";
 import { type RoleCatalogEntry, RpcError, RpcErrorCodes } from "@pibot/protocol";
 
 export function catalogCandidates(entries: readonly RoleCatalogEntry[], kind: "role" | "group") {
@@ -11,13 +11,13 @@ export function catalogCandidates(entries: readonly RoleCatalogEntry[], kind: "r
   );
 }
 
-export function catalogMatches(entry: RoleCatalogEntry, language: "zh" | "en", query: string) {
+export function catalogMatches(entry: RoleCatalogEntry, language: Language, query: string) {
   const needle = query.trim().toLocaleLowerCase();
   return [
-    entry.name[language],
-    entry.description[language],
-    entry.title?.[language],
-    entry.summary?.[language],
+    pickLocalized(entry.name, language),
+    pickLocalized(entry.description, language),
+    entry.title ? pickLocalized(entry.title, language) : undefined,
+    entry.summary ? pickLocalized(entry.summary, language) : undefined,
   ].some((text) => text?.toLocaleLowerCase().includes(needle));
 }
 

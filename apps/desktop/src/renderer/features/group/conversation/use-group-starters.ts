@@ -1,4 +1,5 @@
 import type { ChatPeer } from "@pibot/client-core";
+import { type Language, toBuiltinLanguage } from "@pibot/i18n";
 import type { Bot, Group } from "@pibot/protocol";
 import { useSettings } from "@pibot/renderer-kit";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -11,13 +12,13 @@ const same = (a: readonly string[], b: readonly string[]) =>
 function botStarters(
   bot: Pick<Bot, "quickPrompts" | "role">,
   catalog: ReadonlyMap<string, ByLanguage>,
-  language: "zh" | "en",
+  language: Language,
 ): readonly string[] {
   const saved = bot.quickPrompts ?? [];
   if (!saved.length) return [];
   const rolePrompts = bot.role?.id ? catalog.get(bot.role.id) : undefined;
   if (!rolePrompts) return saved;
-  const current = language === "zh" ? rolePrompts.zh : rolePrompts.en;
+  const current = toBuiltinLanguage(language) === "zh" ? rolePrompts.zh : rolePrompts.en;
   return (same(saved, rolePrompts.zh) || same(saved, rolePrompts.en)) && current.length
     ? current
     : saved;
@@ -26,7 +27,7 @@ function botStarters(
 function roundRobinMemberStarters(
   bots: readonly Pick<Bot, "quickPrompts" | "role">[],
   catalog: ReadonlyMap<string, ByLanguage>,
-  language: "zh" | "en",
+  language: Language,
 ): string[] {
   const lists = bots.map((bot) => botStarters(bot, catalog, language));
   const picked: string[] = [];

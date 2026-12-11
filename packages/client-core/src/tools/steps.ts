@@ -45,7 +45,7 @@ export function toolSteps(
     const fact = request?.facts.find((item) =>
       tool.tool === "read_file" || tool.tool === "list_dir"
         ? item.kind === "read"
-        : tool.tool === "write_file" || tool.tool === "edit_file"
+        : tool.tool === "write_file" || tool.tool === "edit_file" || tool.tool === "trash_file"
           ? item.kind === "write"
           : false,
     )?.value;

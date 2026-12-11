@@ -1,5 +1,5 @@
 import { Text, View } from "react-native";
-import { useText } from "../../runtime/context.tsx";
+import { useAvailableLanguagePacks, useLanguage, useText } from "../../runtime/context.tsx";
 import { type DisplayPrefs, useDisplay } from "../../theme/display.tsx";
 import { type } from "../../theme/scale.ts";
 import { useColors } from "../../theme/use-theme.ts";
@@ -9,10 +9,12 @@ function Choice<K extends keyof DisplayPrefs>({
   title,
   field,
   options,
+  value,
 }: {
   title: string;
   field: K;
   options: { value: DisplayPrefs[K]; label: string }[];
+  value?: DisplayPrefs[K];
 }) {
   const colors = useColors(),
     display = useDisplay();
@@ -21,8 +23,8 @@ function Choice<K extends keyof DisplayPrefs>({
       <Text style={[type.rowTitle, { color: colors.text }]}>{title}</Text>
       <Segmented
         options={options}
-        value={display.prefs[field]}
-        onChange={(value) => display.update({ [field]: value } as Partial<DisplayPrefs>)}
+        value={value ?? display.prefs[field]}
+        onChange={(next) => display.update({ [field]: next } as Partial<DisplayPrefs>)}
       />
     </View>
   );
@@ -30,7 +32,22 @@ function Choice<K extends keyof DisplayPrefs>({
 /** 「通用」: language and appearance, like the computer; saved on this phone only. */
 export function DisplaySettings() {
   const t = useText(),
-    display = useDisplay();
+    display = useDisplay(),
+    language = useLanguage(),
+    packs = useAvailableLanguagePacks();
+  const featured =
+    packs.find((pack) => pack.locale === display.prefs.language) ??
+    packs.find((pack) => pack.locale === language) ??
+    packs[0];
+  // Like the computer: "follow the system" stays after a pack is imported; the pack in use (or the
+  // first one) joins as a fourth choice, and the saved choice is shown as it is.
+  const languageOptions: { value: DisplayPrefs["language"]; label: string }[] = [
+    { value: "system", label: t("followSystem") },
+    ...(featured ? [{ value: featured.locale, label: featured.label }] : []),
+    { value: "zh", label: t("langZh") },
+    { value: "en", label: t("langEn") },
+  ];
+  const languageValue = display.prefs.language;
   return (
     <>
       <SectionTitle title={t("generalSection")} />
@@ -38,11 +55,8 @@ export function DisplaySettings() {
         <Choice
           title={t("languageTitle")}
           field="language"
-          options={[
-            { value: "system", label: t("followSystem") },
-            { value: "zh", label: t("langZh") },
-            { value: "en", label: t("langEn") },
-          ]}
+          options={languageOptions}
+          value={languageValue}
         />
         <Separator />
         <Choice

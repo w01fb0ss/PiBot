@@ -2,6 +2,7 @@
 import type { LocalToolCall } from "@pibot/agent";
 import {
   applyYolo,
+  LANGUAGE_PACK_CONFIRM,
   type PolicyResult,
   SETTINGS_SECURITY_CONFIRM,
   YOLO_REASON,
@@ -415,7 +416,9 @@ export class YoloService {
     for (const approval of approvals) {
       if (
         approval.category === "settings_change" &&
-        approval.explanation?.some((step) => step.code === SETTINGS_SECURITY_CONFIRM)
+        approval.explanation?.some(
+          (step) => step.code === SETTINGS_SECURITY_CONFIRM || step.code === LANGUAGE_PACK_CONFIRM,
+        )
       )
         continue;
       try {

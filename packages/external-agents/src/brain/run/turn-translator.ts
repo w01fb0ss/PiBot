@@ -13,6 +13,7 @@ import type { ExternalAgentId } from "@pibot/external-agents-contract";
 import { ChatNoticesRepo } from "@pibot/storage";
 import { z } from "zod";
 import { maskAccount } from "../privacy/account-mask.ts";
+import { antigravityMcpCall } from "./permission-bridge.ts";
 
 /** Steps one turn records; an agent looping on tiny calls cannot flood the database. */
 const MAX_STEPS = 500;
@@ -101,6 +102,14 @@ function commandInput(raw: unknown) {
     if (typeof value[key] === "string" && (value[key] as string).trim())
       return (value[key] as string).trim().slice(0, 1000);
   return undefined;
+}
+
+/** An MCP call Antigravity reports as a command: shown (and audited) as the tool call it is. */
+function mcpStep(update: SessionUpdate): SessionUpdate {
+  if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update")
+    return update;
+  const call = antigravityMcpCall(update);
+  return call ? { ...update, kind: "other", title: `${call.server}: ${call.tool}` } : update;
 }
 
 /**
@@ -192,7 +201,8 @@ export class TurnTranslator {
     this.finishStep(fallbackId, "blocked", reason);
   }
 
-  update(update: SessionUpdate) {
+  update(reported: SessionUpdate) {
+    const update = mcpStep(reported);
     switch (update.sessionUpdate) {
       case "agent_message_chunk": {
         const raw = update.content.type === "text" ? (update.content as { text: string }).text : "";

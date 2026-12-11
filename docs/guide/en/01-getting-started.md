@@ -28,7 +28,7 @@ Download the package for your system from the [download page](https://pibot.spac
 
 1. Open the `.dmg` and drag **Pi Bot** into the Applications folder.
 2. Open Pi Bot from Applications or Launchpad.
-3. Starting with 0.2.0, macOS releases are signed and notarized with an Apple Developer ID and open normally. When upgrading from an earlier build, choose **Always Allow** if macOS prompts for Keychain access, and re-enable Accessibility and Screen Recording in Settings › Computer use. For older unnotarized builds that say macOS can't verify Pi Bot, try opening it once and click **Open Anyway** under System Settings › Privacy & Security (see [Apple Support instructions](https://support.apple.com/en-us/102445)).
+3. Starting with 0.2.1, the macOS DMG is signed with an Apple Developer ID and notarized by Apple, so it opens normally. An installed 0.2.0 still updates in the app as usual (your data stays). The first time it runs as the notarized build (after installing the DMG over an older version, or after the later in-app update that switches over), choose **Always Allow** if macOS asks for Keychain access, and re-enable Accessibility and Screen Recording in Settings › Computer use; if Pi Bot already shows as on in System Settings but Pi Bot still says off, remove it from that list with − and add it back with +. For older unnotarized builds that say macOS can't verify Pi Bot, try opening it once and click **Open Anyway** under System Settings › Privacy & Security (see [Apple Support instructions](https://support.apple.com/en-us/102445)).
 
 Pi Bot normally has no Dock icon. After you close the window you find it in the menu bar (see [Tray and background](#tray-and-background)).
 
@@ -74,7 +74,7 @@ This page covers three things: a team of Bots, your data stays on your computer,
 
 "Which model should Pi use?" has four options. A card's fields open only when you click that card; the others stay collapsed:
 
-- **Recommended**: follows the language you picked. In English it is **OpenRouter**: one key for many models, with a low-cost model that handles tools already picked; messages go to OpenRouter, then to the model's vendor. In Chinese it is **DeepSeek**: the official API with DeepSeek V4.1 Flash picked; messages go straight to DeepSeek. Paste your key and click **Save & test**.
+- **Recommended · OpenRouter**: one key for many models, free ones included, with a low-cost model that handles tools already picked; messages go to OpenRouter, then to the model's vendor. Click **Connect with OpenRouter** to authorize it in your browser, with no key to copy (a free OpenRouter account starts on a free model), or paste a key you already have and click **Save & test**. See [Connect OpenRouter without copying a key](09-models-and-keys.md#connect-openrouter-without-copying-a-key).
 
   ![OpenRouter](../images/en/welcome-model-openrouter.png)
 

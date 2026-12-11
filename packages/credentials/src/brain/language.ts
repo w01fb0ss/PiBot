@@ -1,6 +1,4 @@
-export function resolveCredentialLanguage(
-  language: "zh" | "en" | "system",
-  locale: string,
-): "zh" | "en" {
-  return language === "system" ? (locale.toLowerCase().startsWith("zh") ? "zh" : "en") : language;
+export function resolveCredentialLanguage(language: string, locale: string): "zh" | "en" {
+  const effective = language === "system" ? locale : language;
+  return effective.toLowerCase().startsWith("zh") ? "zh" : "en";
 }

@@ -16,7 +16,9 @@
     "./values": "./src/core/values.ts",
     "./peer": "./src/core/peer.ts",
     "./desktop-state": "./src/app/desktop-state.ts",
-    "./desktop-bridge": "./src/subpaths/desktop-bridge.ts"
+    "./desktop-bridge": "./src/subpaths/desktop-bridge.ts",
+    "./language": "./src/app/language.ts",
+    "./language-security": "./src/app/language-security.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -77,5 +77,15 @@ export function gateAgentContent(
         text: redact(input.text),
       })),
     }),
+    ...(runtime.translateStrings && {
+      translateStrings: gate(runtime.translateStrings, (input) => ({
+        ...input,
+        target: {
+          ...input.target,
+          name: redact(input.target.name),
+          englishName: redact(input.target.englishName),
+        },
+      })),
+    }),
   };
 }

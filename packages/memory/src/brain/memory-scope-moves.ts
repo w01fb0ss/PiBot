@@ -78,8 +78,11 @@ export function movableUserNotes(
 }
 
 /**
- * Proposes one move. Idempotent per note: any earlier removal proposal for it — pending, accepted,
- * rejected or undone — means the person has already been asked, so it is never asked again.
+ * Proposes one move. Idempotent per note: a pending or accepted removal for it, or a move the
+ * person declined or undid, means the person has already been asked, so it is never asked again.
+ * A declined deletion (organizing, or an undone delete) answered another question and does not
+ * count. With `reofferFailed` (a person-started 整理归位 only), a move whose confirmation failed
+ * may be offered again; the new card is an ordinary move, so declining it ends the matter.
  * Returns the number of proposals created: 2 normally (Bot add, or Bot rewrite holding both sides'
  * text and why/how, plus the user removal), 1 when the Bot already has the identical note active,
  * 0 when skipped (already asked, archived look-alike, or why/how too long to merge faithfully).
@@ -88,12 +91,18 @@ export function proposeScopeMove(
   memory: MemoryService,
   db: DatabaseSync,
   note: MovableNote,
+  reofferFailed = false,
 ): number {
   const asked = db
     .prepare(
-      "SELECT 1 FROM scoped_memory_proposals WHERE scope='user' AND owner_id='user' AND action='remove' AND memory_id=? LIMIT 1",
+      `SELECT 1 FROM scoped_memory_proposals p
+      WHERE p.scope='user' AND p.owner_id='user' AND p.action='remove' AND p.memory_id=?
+        AND (p.status<>'rejected' OR ((p.move_target_bot_id IS NOT NULL
+          OR EXISTS (SELECT 1 FROM memory_scope_moves s WHERE s.removal_id=p.id))
+          AND (?=0 OR p.move_rejected_by IS NOT 'error')))
+      LIMIT 1`,
     )
-    .get(note.id);
+    .get(note.id, reofferFailed ? 1 : 0);
   if (asked) return 0;
   // The source topic is shown with the proposal when it still belongs to that Bot's own chats.
   const messageId =

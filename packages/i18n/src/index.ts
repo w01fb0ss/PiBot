@@ -2,47 +2,118 @@ export { localizedPlanStepTitle } from "@pibot/teams-contract/i18n";
 
 import { imageErrorKey } from "@pibot/images-contract/i18n";
 import { en } from "./en.ts";
+import {
+  fallbackLanguageChain,
+  type Language,
+  toBuiltinLanguage,
+  toIntlLocale,
+} from "./language.ts";
+import type { LanguagePackOverrides } from "./packs.ts";
+import { isLockedSecurityKey } from "./security-lock.ts";
 import { type TranslationKey, zh } from "./zh.ts";
 
 export type { ManagedResourceKey } from "@pibot/workspaces-contract/i18n";
 export { en } from "./en.ts";
 export { isolationReasonText } from "./isolation.ts";
+export {
+  BUILTIN_LANGUAGES,
+  type BuiltinLanguage,
+  fallbackLanguageChain,
+  type Language,
+  type LanguageSetting,
+  normalizeLanguageTag,
+  pickLocalized,
+  resolveLanguage,
+  toBuiltinLanguage,
+  toIntlLocale,
+} from "./language.ts";
+export {
+  type CompiledLanguagePack,
+  compileLanguagePack,
+  compileMobileStrings,
+  inspectLanguagePack,
+  type LanguagePackOverrides,
+  languagePackTemplate,
+} from "./packs.ts";
+export {
+  hasMatchingPlaceholders,
+  hasUnsafeControlChars,
+  isLockedMobileSecurityKey,
+  isLockedSecurityKey,
+} from "./security-lock.ts";
 export { type TranslationKey, type TranslationTable, zh } from "./zh.ts";
 
-export type Language = "zh" | "en";
-export type LanguageSetting = Language | "system";
 export type TranslationVars = Readonly<Record<string, string | number>>;
 
-export function resolveLanguage(setting: LanguageSetting, systemLocale: string): Language {
-  return setting === "system"
-    ? systemLocale.toLowerCase().startsWith("zh")
-      ? "zh"
-      : "en"
-    : setting;
-}
+const BUILTIN_TABLES = { zh, en } as const;
 
 // Hermes on Android has no Intl.PluralRules (the phone crashed on every receipt line); zh has
-// no plural forms and en only distinguishes exactly 1.
+// no plural forms and en only distinguishes exactly 1. Unknown BCP-47 tags also fall back safely.
 function pluralCategory(language: Language, count: number): string {
-  if (typeof Intl !== "undefined" && typeof Intl.PluralRules === "function")
-    return new Intl.PluralRules(language).select(count);
-  return language === "en" && count === 1 ? "one" : "other";
+  if (typeof Intl !== "undefined" && typeof Intl.PluralRules === "function") {
+    try {
+      return new Intl.PluralRules(toIntlLocale(language)).select(count);
+    } catch {
+      // Unrecognized tag in the host Intl build falls back to English plural rules.
+    }
+  }
+  return toBuiltinLanguage(language) === "en" && count === 1 ? "one" : "other";
+}
+
+function lookupBuiltin(key: TranslationKey, language: Language, count: number | undefined): string {
+  for (const candidate of fallbackLanguageChain(language)) {
+    if (candidate !== "zh" && candidate !== "en") continue;
+    const table = BUILTIN_TABLES[candidate];
+    if (typeof count === "number" && Object.hasOwn(table, `${key}.one`)) {
+      const pluralKey = `${key}.${pluralCategory(candidate, count)}`;
+      if (Object.hasOwn(table, pluralKey)) return table[pluralKey as TranslationKey];
+    }
+    if (Object.hasOwn(table, key)) return table[key];
+  }
+  // Keys built at run time (a value label such as `language.<pack locale>`) can be missing; show
+  // the key rather than throw, which failed the whole tool call that only wanted a label.
+  return en[key] ?? key;
+}
+
+function lookupPack(
+  key: TranslationKey,
+  language: Language,
+  count: number | undefined,
+  packOverrides: LanguagePackOverrides,
+): string | undefined {
+  if (typeof count === "number") {
+    const pluralKey = `${key}.${pluralCategory(language, count)}` as TranslationKey;
+    if (!isLockedSecurityKey(pluralKey) && Object.hasOwn(packOverrides, pluralKey)) {
+      const value = packOverrides[pluralKey];
+      if (typeof value === "string" && value.length > 0) return value;
+    }
+  }
+  if (Object.hasOwn(packOverrides, key)) {
+    const value = packOverrides[key];
+    if (typeof value === "string" && value.length > 0) return value;
+  }
+  return undefined;
 }
 
 // Renderer and tray menus can use different translators without shared mutable state.
-export function t(key: TranslationKey, vars?: TranslationVars, language: Language = "en"): string {
-  const table = { zh, en }[language];
-  const pluralKey =
-    typeof vars?.count === "number" && Object.hasOwn(table, `${key}.one`)
-      ? `${key}.${pluralCategory(language, vars.count)}`
-      : key;
-  const template = table[Object.hasOwn(table, pluralKey) ? (pluralKey as TranslationKey) : key];
+export function t(
+  key: TranslationKey,
+  vars?: TranslationVars,
+  language: Language = "en",
+  packOverrides?: LanguagePackOverrides,
+): string {
+  const count = typeof vars?.count === "number" ? vars.count : undefined;
+  const template =
+    (packOverrides && !isLockedSecurityKey(key)
+      ? lookupPack(key, language, count, packOverrides)
+      : undefined) ?? lookupBuiltin(key, language, count);
+  const applyHanSpacing = toBuiltinLanguage(language) === "zh";
   return template.replace(
     /\{(\w+)\}/g,
     (placeholder: string, name: string, offset: number, whole: string) => {
       if (!vars || !Object.hasOwn(vars, name)) return placeholder;
       const value = String(vars[name]);
-      return language === "zh"
+      return applyHanSpacing
         ? spaced(value, whole[offset - 1], whole[offset + placeholder.length])
         : value;
     },
@@ -62,8 +133,8 @@ function spaced(value: string, before: string | undefined, after: string | undef
   return `${lead}${value}${tail}`;
 }
 
-export function createTranslator(language: Language) {
-  return (key: TranslationKey, vars?: TranslationVars) => t(key, vars, language);
+export function createTranslator(language: Language, packOverrides?: LanguagePackOverrides) {
+  return (key: TranslationKey, vars?: TranslationVars) => t(key, vars, language, packOverrides);
 }
 
 export function directRunPermissionStatusKey(

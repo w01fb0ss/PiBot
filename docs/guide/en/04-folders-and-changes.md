@@ -6,6 +6,7 @@ On this page:
 
 - [Choose a working folder](#choose-a-working-folder)
 - [Writable folders and read-only references](#writable-folders-and-read-only-references)
+- [Deleted files go to the Trash](#deleted-files-go-to-the-trash)
 - [Automatic check commands](#automatic-check-commands)
 - [The changes panel](#the-changes-panel)
 - [Independent review by another Bot](#independent-review-by-another-bot)
@@ -42,6 +43,22 @@ A topic can use several folders:
 - **Add read-only reference…**: the Bot can read but not change it; good for material, designs or other projects.
 
 The main folder and read-only references must be on the same device.
+
+## Deleted files go to the Trash
+
+When a Bot deletes files or folders, it moves them to the system Trash (the Recycle Bin on Windows, the desktop's Trash on Linux) instead of erasing them, so you can get them back. The approval card says **Moves to Trash and can be restored**, the chat shows "Moved … to Trash", and each move is written to the Log.
+
+- Only the files you approved are moved. Pi Bot checks each path again right before moving it, and refuses a shortcut (symbolic link), a path outside the folders the Bot may write, the whole working folder or a folder above it, and, on Windows, network folders.
+- Dependency and build-cache folders (such as `node_modules`) and folders with more than 20,000 items aren't sent to the Trash, so they don't fill it up. To clear things that can simply be rebuilt, the Bot uses a delete command instead, which follows the usual command approvals; for a large folder of your own files, it asks you to move it to the Trash yourself.
+- If the system Trash isn't available (for example a drive without a Trash, or a Linux server without a desktop), nothing is deleted and the Bot tells you.
+
+To restore a file:
+
+- **macOS**: open the Trash in the Dock, right-click the file and choose **Put Back**.
+- **Windows**: open the Recycle Bin on the desktop, right-click the file and choose **Restore**.
+- **Linux**: open **Trash** in the Files app, select the file and choose **Restore**.
+
+> Screenshot to be added: the approval card for moving a file to the Trash.
 
 ## Automatic check commands
 

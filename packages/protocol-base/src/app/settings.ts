@@ -7,6 +7,7 @@ import {
   OutsideCommandPatternsSchema,
 } from "../execution/sandbox-block.ts";
 import { DefaultModelSchema } from "../providers/providers.ts";
+import { LanguageSettingSchema } from "./language-schema.ts";
 import {
   LiveIslandContentSchema,
   LiveIslandKindSchema,
@@ -52,7 +53,7 @@ export const SettingsSchema = z.strictObject({
    * models). Without it a priced cap would never apply to them; default is 2,000,000 tokens.
    */
   memoryExtractionDailyTokens: z.number().int().min(0).max(100_000_000).optional(),
-  language: z.enum(["system", "zh", "en"]),
+  language: LanguageSettingSchema,
   theme: z.enum(["system", "light", "dark"]),
   /** Optional so a brain or settings row written before the option still parses. */
   chatFontSize: ChatFontSizeSchema.optional(),

@@ -19,7 +19,16 @@ export const BrowserExtensionMethods = {
    * browser (the extension went away): one grey line in that run's topic.
    */
   "browserExtension.fallback": {
-    params: z.strictObject({ botId: z.uuid(), runId: z.uuid() }),
+    params: z.strictObject({
+      botId: z.uuid(),
+      runId: z.uuid(),
+      /**
+       * Absent: the extension went away and the Bot browser took over. Otherwise the extension
+       * is there but cannot do this step: it is too old, or the browser disabled it until the
+       * user accepts its new permission; the model finishes the step with computer use.
+       */
+      reason: z.enum(["update_required", "needs_approval"]).optional(),
+    }),
     result: z.strictObject({ ok: z.literal(true) }),
   },
   "browserExtension.record": {

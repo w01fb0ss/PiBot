@@ -18,6 +18,8 @@ export interface CompactionState {
   cache?: import("./checkpoint-result.ts").CheckpointCache;
   identity?(): string;
   unattended?: boolean;
+  /** The user asked for this checkpoint, so asking again must reach the model again. */
+  manual?: boolean;
   progress?(result: import("./checkpoint-result.ts").CheckpointResult): Promise<void>;
   scopeVersion?(): string;
   toolSet?(): import("../core/types.ts").ToolSetSnapshot;

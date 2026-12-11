@@ -140,7 +140,11 @@ export function ToolCallRow({
     action: !current
       ? action
       : skillUse
-        ? t("tool.executing", { action, target: "" })
+        ? // A running step's live summary is already a whole phrase ("Translating 2 / 59");
+          // wrapping it in "Running …" doubled the verb.
+          tool.status === "running"
+          ? skillUse
+          : t("tool.executing", { action, target: "" })
         : activeToolLabel(tool.tool, stepTarget, t),
     target: !current && stepTarget ? ` ${stepTarget}` : "",
     step,
