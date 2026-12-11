@@ -1,7 +1,12 @@
 // Generic in-drawer sign-in card for trusted built-in plugins declaring `auth: "plugin"`
 // and `signIn: { kind: "qr" }`. QR data URLs stay strictly in desktop memory: polling runs
 // with an AbortSignal + hard deadline and stops immediately when the drawer closes.
-import type { PluginSignInDeclaration, PluginSignInStatus } from "@pibot/plugins-contract/full";
+import {
+  type PluginSignInDeclaration,
+  type PluginSignInStatus,
+  RpcError,
+  RpcErrorCodes,
+} from "@pibot/plugins-contract/full";
 import { SettingsLine, SettingsSection, useRpc, useSettings } from "@pibot/renderer-kit";
 import { Button, Chip, Icon } from "@pibot/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,6 +14,26 @@ import styles from "./connectors.module.css";
 
 const MAX_POLL_WINDOW_MS = 10 * 60_000;
 const PROGRESS_POLL_MS = 500;
+const START_INSTALLED_TIMEOUT_MS = 75_000;
+const START_INSTALL_TIMEOUT_MS = 210_000;
+
+export function signInFailureCode(error: unknown): "REQUEST_TIMEOUT" | "unknown" {
+  if (error instanceof RpcError && error.code === RpcErrorCodes.timeout) return "REQUEST_TIMEOUT";
+  if (error instanceof DOMException && error.name === "TimeoutError") return "REQUEST_TIMEOUT";
+  if (error instanceof Error && error.name === "TimeoutError") return "REQUEST_TIMEOUT";
+  return "unknown";
+}
+
+export function normalizePluginSignInStatus(next: PluginSignInStatus): PluginSignInStatus {
+  if ((next.state === "pending_qr" || next.state === "scanned") && !next.qrDataUrl) {
+    return {
+      state: "error",
+      errorCode: "INVALID_RESPONSE",
+      runtimeInstalled: next.runtimeInstalled ?? true,
+    };
+  }
+  return next;
+}
 
 const KNOWN_ERROR_KEYS = {
   douyin_download_failed: "connectors.signIn.error.douyin_download_failed",
@@ -64,32 +89,36 @@ export function ConnectorSignIn({
   const mounted = useRef(true);
   const actionAbort = useRef<AbortController | undefined>(undefined);
   const pollAbort = useRef<AbortController | undefined>(undefined);
-  const autoStarted = useRef(false);
+  const autoStartedFor = useRef<string | undefined>(undefined);
+  const changedRef = useRef(changed);
+  changedRef.current = changed;
+  const statusRef = useRef(status);
+  statusRef.current = status;
 
   const stopPolling = useCallback(() => {
     pollAbort.current?.abort();
     pollAbort.current = undefined;
   }, []);
 
-  const applyStatus = useCallback(
-    (next: PluginSignInStatus) => {
-      if (!mounted.current) return;
-      setStatus(next);
-      if (
-        next.state === "signed_in" ||
-        next.state === "signed_out" ||
-        next.state === "not_installed"
-      )
-        changed();
-    },
-    [changed],
-  );
+  const applyStatus = useCallback((next: PluginSignInStatus) => {
+    if (!mounted.current) return;
+    const normalized = normalizePluginSignInStatus(next);
+    statusRef.current = normalized;
+    setStatus(normalized);
+    if (
+      normalized.state === "signed_in" ||
+      normalized.state === "signed_out" ||
+      normalized.state === "not_installed"
+    )
+      changedRef.current();
+  }, []);
 
   const loadStatus = useCallback(async () => {
     if (!peer) return;
     const controller = new AbortController();
     actionAbort.current?.abort();
     actionAbort.current = controller;
+    setBusy(false);
     setLoading(true);
     try {
       const result = await peer.call(
@@ -97,10 +126,17 @@ export function ConnectorSignIn({
         { id: connectorId },
         { signal: controller.signal, timeoutMs: 20_000 },
       );
-      if (!controller.signal.aborted && mounted.current) setStatus(result);
-    } catch {
-      if (!controller.signal.aborted && mounted.current)
-        setStatus({ state: "error", errorCode: "unknown" });
+      if (!controller.signal.aborted && mounted.current) {
+        const normalized = normalizePluginSignInStatus(result);
+        statusRef.current = normalized;
+        setStatus(normalized);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && mounted.current) {
+        const next: PluginSignInStatus = { state: "error", errorCode: signInFailureCode(error) };
+        statusRef.current = next;
+        setStatus(next);
+      }
     } finally {
       if (mounted.current && actionAbort.current === controller) {
         actionAbort.current = undefined;
@@ -116,52 +152,64 @@ export function ConnectorSignIn({
       const controller = new AbortController();
       actionAbort.current?.abort();
       actionAbort.current = controller;
+      const needsInstall = !statusRef.current?.runtimeInstalled;
       setBusy(true);
       setLoading(false);
-      setStatus((current) =>
-        current?.runtimeInstalled
-          ? current
-          : {
-              state: "installing",
-              progress: { phase: "downloading", percent: 0 },
-              runtimeInstalled: false,
-            },
-      );
-      // Poll live install progress while `start` downloads and verifies the pinned binary.
-      const progressTimer = setInterval(() => {
-        if (controller.signal.aborted || !mounted.current) return;
-        void peer
-          .call(
-            "connectors.signIn.status",
-            { id: connectorId },
-            { signal: controller.signal, timeoutMs: 5_000 },
-          )
-          .then((progressState) => {
-            if (
-              !controller.signal.aborted &&
-              mounted.current &&
-              progressState.state === "installing"
+      if (needsInstall) {
+        const installing: PluginSignInStatus = {
+          state: "installing",
+          progress: { phase: "downloading", percent: 0 },
+          runtimeInstalled: false,
+        };
+        statusRef.current = installing;
+        setStatus(installing);
+      }
+      // Poll live install progress only while `start` downloads and verifies the pinned binary.
+      let progressTimer: ReturnType<typeof setInterval> | undefined;
+      if (needsInstall) {
+        progressTimer = setInterval(() => {
+          if (controller.signal.aborted || !mounted.current) return;
+          void peer
+            .call(
+              "connectors.signIn.status",
+              { id: connectorId },
+              { signal: controller.signal, timeoutMs: 5_000 },
             )
-              setStatus(progressState);
-          })
-          .catch(() => undefined);
-      }, PROGRESS_POLL_MS);
+            .then((progressState) => {
+              if (controller.signal.aborted || !mounted.current) return;
+              if (progressState.state === "installing") {
+                statusRef.current = progressState;
+                setStatus(progressState);
+              } else if (progressTimer !== undefined) {
+                clearInterval(progressTimer);
+                progressTimer = undefined;
+              }
+            })
+            .catch(() => undefined);
+        }, PROGRESS_POLL_MS);
+      }
       try {
         const result = await peer.call(
           "connectors.signIn.start",
           { id: connectorId, ...(force ? { force: true } : {}) },
-          { signal: controller.signal, timeoutMs: 210_000 },
+          {
+            signal: controller.signal,
+            timeoutMs: needsInstall ? START_INSTALL_TIMEOUT_MS : START_INSTALLED_TIMEOUT_MS,
+          },
         );
         if (!controller.signal.aborted) applyStatus(result);
-      } catch {
-        if (!controller.signal.aborted && mounted.current)
-          setStatus((current) => ({
+      } catch (error) {
+        if (!controller.signal.aborted && mounted.current) {
+          const next: PluginSignInStatus = {
             state: "error",
-            errorCode: "unknown",
-            runtimeInstalled: current?.runtimeInstalled,
-          }));
+            errorCode: signInFailureCode(error),
+            runtimeInstalled: statusRef.current?.runtimeInstalled,
+          };
+          statusRef.current = next;
+          setStatus(next);
+        }
       } finally {
-        clearInterval(progressTimer);
+        if (progressTimer !== undefined) clearInterval(progressTimer);
         if (mounted.current && actionAbort.current === controller) {
           actionAbort.current = undefined;
           setBusy(false);
@@ -186,13 +234,16 @@ export function ConnectorSignIn({
           { signal: controller.signal, timeoutMs: 30_000 },
         );
         if (!controller.signal.aborted) applyStatus(result);
-      } catch {
-        if (!controller.signal.aborted && mounted.current)
-          setStatus((current) => ({
+      } catch (error) {
+        if (!controller.signal.aborted && mounted.current) {
+          const next: PluginSignInStatus = {
             state: "error",
-            errorCode: "unknown",
-            runtimeInstalled: current?.runtimeInstalled,
-          }));
+            errorCode: signInFailureCode(error),
+            runtimeInstalled: statusRef.current?.runtimeInstalled,
+          };
+          statusRef.current = next;
+          setStatus(next);
+        }
       } finally {
         if (mounted.current && actionAbort.current === controller) {
           actionAbort.current = undefined;
@@ -205,8 +256,8 @@ export function ConnectorSignIn({
 
   useEffect(() => {
     mounted.current = true;
-    if (autoStart && !autoStarted.current) {
-      autoStarted.current = true;
+    if (autoStart && autoStartedFor.current !== connectorId) {
+      autoStartedFor.current = connectorId;
       void startSignIn(false);
     } else {
       void loadStatus();
@@ -216,7 +267,7 @@ export function ConnectorSignIn({
       actionAbort.current?.abort();
       stopPolling();
     };
-  }, [autoStart, loadStatus, startSignIn, stopPolling]);
+  }, [autoStart, connectorId, loadStatus, startSignIn, stopPolling]);
 
   // Serial QR polling with bounded deadline; aborts immediately on drawer close or state change.
   const waitingQr = status?.state === "pending_qr" || status?.state === "scanned";

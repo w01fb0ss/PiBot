@@ -991,6 +991,9 @@ export class ConnectorService {
         return await connection.pluginSignIn(request, pooledSignal);
       },
       signal,
+      // `start` may download a pinned runtime (180 s budget) before running the CLI (60 s budget),
+      // and non-start calls need headroom past the 60 s CLI timer so structured REQUEST_TIMEOUT wins.
+      { callTimeoutMs: request.action === "start" ? 210_000 : 65_000 },
     );
     let statusChanged = false;
     if (result.state === "signed_in")

@@ -91,7 +91,17 @@ export function pluginSecretStream(
       const id = `pibot-host-${++seq}`;
       return new Promise((resolve, reject) => {
         const onAbort = () => {
-          pending.delete(id);
+          if (!pending.delete(id)) return;
+          void stream
+            .write(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                method: "notifications/cancelled",
+                params: { requestId: id, reason: "aborted" },
+              }),
+              signal,
+            )
+            .catch(() => {});
           reject(new Error("aborted"));
         };
         requestSignal.addEventListener("abort", onAbort, { once: true });

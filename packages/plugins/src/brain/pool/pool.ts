@@ -116,6 +116,7 @@ export class ConnectorPool {
     target: ConnectorPoolTarget,
     action: (connection: ConnectorConnection, signal: AbortSignal) => Promise<T>,
     signal: AbortSignal,
+    options?: { callTimeoutMs?: number },
   ): Promise<T> {
     signal.throwIfAborted();
     const entry = this.entry(target);
@@ -131,7 +132,7 @@ export class ConnectorPool {
       // Opening has its own deadline (it may wait on a permission prompt); this one bounds the call.
       timer = setTimeout(
         () => timeout.abort(new DOMException("Connector call timed out", "TimeoutError")),
-        this.options.callTimeoutMs ?? 60_000,
+        options?.callTimeoutMs ?? this.options.callTimeoutMs ?? 60_000,
       );
       timer.unref();
       combined.throwIfAborted();

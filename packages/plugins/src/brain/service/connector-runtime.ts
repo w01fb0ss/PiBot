@@ -152,15 +152,37 @@ async function resolveHttpUrl(
 }
 
 /** Only a fixed allowlist plus SecretStore results reach the server process. */
-function baseCommandEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+const WINDOWS_BASE_ENV_NAMES = [
+  "PATH",
+  "HOME",
+  "LANG",
+  "TMPDIR",
+  "SystemRoot",
+  "windir",
+  "SystemDrive",
+  "USERPROFILE",
+  "LOCALAPPDATA",
+  "APPDATA",
+  "PATHEXT",
+  "COMSPEC",
+] as const;
+
+export function baseCommandEnv(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+  home?: string,
+): NodeJS.ProcessEnv {
   const base: NodeJS.ProcessEnv = {};
   // A copied Windows environment keeps the system's spelling ("Path"); names are case
   // insensitive there, so an exact lookup dropped PATH and only absolute commands could start.
+  // Preserve Windows system/profile variables needed by unisolated stdio plugins and pinned binaries.
   const keys = new Map(Object.keys(env).map((key) => [key.toUpperCase(), key]));
-  for (const name of ["PATH", "HOME", "LANG", "TMPDIR"]) {
-    const value = env[name] ?? env[keys.get(name) ?? name];
+  const names = platform === "win32" ? WINDOWS_BASE_ENV_NAMES : ["PATH", "HOME", "LANG", "TMPDIR"];
+  for (const name of names) {
+    const value = env[name] ?? env[keys.get(name.toUpperCase()) ?? name];
     if (value !== undefined) base[name] = value;
   }
+  if (platform === "win32" && !base.USERPROFILE && home) base.USERPROFILE = home;
   return base;
 }
 
@@ -305,7 +327,7 @@ export async function openConnectorConnection(
       ...(server.cwd ? { cwd: server.cwd } : {}),
       args: server.args,
       declaredEnv,
-      baseEnv: baseCommandEnv(options.commandEnv),
+      baseEnv: baseCommandEnv(options.commandEnv, platform, options.home),
       commandEnv: options.commandEnv,
       proxy: options.proxy?.(),
       registerProxySecret: options.registerProxySecret,

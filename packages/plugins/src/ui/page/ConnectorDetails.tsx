@@ -167,13 +167,14 @@ export function ConnectorDetails({
     if (event.connectorId === id && (event.status === "needs_auth" || event.status === "error"))
       setAuthorization(undefined);
   });
-  const refresh = () => {
-    detail.refresh();
-    diagnostics.refresh();
-    tools.refresh();
-    tokens.refresh();
+  const refreshTools = tools.refresh;
+  const refresh = useCallback(() => {
+    refreshDetail();
+    refreshDiagnostics();
+    refreshTools();
+    refreshTokens();
     changed();
-  };
+  }, [refreshDetail, refreshDiagnostics, refreshTools, refreshTokens, changed]);
   const action = useConnectorAction(refresh);
   const connector = detail.value?.connector;
   const pluginSettings = usePluginSettings(connector?.pluginInstallationId, snapshot);

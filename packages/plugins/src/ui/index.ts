@@ -10,6 +10,7 @@ export {
   ConnectorPagination,
   OperationStatus,
 } from "./page/ConnectorFeedback.tsx";
+export { ConnectorSignIn } from "./page/ConnectorSignIn.tsx";
 export { ConnectorsPage } from "./page/ConnectorsPage.tsx";
 export { useConnectionChoices } from "./page/connection-choices.ts";
 export { FacePicker } from "./page/connections/Faces.tsx";
