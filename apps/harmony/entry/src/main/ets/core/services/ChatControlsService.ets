@@ -174,10 +174,20 @@ export class ChatControlsService {
             if (Array.isArray(parsed?.items)) {
               for (const item of parsed.items) {
                 if (item.status === 'cancelled') continue;
+                const files: Array<string> = [];
+                if (Array.isArray(item.deliverables)) {
+                  for (const d of item.deliverables) {
+                    if (d && d.path) {
+                      const parts = d.path.split('/');
+                      files.push(parts[parts.length - 1] || d.path);
+                    }
+                  }
+                }
                 list.push({
                   id: item.id ?? this.ctx.crypto.randomUuid(),
                   title: item.title ?? item.content ?? '',
                   status: item.status ?? 'pending',
+                  files: files.length > 0 ? files : undefined,
                 });
               }
             }
@@ -389,24 +399,64 @@ export class ChatControlsService {
     }
   }
 
+  private activeCompactReqByConv: Map<string, string> = new Map();
+  private cancelledCompactReqs: Set<string> = new Set();
+
   async compactTopic(conversationId: string): Promise<boolean> {
     if (!this.ctx.session) return false;
     const conv = this.ctx.conversations.find((c) => c.id === conversationId);
     if (!conv || conv.kind !== 'bot' || !conv.topicId) return false;
+    const reqId = this.ctx.crypto.randomUuid();
+    this.activeCompactReqByConv.set(conversationId, reqId);
+    this.ctx.compactionProgressByConv.set(conversationId, '…');
+    this.ctx.notify();
     try {
       await this.ctx.session.callJson(
         'chat.compact',
         JSON.stringify({
           botId: conv.id,
           conversationId: conv.topicId,
-          requestId: this.ctx.crypto.randomUuid(),
+          requestId: reqId,
           fork: false,
         }),
       );
       await this.ctx.loadHistory(conversationId);
       return true;
     } catch (err) {
+      if (this.cancelledCompactReqs.has(reqId)) {
+        this.cancelledCompactReqs.delete(reqId);
+        return true;
+      }
       hilog.warn(0x0000, 'PiBotLink', 'chat.compact.failed %{public}s', String(err));
+      return false;
+    } finally {
+      if (this.activeCompactReqByConv.get(conversationId) === reqId) {
+        this.activeCompactReqByConv.delete(conversationId);
+      }
+      this.ctx.compactionProgressByConv.delete(conversationId);
+      this.ctx.notify();
+    }
+  }
+
+  async cancelCompactTopic(conversationId: string): Promise<boolean> {
+    if (!this.ctx.session) return false;
+    const conv = this.ctx.conversations.find((c) => c.id === conversationId);
+    const reqId = this.activeCompactReqByConv.get(conversationId);
+    if (!conv || !conv.topicId || !reqId) return false;
+    this.cancelledCompactReqs.add(reqId);
+    try {
+      await this.ctx.session.callJson(
+        'chat.compact.cancel',
+        JSON.stringify({
+          botId: conv.id,
+          conversationId: conv.topicId,
+          requestId: reqId,
+        }),
+      );
+      this.ctx.compactionProgressByConv.delete(conversationId);
+      this.ctx.notify();
+      return true;
+    } catch {
       return false;
     }
   }

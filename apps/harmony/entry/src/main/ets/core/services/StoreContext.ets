@@ -11,6 +11,7 @@ import {
   ChatControlsView,
   ConversationView,
   HeldPlanView,
+  LanguagePackEntryView,
   MessageView,
   OfflineLedgerEntry,
   PairedComputerView,
@@ -40,6 +41,7 @@ export interface StoreContext {
   conversations: Array<ConversationView>;
   messagesByConv: Map<string, Array<MessageView>>;
   activeRunIdByConv: Map<string, string>;
+  compactionProgressByConv: Map<string, string>;
   hasMoreHistoryByConv: Map<string, boolean>;
   controlsByConv: Map<string, ChatControlsView>;
   activeConversationId: string | null;
@@ -66,6 +68,8 @@ export interface StoreContext {
   notificationsEnabled: boolean;
   pushAvailability: 'ready' | 'unconfigured' | 'unsupported';
   languagePref: 'system' | 'zh' | 'en';
+  languagePacks: Array<LanguagePackEntryView>;
+  activeLanguagePackLocale: string;
   appearancePref: 'system' | 'light' | 'dark';
   offlineManifest: OfflineManifestData | null;
   offlineLedger: Array<OfflineLedgerEntry>;
@@ -83,6 +87,8 @@ export interface StoreContext {
   refreshTasks(): Promise<void>;
   refreshTodos(month?: string): Promise<void>;
   refreshOfflineManifest(): Promise<void>;
+  refreshLanguagePacks(): Promise<void>;
+  loadCachedLanguagePacks(): Promise<void>;
   canReplyOffline(botId: string): boolean;
   sendOfflineDirectReply(botId: string, prompt: string): Promise<void>;
   uploadPendingOfflineChats(): Promise<void>;

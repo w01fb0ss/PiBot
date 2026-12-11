@@ -20,6 +20,30 @@ export class DesktopEventHandler {
       payload = {};
     }
 
+    if (eventName === 'chat.compaction') {
+      const targetId = payload.groupId ?? payload.botId ?? this.ctx.activeConversationId;
+      if (targetId && typeof payload.current === 'number' && typeof payload.total === 'number' && payload.total > 0) {
+        this.ctx.compactionProgressByConv.set(targetId, `${payload.current}/${payload.total}`);
+        this.ctx.notify();
+      }
+      return;
+    }
+
+    if (eventName === 'chat.status') {
+      const targetId = payload.groupId ?? payload.botId ?? this.ctx.activeConversationId;
+      if (targetId && payload.state === 'idle') {
+        this.ctx.activeRunIdByConv.delete(targetId);
+        this.ctx.compactionProgressByConv.delete(targetId);
+        this.ctx.notify();
+      }
+      return;
+    }
+
+    if (eventName === 'languagePacks.changed') {
+      this.ctx.refreshLanguagePacks();
+      return;
+    }
+
     if (eventName === 'chat.delta') {
       const targetId = payload.groupId ?? payload.botId ?? this.ctx.activeConversationId;
       const deltaText = payload.text ?? '';
@@ -75,6 +99,7 @@ export class DesktopEventHandler {
       const targetId = payload.groupId ?? payload.botId ?? this.ctx.activeConversationId;
       if (targetId && (eventName === 'chat.done' || eventName === 'chat.error')) {
         this.ctx.activeRunIdByConv.delete(targetId);
+        this.ctx.compactionProgressByConv.delete(targetId);
       }
       if (targetId && targetId === this.ctx.activeConversationId) {
         this.ctx.loadHistory(targetId);

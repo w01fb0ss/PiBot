@@ -68,6 +68,7 @@ export class BootstrapPairingService {
       this.ctx.appearancePref = rawAppearance;
     }
     this.ctx.applyAppearancePref();
+    await this.ctx.loadCachedLanguagePacks();
 
     const rawConvs = await this.ctx.sqlite.get(KEY_CONVERSATIONS);
     if (rawConvs) {

@@ -35,7 +35,11 @@ export interface ChatEventPayload {
   conversationKey?: string;
   messageId?: string;
   runId?: string;
+  requestId?: string;
   text?: string;
+  state?: string;
+  current?: number;
+  total?: number;
 }
 
 export interface SidebarListEntry {
@@ -249,11 +253,16 @@ export interface QueuedOutboxItem {
   text: string;
 }
 
+export interface RawPlanDeliverable {
+  path?: string;
+}
+
 export interface RawPlanTodoItem {
   id?: string;
   title?: string;
   content?: string;
   status?: string;
+  deliverables?: Array<RawPlanDeliverable>;
 }
 
 export interface RawPlanTodoResult {

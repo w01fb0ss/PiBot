@@ -68,6 +68,7 @@ struct ConversationPage {
   @State loadingOlder: boolean = false;
   @State hasMoreHistory: boolean = false;
   @State activeRunId: string = '';
+  @State compactionProgress: string = '';
   @State controls: ChatControlsView = {
     topicTitle: '',
     topics: [],
@@ -260,6 +261,9 @@ struct ConversationPage {
     this.loadingOlder = store.loadingOlderConvId === this.conversationId;
     this.hasMoreHistory = store.hasMoreHistoryByConv.get(this.conversationId) === true;
     this.activeRunId = this.isOnline() ? (store.activeRunIdByConv.get(this.conversationId) ?? '') : '';
+    this.compactionProgress = this.isOnline()
+      ? (store.compactionProgressByConv.get(this.conversationId) ?? '')
+      : '';
     this.controls = store.getChatControls(this.conversationId);
     this.offlineDirectReady =
       this.kind === 'bot' && store.canReplyOffline(this.conversationId);
@@ -634,6 +638,38 @@ struct ConversationPage {
           .width('100%')
           .padding({ left: 14, right: 14, top: 12, bottom: 12 })
           .layoutWeight(1)
+        }
+
+        if (this.compactionProgress.length > 0) {
+          Row({ space: 8 }) {
+            LoadingProgress()
+              .width(14)
+              .height(14)
+              .color(this.botAccent())
+            Text(
+              this.compactionProgress.includes('/')
+                ? `${t('toastCompacting')} (${this.compactionProgress})`
+                : t('toastCompacting'),
+            )
+              .fontSize(12)
+              .fontColor(this.colors().textPrimary)
+              .layoutWeight(1)
+            Button(t('cancel'))
+              .height(24)
+              .fontSize(11.5)
+              .padding({ left: 10, right: 10 })
+              .borderRadius(12)
+              .backgroundColor(this.colors().bubble)
+              .fontColor(this.colors().textSecondary)
+              .onClick(async () => {
+                await PiBotStore.get().cancelCompactTopic(this.conversationId);
+                this.showToast(t('toastStopped'));
+              })
+          }
+          .width('100%')
+          .padding({ top: 6, bottom: 6, left: 14, right: 14 })
+          .backgroundColor(this.colors().card)
+          .border({ width: { top: 0.5 }, color: this.colors().border })
         }
 
         if (!this.isOnline() && this.offlineDirectReady) {

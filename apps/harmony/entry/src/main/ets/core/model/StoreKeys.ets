@@ -18,6 +18,8 @@ export const KEY_PHONE_PHOTOS_PREFIX = 'pibot:phone_photos:';
 export const KEY_HISTORY_PREFIX = 'pibot:history:';
 export const KEY_RECORDS_CACHE = 'pibot:records_cache';
 export const KEY_RECORDS_SYNCED_AT = 'pibot:records_synced_at';
+export const KEY_LANGUAGE_PACK = 'pibot:language_pack';
+export const KEY_LANGUAGE_PACK_LIST = 'pibot:language_pack_list';
 export const SECRET_CRED_PREFIX = 'pibot_cred_';
 // Aligned with apps/mobile/src/features/chat/history-sync.ts & use-conversations.ts & conversation-sync.ts
 export const HISTORY_PAGE = 50;

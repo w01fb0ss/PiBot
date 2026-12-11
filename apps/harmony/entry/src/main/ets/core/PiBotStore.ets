@@ -26,6 +26,7 @@ import {
   AttachmentPreviewData,
   MessageView,
   HeldPlanView,
+  LanguagePackEntryView,
   RunReceiptView,
   ChatControlsView,
   PhoneDraftReviewView,
@@ -78,6 +79,7 @@ import { DesktopSyncService } from './services/DesktopSyncService';
 import { BootstrapPairingService } from './services/BootstrapPairingService';
 import { TaskService } from './services/TaskService';
 import { RecordsSyncService } from './services/RecordsSyncService';
+import { LanguagePackService } from './services/LanguagePackService';
 
 
 export class PiBotStore implements StoreContext {
@@ -114,6 +116,7 @@ export class PiBotStore implements StoreContext {
   conversations: Array<ConversationView> = [];
   messagesByConv: Map<string, Array<MessageView>> = new Map();
   activeRunIdByConv: Map<string, string> = new Map();
+  compactionProgressByConv: Map<string, string> = new Map();
   hasMoreHistoryByConv: Map<string, boolean> = new Map();
   controlsByConv: Map<string, ChatControlsView> = new Map();
   activeConversationId: string | null = null;
@@ -143,6 +146,8 @@ export class PiBotStore implements StoreContext {
   pushAvailability: 'ready' | 'unconfigured' | 'unsupported' = 'unconfigured';
   pushRegistered: boolean = false;
   languagePref: 'system' | 'zh' | 'en' = 'system';
+  languagePacks: Array<LanguagePackEntryView> = [];
+  activeLanguagePackLocale: string = '';
   appearancePref: 'system' | 'light' | 'dark' = 'system';
   pendingShare: SharedIncomingPayload | null = null;
   offlineManifest: OfflineManifestData | null = null;
@@ -161,6 +166,7 @@ export class PiBotStore implements StoreContext {
   private readonly bootstrapPairingSvc: BootstrapPairingService;
   private readonly taskSvc: TaskService;
   private readonly recordsSyncSvc: RecordsSyncService;
+  private readonly languagePackSvc: LanguagePackService;
 
   private constructor(context: common.UIAbilityContext) {
     this.appContext = context;
@@ -185,6 +191,7 @@ export class PiBotStore implements StoreContext {
     this.bootstrapPairingSvc = new BootstrapPairingService(this);
     this.taskSvc = new TaskService(this);
     this.recordsSyncSvc = new RecordsSyncService(this);
+    this.languagePackSvc = new LanguagePackService(this);
   }
 
   static init(context: common.UIAbilityContext): PiBotStore {
@@ -496,9 +503,14 @@ export class PiBotStore implements StoreContext {
 
   async setLanguagePref(pref: 'system' | 'zh' | 'en'): Promise<void> {
     this.languagePref = pref;
+    await this.languagePackSvc.clearActivePack();
     this.applyLanguagePref();
     this.notify();
     await this.sqlite.put(KEY_LANGUAGE_PREF, pref);
+  }
+
+  async selectLanguagePack(locale: string): Promise<boolean> {
+    return this.languagePackSvc.activateLanguagePack(locale);
   }
 
   applyAppearancePref(): void {
@@ -591,6 +603,8 @@ export class PiBotStore implements StoreContext {
   async resumeAllRoutines(): Promise<void> { return this.taskSvc.resumeAllRoutines(); }
   async loadCachedRecords(): Promise<void> { return this.recordsSyncSvc.loadCachedRecords(); }
   async syncRecords(): Promise<boolean> { return this.recordsSyncSvc.syncRecords(); }
+  async loadCachedLanguagePacks(): Promise<void> { return this.languagePackSvc.loadCachedLanguagePacks(); }
+  async refreshLanguagePacks(): Promise<void> { return this.languagePackSvc.refreshLanguagePacks(); }
 
   async refreshTodos(month?: string): Promise<void> { return this.todoSvc.refreshTodos(month); }
   async drainQueuedTodos(): Promise<void> { return this.todoSvc.drainQueuedTodos(); }
@@ -623,6 +637,7 @@ export class PiBotStore implements StoreContext {
   async setYoloEnabled(conversationId: string, enabled: boolean): Promise<boolean> { return this.chatControlsSvc.setYoloEnabled(conversationId, enabled); }
   async stopRun(conversationId: string): Promise<boolean> { return this.chatControlsSvc.stopRun(conversationId); }
   async compactTopic(conversationId: string): Promise<boolean> { return this.chatControlsSvc.compactTopic(conversationId); }
+  async cancelCompactTopic(conversationId: string): Promise<boolean> { return this.chatControlsSvc.cancelCompactTopic(conversationId); }
   async retryFromMessage(conversationId: string, messageId: string): Promise<boolean> { return this.chatControlsSvc.retryFromMessage(conversationId, messageId); }
   async answerQuestion(conversationId: string, messageId: string, optionId: string): Promise<boolean> { return this.chatControlsSvc.answerQuestion(conversationId, messageId, optionId); }
 

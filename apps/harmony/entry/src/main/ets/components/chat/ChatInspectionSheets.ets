@@ -281,32 +281,67 @@ export struct ChatInspectionSheets {
                 ForEach(
                   this.controls.planItems,
                   (step: PlanStepView) => {
-                    Row({ space: 10 }) {
-                      PiBotIcon({
-                        name:
-                          step.status === 'done'
-                            ? 'check'
-                            : step.status === 'in_progress'
-                              ? 'clock'
-                              : 'dot',
-                        iconColor:
-                          step.status === 'done'
-                            ? this.colors().ok
-                            : step.status === 'in_progress'
-                              ? this.botAccent
-                              : this.colors().textSecondary,
-                        iconSize: 16,
-                        iconStrokeWidth: 2,
-                      })
-                      Text(step.title)
-                        .fontSize(14)
-                        .lineHeight(20)
-                        .fontColor(
-                          step.status === 'done'
-                            ? this.colors().textSecondary
-                            : this.colors().textPrimary,
-                        )
-                        .layoutWeight(1)
+                    Column({ space: 6 }) {
+                      Row({ space: 10 }) {
+                        PiBotIcon({
+                          name:
+                            step.status === 'done'
+                              ? 'check'
+                              : step.status === 'in_progress'
+                                ? 'clock'
+                                : 'dot',
+                          iconColor:
+                            step.status === 'done'
+                              ? this.colors().ok
+                              : step.status === 'in_progress'
+                                ? this.botAccent
+                                : this.colors().textSecondary,
+                          iconSize: 16,
+                          iconStrokeWidth: 2,
+                        })
+                        Text(step.title)
+                          .fontSize(14)
+                          .lineHeight(20)
+                          .fontColor(
+                            step.status === 'done'
+                              ? this.colors().textSecondary
+                              : this.colors().textPrimary,
+                          )
+                          .layoutWeight(1)
+                      }
+                      .width('100%')
+
+                      if (step.files && step.files.length > 0) {
+                        Flex({
+                          wrap: FlexWrap.Wrap,
+                          space: { main: { value: 6, unit: 1 }, cross: { value: 4, unit: 1 } },
+                        }) {
+                          ForEach(
+                            step.files,
+                            (fname: string) => {
+                              Row({ space: 4 }) {
+                                PiBotIcon({
+                                  name: 'file',
+                                  iconColor: this.colors().accent,
+                                  iconSize: 11,
+                                  iconStrokeWidth: 1.8,
+                                })
+                                Text(fname)
+                                  .fontSize(11.5)
+                                  .fontColor(this.colors().textSecondary)
+                                  .maxLines(1)
+                                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                              }
+                              .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                              .borderRadius(8)
+                              .backgroundColor(this.colors().card)
+                            },
+                            (fname: string, idx: number) => `${idx}_${fname}`,
+                          )
+                        }
+                        .width('100%')
+                        .padding({ left: 26 })
+                      }
                     }
                     .width('100%')
                     .padding({ left: 10, right: 10, top: 8, bottom: 8 })

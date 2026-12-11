@@ -103,6 +103,7 @@ export interface PlanStepView {
   id: string;
   title: string;
   status: string;
+  files?: Array<string>;
 }
 
 export interface HeldPlanView {
@@ -184,6 +185,12 @@ export interface RecordItemView {
   botName?: string;
   runId?: string;
   repeatKey: string;
+}
+
+export interface LanguagePackEntryView {
+  locale: string;
+  name: string;
+  importedAt: string;
 }
 
 export interface ApprovalView {

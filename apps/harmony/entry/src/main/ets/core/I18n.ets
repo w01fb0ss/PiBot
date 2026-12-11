@@ -1,5 +1,26 @@
 import { getI18nLanguage, setI18nLanguage, translateKey } from './pibot_i18n_bundle';
 
+let activePackLocale: string = '';
+let activePackOverrides: Record<string, string> | null = null;
+
+export function setLanguagePackOverrides(
+  locale: string,
+  overrides: Record<string, string> | null,
+): void {
+  activePackLocale = overrides ? locale : '';
+  activePackOverrides = overrides;
+}
+
+export function getActiveLanguagePackLocale(): string {
+  return activePackLocale;
+}
+
+function resolvePackOverride(key: string): string | null {
+  if (!activePackOverrides) return null;
+  const val = activePackOverrides[key];
+  return typeof val === 'string' && val.length > 0 ? val : null;
+}
+
 export function setLanguage(lang: 'zh' | 'en'): void {
   setI18nLanguage(lang);
 }
@@ -9,6 +30,8 @@ export function getLanguage(): 'zh' | 'en' {
 }
 
 export function t(key: string, lang?: 'zh' | 'en'): string {
+  const override = resolvePackOverride(key);
+  if (override !== null) return override;
   return translateKey(key, undefined, lang);
 }
 
@@ -18,6 +41,10 @@ export function t1(
   value: string | number,
   lang?: 'zh' | 'en',
 ): string {
+  const override = resolvePackOverride(key);
+  if (override !== null) {
+    return override.split(`{${varName}}`).join(String(value));
+  }
   const rec: Record<string, string | number> = {};
   rec[varName] = value;
   return translateKey(key, JSON.stringify(rec), lang);
@@ -31,6 +58,14 @@ export function t2(
   value2: string | number,
   lang?: 'zh' | 'en',
 ): string {
+  const override = resolvePackOverride(key);
+  if (override !== null) {
+    return override
+      .split(`{${varName1}}`)
+      .join(String(value1))
+      .split(`{${varName2}}`)
+      .join(String(value2));
+  }
   const rec: Record<string, string | number> = {};
   rec[varName1] = value1;
   rec[varName2] = value2;

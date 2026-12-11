@@ -184,6 +184,7 @@ export class DesktopSyncService {
       this.ctx.loadConversationPreviews(),
       this.ctx.refreshTodos(),
       this.ctx.refreshTasks(),
+      this.ctx.refreshLanguagePacks(),
     ]);
   }
 

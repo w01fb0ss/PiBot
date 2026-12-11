@@ -4,7 +4,7 @@ import { DeviceLinkCard } from '../components/DeviceLinkCard';
 import { PiBotIcon } from '../components/PiBotIcon';
 import { SettingIconRowView } from '../components/SettingIconRowView';
 import { getLanguage, t, t1 } from '../core/I18n';
-import { PairedComputerView } from '../core/model/ViewModels';
+import { LanguagePackEntryView, PairedComputerView } from '../core/model/ViewModels';
 import { PiBotStore } from '../core/PiBotStore';
 import { PiBotColors, resolveColors } from '../core/ThemeTokens';
 
@@ -29,6 +29,8 @@ export struct DevicesTab {
   @State pushAvailability: string = 'unconfigured';
   @State pushRegistered: boolean = false;
   @State languagePref: 'system' | 'zh' | 'en' = 'system';
+  @State languagePacks: Array<LanguagePackEntryView> = [];
+  @State activeLanguagePackLocale: string = '';
   @State appearancePref: 'system' | 'light' | 'dark' = 'system';
   /** Unpairing is confirmed by the page-level dialog owned by Index. */
   onRequestUnpair?: () => void;
@@ -60,6 +62,8 @@ export struct DevicesTab {
     this.pushAvailability = store.pushAvailability;
     this.pushRegistered = store.pushRegistered;
     this.languagePref = store.languagePref;
+    this.languagePacks = store.languagePacks.slice();
+    this.activeLanguagePackLocale = store.activeLanguagePackLocale;
     this.appearancePref = store.appearancePref;
     this.uiLang = getLanguage();
   }
@@ -373,6 +377,45 @@ export struct DevicesTab {
               .padding(3)
               .backgroundColor(this.colors().bubble)
               .borderRadius(12)
+
+              if (this.languagePacks.length > 0) {
+                Flex({
+                  wrap: FlexWrap.Wrap,
+                  space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } },
+                }) {
+                  ForEach(
+                    this.languagePacks,
+                    (pack: LanguagePackEntryView) => {
+                      Text(pack.name)
+                        .fontSize(12.5)
+                        .fontWeight(
+                          this.activeLanguagePackLocale === pack.locale
+                            ? FontWeight.Medium
+                            : FontWeight.Normal,
+                        )
+                        .fontColor(
+                          this.activeLanguagePackLocale === pack.locale
+                            ? this.colors().onTone
+                            : this.colors().textPrimary,
+                        )
+                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                        .borderRadius(12)
+                        .backgroundColor(
+                          this.activeLanguagePackLocale === pack.locale
+                            ? this.colors().brand
+                            : this.colors().bubble,
+                        )
+                        .onClick(() => {
+                          PiBotStore.get().selectLanguagePack(pack.locale);
+                        })
+                    },
+                    (pack: LanguagePackEntryView) =>
+                      `${pack.locale}_${this.activeLanguagePackLocale === pack.locale}`,
+                  )
+                }
+                .width('100%')
+                .padding({ top: 4 })
+              }
             }
             .width('100%')
             .padding({ left: 14, right: 14, top: 12, bottom: 12 })
