@@ -1,0 +1,5 @@
+{
+  "name": "floo",
+  "version": "1.0.0",
+  "description": "Floo - build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP."
+}

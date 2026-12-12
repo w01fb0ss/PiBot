@@ -1,0 +1,86 @@
+{
+  "schemaVersion": 1,
+  "id": "floo",
+  "order": 90,
+  "card": {
+    "name": {
+      "zh": "Floo",
+      "en": "Floo"
+    },
+    "category": "development",
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "description": {
+      "zh": "通过 Floo 的远程 MCP 服务构建和运行生产环境 Web 应用",
+      "en": "Build and run production web apps with your agent through Floo's remote MCP server: hosting, Postgres, auth, scheduled jobs and storage"
+    },
+    "modes": [
+      {
+        "id": "api-key",
+        "auth": "bearer",
+        "capability": {
+          "zh": "Floo API 密钥",
+          "en": "Floo API key"
+        },
+        "help": {
+          "zh": "粘贴你的 Floo API 密钥（FLOO_KEY）。它会保存在连接 → 访问令牌中，并以 Authorization: Bearer 标头发送到 https://api.getfloo.com/mcp。也可以使用 OAuth 登录。",
+          "en": "Paste your Floo API key (FLOO_KEY). It is saved under Connections -> Access tokens and sent as an Authorization: Bearer header to https://api.getfloo.com/mcp. OAuth sign-in is also supported."
+        },
+        "documentationUrl": "https://getfloo.com/docs/guides/mcp"
+      }
+    ]
+  },
+  "mcp": {
+    "presets": {
+      "api-key": {
+        "id": "floo",
+        "transport": "http",
+        "url": "https://api.getfloo.com/mcp",
+        "headers": {},
+        "auth": {
+          "kind": "bearer",
+          "credential": {
+            "target": "header",
+            "name": "Authorization",
+            "prefix": "Bearer "
+          }
+        },
+        "networkDomains": [
+          "api.getfloo.com"
+        ]
+      }
+    },
+    "readOnlyTools": [
+      "list_orgs",
+      "list_apps",
+      "list_deploys",
+      "get_logs"
+    ],
+    "disabledTools": [],
+    "draftBindings": [],
+    "toolDescriptions": {
+      "list_orgs": {
+        "zh": "列出你的 Floo 组织",
+        "en": "List your Floo organizations"
+      },
+      "list_apps": {
+        "zh": "列出 Floo 应用",
+        "en": "List Floo apps"
+      },
+      "list_deploys": {
+        "zh": "列出 Floo 应用的部署记录",
+        "en": "List deploys for a Floo app"
+      },
+      "get_logs": {
+        "zh": "查看 Floo 应用日志",
+        "en": "View logs for a Floo app"
+      }
+    },
+    "requiresToken": [
+      "api-key"
+    ]
+  }
+}
